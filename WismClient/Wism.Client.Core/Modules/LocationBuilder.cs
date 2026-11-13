@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
@@ -23,7 +23,7 @@ namespace Wism.Client.Modules
 
         public void AddLocationsFromWorldPath(World world, string worldPath)
         {
-            var path = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{worldPath}";
+            var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, worldPath);
 
             this.AddLocations(world, this.LoadLocationInfos(path));
         }
@@ -94,7 +94,7 @@ namespace Wism.Client.Modules
 
         private IList<LocationInfo> LoadLocationInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, LocationInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, LocationInfo.FileName);
             locationInfos = ModFactory.LoadModFiles<LocationInfo>(filePath);
 
             return locationInfos;

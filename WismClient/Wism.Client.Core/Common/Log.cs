@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 
@@ -14,7 +14,7 @@ namespace Wism.Client.Common
             Critical
         }
 
-        private static readonly string logFile = @"logs\wism_" + Guid.NewGuid() + ".log";
+        private static readonly string logFile = Path.Combine("logs", "wism_" + Guid.NewGuid() + ".log");
 
         static Log()
         {

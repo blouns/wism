@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using Newtonsoft.Json;
@@ -36,11 +36,11 @@ public static class TestGameFactory
     private static WorldEntity CreateWorld(string worldName)
     {
         // Deserialize map from the world
-        var entity = Deserialize<WorldEntity>($@"{DataPath}\{worldName}\Map.json");
+        var entity = Deserialize<WorldEntity>(Path.Combine(DataPath, worldName, "Map.json"));
 
         // Deserialize other objects
-        entity.Cities = Deserialize<CityEntity[]>($@"{DataPath}\{worldName}\City.json");
-        entity.Locations = Deserialize<LocationEntity[]>($@"{DataPath}\{worldName}\Location.json");
+        entity.Cities = Deserialize<CityEntity[]>(Path.Combine(DataPath, worldName, "City.json"));
+        entity.Locations = Deserialize<LocationEntity[]>(Path.Combine(DataPath, worldName, "Location.json"));
 
         return entity;
     }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Wism.Client.Core;
 using Wism.Client.Factories;
@@ -24,7 +24,7 @@ namespace Wism.Client.Modules
 
         public void AddCitiesFromWorldPath(World world, string worldName)
         {
-            var worldPath = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{worldName}";
+            var worldPath = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, worldName);
 
             this.AddCities(world, this.LoadCityInfos(worldPath));
         }
@@ -134,7 +134,7 @@ namespace Wism.Client.Modules
 
         private IList<CityInfo> LoadCityInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, CityInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, CityInfo.FileName);
             cityInfos = ModFactory.LoadModFiles<CityInfo>(filePath);
 
             return cityInfos;

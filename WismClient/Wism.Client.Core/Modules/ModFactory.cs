@@ -173,7 +173,7 @@ namespace Wism.Client.Modules
 
         public static IList<Clan> LoadClans(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, ClanInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, ClanInfo.FileName);
             clanInfos = LoadModFiles<ClanInfo>(filePath);
 
             var clans = new List<Clan>();
@@ -301,7 +301,7 @@ namespace Wism.Client.Modules
 
         public static IList<ArmyInfo> LoadArmyInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, ArmyInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, ArmyInfo.FileName);
             if (armyInfos == null)
             {
                 armyInfos = LoadModFiles<ArmyInfo>(filePath);
@@ -313,7 +313,7 @@ namespace Wism.Client.Modules
 
         public static IList<ClanInfo> LoadClanInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, ClanInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, ClanInfo.FileName);
             if (clanInfos == null)
             {
                 clanInfos = LoadModFiles<ClanInfo>(filePath);
@@ -325,7 +325,7 @@ namespace Wism.Client.Modules
 
         public static IList<TerrainInfo> LoadTerrainInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, TerrainInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, TerrainInfo.FileName);
             if (terrainInfos == null)
             {
                 terrainInfos = LoadModFiles<TerrainInfo>(filePath);
@@ -336,7 +336,7 @@ namespace Wism.Client.Modules
 
         public static IList<Terrain> LoadTerrains(string path)
         {
-            var filePath = $@"{path}\{TerrainInfo.FileName}";
+            var filePath = System.IO.Path.Combine(path, TerrainInfo.FileName);
             var terrains = new List<Terrain>();
 
             var modInfos = LoadModFiles<TerrainInfo>(filePath);
@@ -350,7 +350,7 @@ namespace Wism.Client.Modules
 
         public static IList<ClanTerrainModifierInfo> LoadClanTerrainMappingInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, ClanTerrainModifierInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, ClanTerrainModifierInfo.FileName);
             if (clanTerrainMappingInfos == null)
             {
                 clanTerrainMappingInfos = LoadModFiles<ClanTerrainModifierInfo>(filePath);
@@ -361,7 +361,7 @@ namespace Wism.Client.Modules
 
         public static IList<CityInfo> LoadCityInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, CityInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, CityInfo.FileName);
             cityInfos = LoadModFiles<CityInfo>(filePath);
 
             return cityInfos;
@@ -369,7 +369,7 @@ namespace Wism.Client.Modules
 
         public static IList<LocationInfo> LoadLocationInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, LocationInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, LocationInfo.FileName);
             locationInfos = LoadModFiles<LocationInfo>(filePath);
 
             return locationInfos;
@@ -377,7 +377,7 @@ namespace Wism.Client.Modules
 
         private static IList<ArtifactInfo> LoadArtifactInfos(string path)
         {
-            var filePath = string.Format(@"{0}\{1}", path, ArtifactInfo.FileName);
+            var filePath = System.IO.Path.Combine(path, ArtifactInfo.FileName);
             artifactInfos = LoadModFiles<ArtifactInfo>(filePath);
             ModOverlayApplicator.ApplyArtifactOverlays(artifactInfos, path, ActiveFeaturePackIds);
 

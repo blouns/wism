@@ -49,13 +49,13 @@ namespace Wism.Client.Factories
 
         private static string ResolveLocationModulePath(string worldName)
         {
-            var path = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{worldName}";
+            var path = Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, worldName);
             if (File.Exists(Path.Combine(path, "Location.json")))
             {
                 return path;
             }
 
-            var fallback = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{ModFactory.WorldPath}";
+            var fallback = Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, ModFactory.WorldPath);
             if (File.Exists(Path.Combine(fallback, "Location.json")))
             {
                 return fallback;

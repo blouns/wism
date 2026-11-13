@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wism.Client.Core.Armies;
@@ -57,7 +57,7 @@ namespace Wism.Client.Core
                 throw new ArgumentNullException(nameof(clan));
             }
 
-            var heroPath = ModFactory.ModPath + "\\" + ModFactory.HeroPath;
+            var heroPath = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath);
             var recruitingStrategy = ModFactory.LoadRecruitHeroStrategy(heroPath);
             var player = new Player(recruitingStrategy)
             {

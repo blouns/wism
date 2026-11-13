@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
@@ -76,7 +76,7 @@ namespace Wism.Client.Core.Heros
         {
             if (this.heroNames == null)
             {
-                var path = ModFactory.ModPath + "\\" + ModFactory.HeroPath;
+                var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath);
                 this.heroNames = RandomizeList(
                     Game.Current.Random,
                     ModFactory.LoadHeroNames(path));

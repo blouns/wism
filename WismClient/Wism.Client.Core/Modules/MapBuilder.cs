@@ -31,7 +31,7 @@ namespace Wism.Client.Modules
             LoadClanKinds(modPath);
 
             // Load mutable world objects
-            var worldPath = modPath + "\\" + ModFactory.WorldsPath + "\\" + world;
+            var worldPath = System.IO.Path.Combine(modPath, ModFactory.WorldsPath, world);
             cityBuilder = new CityBuilder(worldPath);
             locationBuilder = new LocationBuilder(worldPath);
         }
