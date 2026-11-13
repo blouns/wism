@@ -127,7 +127,7 @@ public class UnityCompatibilityTests
             .Where(element => element.Name.LocalName == "ProjectReference")
             .Select(element => (string?)element.Attribute("Include"))
             .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => Path.GetFullPath(Path.Combine(projectDirectory, value!)))
+            .Select(value => Path.GetFullPath(Path.Combine(projectDirectory, NormalizeSeparators(value!))))
             .ToArray();
 
         var targetFramework = document.Descendants()
