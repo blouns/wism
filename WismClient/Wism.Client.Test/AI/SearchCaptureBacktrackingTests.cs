@@ -42,7 +42,7 @@ public class SearchCaptureBacktrackingTests
         Assert.That(first.Any(trace => trace.ModuleName == nameof(SearchModule) &&
             trace.Outcome == "executed" && trace.Target == "location:" + ruins.ShortName), Is.True,
             "Missing coverage: the real provider must first allocate this hero to Search.");
-        Execute(provider.GetBufferedCommands().ToList());
+        Execute(provider.GetBufferedCommands().ToList(), allowSearchRouteExhaustion: true);
         Assert.That(hero.Tile, Is.SameAs(map[6, 3]));
         Assert.That(hero.MovesRemaining, Is.EqualTo(1));
         Assert.That(Stimuli(), Is.EqualTo(unchanged));
@@ -169,8 +169,9 @@ public class SearchCaptureBacktrackingTests
             .Select(army => $"{army.Id}:{army.X},{army.Y}:{army.MovesRemaining}:{army.Strength}")) +
         ";terrain=" + string.Join(",", map.Cast<Tile>().Select(tile => tile.Terrain.ShortName));
 
-    private void Execute(IEnumerable<ICommandAction> commands)
+    private void Execute(IEnumerable<ICommandAction> commands, bool allowSearchRouteExhaustion = false)
     {
+        var exhaustedSearchRoutes = 0;
         foreach (var command in commands)
         {
             Assert.That(command, Is.Not.InstanceOf<EndTurnCommand>(), "The witness must stay in the same turn.");
@@ -180,15 +181,36 @@ public class SearchCaptureBacktrackingTests
             {
                 Assert.That(++calls, Is.LessThanOrEqualTo(64), "Command did not terminate.");
                 var before = (hero.Id, player.Turn, hero.X, hero.Y);
+                var movesBefore = hero.MovesRemaining;
                 result = command.Execute();
                 var after = (hero.Id, player.Turn, hero.X, hero.Y);
                 TestContext.WriteLine($"{command.GetType().Name}: {result}; {before}->{after}; moves={hero.MovesRemaining}");
                 if (before != after) steps.Add(after);
+                if (allowSearchRouteExhaustion && command is MoveOnceCommand move && result == ActionState.Failed)
+                {
+                    Assert.That(++exhaustedSearchRoutes, Is.EqualTo(1));
+                    Assert.That(move.Armies, Is.EqualTo(new[] { hero }));
+                    Assert.That((move.X, move.Y), Is.EqualTo((8, 3)));
+                    Assert.That(hero.Tile, Is.SameAs(map[6, 3]));
+                    Assert.That(after, Is.EqualTo(before), "Failed forest step must not move the hero.");
+                    Assert.That(movesBefore, Is.EqualTo(1));
+                    Assert.That(hero.MovesRemaining, Is.EqualTo(1));
+                    Assert.That(hero.GetEffectiveMovementCost(map[7, 3]), Is.GreaterThan(1));
+                    Assert.That(steps, Is.EqualTo(new[]
+                    {
+                        (hero.Id, player.Turn, 5, 3), (hero.Id, player.Turn, 6, 3)
+                    }));
+                }
             } while (result == ActionState.InProgress);
             var noProduction = command is ReviewProductionCommand ||
                 (command is RenewProductionCommand renew && renew.ReviewProductionCommand.Result == ActionState.Failed);
-            Assert.That(result == ActionState.Succeeded || (result == ActionState.Failed && noProduction), Is.True,
+            var expectedSearchExhaustion = allowSearchRouteExhaustion && command is MoveOnceCommand &&
+                exhaustedSearchRoutes == 1;
+            Assert.That(result == ActionState.Succeeded ||
+                (result == ActionState.Failed && (noProduction || expectedSearchExhaustion)), Is.True,
                 $"Unexpected result for {command.GetType().Name}: {result}");
         }
+        if (allowSearchRouteExhaustion)
+            Assert.That(exhaustedSearchRoutes, Is.EqualTo(1), "Require the observed partial-route exhaustion.");
     }
 }
