@@ -79,15 +79,15 @@ namespace Wism.Client.AI.Services
 
             // Reserve specific armies across the whole city. A count alone can
             // release a reserved soldier when modules ask about a smaller stack.
-            // Specials stay with the field force. Among ordinary units keep the
-            // slowest by base movement, then the strongest, so spent movement
-            // cannot swap a home defender with the expansion force.
-            var reserved = new HashSet<Army>(reservableDefenders
-                .OrderBy(army => army.IsSpecial())
-                .ThenBy(army => army.Moves)
-                .ThenByDescending(army => army.Strength)
-                .ThenByDescending(army => army.Id)
-                .Take(reserveCount));
+            // Mixed/special cities retain the complete legacy ranking, including
+            // its soft special preference. Ordinary role selection is deferred there.
+            var reserveOrder = reservableDefenders.Any(army => army.IsSpecial())
+                ? reservableDefenders.OrderBy(GetMobilityPriority)
+                    .ThenByDescending(army => army.Id)
+                : reservableDefenders.OrderBy(army => army.Moves)
+                    .ThenByDescending(army => army.Strength)
+                    .ThenByDescending(army => army.Id);
+            var reserved = new HashSet<Army>(reserveOrder.Take(reserveCount));
             return stack
                 .Where(army => !reserved.Contains(army))
                 .OrderByDescending(GetMobilityPriority)

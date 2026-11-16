@@ -123,7 +123,7 @@ public class GarrisonRoleSelectionTests
     [Test]
     public void SpecialUnitIsReleasedAheadOfOrdinaryDefender()
     {
-        // Undead is special and slower than cavalry; specials stay in the field force.
+        // The legacy soft preference releases Undead with these ordinary stats.
         var f = CreateFixture(raiders: 1, withFast: false, withStrong: false);
         var undead = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Undead"), World.Current.Map[CityX, CityY]);
         var cavalry = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Cavalry"), World.Current.Map[CityX, CityY]);
@@ -139,6 +139,72 @@ public class GarrisonRoleSelectionTests
         var infantry = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("HeavyInfantry"), World.Current.Map[CityX, CityY]);
         var mobile = new GarrisonPolicy().GetMobileArmies(new List<Army> { pegasus, infantry });
         Assert.That(mobile, Is.EqualTo(new[] { pegasus }));
+    }
+
+    [Test]
+    public void MixedCityPreservesSoftSpecialPriorityWhenOrdinaryPriorityIsHigher()
+    {
+        var f = CreateFixture(raiders: 1, withFast: false, withStrong: false);
+        var special = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Undead"), f.City.Tile);
+        var ordinary = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Cavalry"), f.City.Tile);
+        Assert.That(special.IsSpecial(), Is.True);
+        Assert.That(ordinary.IsSpecial(), Is.False);
+        special.Strength = 1;
+        special.Moves = 6;
+        special.MovesRemaining = 0;
+        // Modded ordinary mobility deliberately crosses the old +25 soft preference.
+        ordinary.Strength = 8;
+        ordinary.Moves = 30;
+        ordinary.MovesRemaining = 30;
+        Assert.That(special.Strength + special.MovesRemaining + 25,
+            Is.LessThan(ordinary.Strength + ordinary.MovesRemaining));
+        var policy = new GarrisonPolicy();
+        Assert.That(policy.GetMobileArmies(new List<Army> { special, ordinary }), Is.EqualTo(new[] { ordinary }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { special }), Is.Empty);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SpecialOnlyCityPreservesLegacyScoreAndIdTieBreak(bool tiedScores)
+    {
+        var f = CreateFixture(raiders: 1, withFast: false, withStrong: false);
+        var older = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Undead"), f.City.Tile);
+        var newer = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Undead"), f.City.Tile);
+        Assert.That(older.IsSpecial() && newer.IsSpecial(), Is.True);
+        Assert.That(newer.Id, Is.GreaterThan(older.Id));
+        older.Strength = 8;
+        older.Moves = 6;
+        older.MovesRemaining = 6;
+        newer.Strength = tiedScores ? 8 : 1;
+        newer.Moves = 10;
+        newer.MovesRemaining = tiedScores ? 6 : 0;
+        var policy = new GarrisonPolicy();
+        Assert.That(policy.GetMobileArmies(new List<Army> { older, newer }), Is.EqualTo(new[] { older }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { newer, older }), Is.EqualTo(new[] { older }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { newer }), Is.Empty);
+    }
+
+    [Test]
+    public void SpecialElsewhereInCityKeepsOrdinarySubsetOnLegacyRanking()
+    {
+        var f = CreateFixture(raiders: 1);
+        var otherTile = f.City.GetTiles().First(tile => tile != f.Strong.Tile);
+        var special = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Undead"), otherTile);
+        Assert.That(special.IsSpecial(), Is.True);
+        Assert.That(f.Strong.IsSpecial() || f.Fast.IsSpecial(), Is.False);
+        special.Strength = 1;
+        special.Moves = 6;
+        special.MovesRemaining = 0;
+        var policy = new GarrisonPolicy();
+        var whole = new List<Army> { f.Strong, f.Fast, special };
+        Assert.That(policy.GetMobileArmies(whole), Is.EqualTo(new[] { special, f.Strong }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Strong, f.Fast }), Is.EqualTo(new[] { f.Strong }),
+            "An ordinary-only query must still see the special on another city tile.");
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Fast, f.Strong }), Is.EqualTo(new[] { f.Strong }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Fast }), Is.Empty);
+        Assert.That(policy.GetMobileArmies(new List<Army> { special }), Is.EqualTo(new[] { special }));
+        Assert.That(whole.GroupBy(army => army.Tile).SelectMany(group => policy.GetMobileArmies(group.ToList())),
+            Is.EquivalentTo(new[] { special, f.Strong }));
     }
 
     [Test]
@@ -189,8 +255,12 @@ public class GarrisonRoleSelectionTests
             Is.EqualTo(ActionState.Succeeded));
         Assert.That(TestUtilities.ExecuteCommandUntilDone(cp.CommandController,
             new CaptureCityCommand(cp.CityController, f.Player, mobile, f.Opportunity)), Is.EqualTo(ActionState.Succeeded));
-        TestUtilities.EndTurn(cp.CommandController, cp.GameController);
-        TestUtilities.StartTurn(cp);
+        var enemy = f.Attackers.First().Player;
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(f.Player));
+        Assert.That(TestUtilities.EndTurn(cp.CommandController, cp.GameController), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(cp), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(enemy));
+        Assert.That(f.Attackers.All(army => army.Player == enemy), Is.True);
         Assert.That(TestUtilities.Select(cp, f.Attackers), Is.EqualTo(ActionState.Succeeded));
         foreach (var x in new[] { 13, 12 })
             Assert.That(TestUtilities.MoveUntilDone(cp.CommandController, cp.ArmyController, f.Attackers, x, CityY),
@@ -206,7 +276,7 @@ public class GarrisonRoleSelectionTests
     {
         var cp = TestUtilities.CreateControllerProvider();
         Assert.That(TestUtilities.NewGame(cp, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
-        TestUtilities.StartTurn(cp);
+        Assert.That(TestUtilities.StartTurn(cp), Is.EqualTo(ActionState.Succeeded));
         var player = Game.Current.GetCurrentPlayer();
         var enemy = Game.Current.Players.First(p => p != player);
         for (var x = 9; x <= 14; x++)
