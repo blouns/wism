@@ -47,35 +47,53 @@ public class SearchCaptureBacktrackingTests
         Assert.That(hero.MovesRemaining, Is.EqualTo(1));
         Assert.That(Stimuli(), Is.EqualTo(unchanged));
 
-        provider.GenerateCommands();
-        var second = HeroTraces();
-        var search = second.SingleOrDefault(trace => trace.ModuleName == nameof(SearchModule));
-        var capture = second.SingleOrDefault(trace => trace.ModuleName == nameof(CaptureModule) && trace.Outcome == "executed");
-        Assert.That(search, Is.Not.Null, "Missing coverage: no continuing Search decision.");
-        Assert.That(search.Target, Is.EqualTo("location:" + ruins.ShortName));
-        Assert.That(search.BlockingReason, Is.EqualTo(BlockedReasonCategories.InsufficientMoves));
-        Assert.That(capture, Is.Not.Null, "Missing coverage: no executed Capture fallback for this hero.");
-        Assert.That(capture.Target, Is.EqualTo("city:" + opportunity.ShortName));
-        Assert.That(search.Score, Is.GreaterThan(capture.Score), "Search must remain the preferred objective.");
-        var commands = provider.GetBufferedCommands().ToList();
-        Assert.That(commands.OfType<CaptureCityCommand>(), Is.Empty,
-            "This reproduction concerns travel only, not an immediately useful capture.");
-        var move = commands.OfType<MoveOnceCommand>().Single();
-        Assert.That(move.Armies.Select(army => army.Id), Is.EqualTo(new[] { initialId }));
-        Execute(commands);
-
-        Assert.That(Stimuli(), Is.EqualTo(unchanged), "No intervening external stimulus may explain the reversal.");
-        Assert.That(hero.MovesRemaining, Is.Zero);
+        for (var decision = 0; decision < 2; decision++)
+        {
+            provider.GenerateCommands();
+            var traces = HeroTraces();
+            var search = traces.SingleOrDefault(trace => trace.ModuleName == nameof(SearchModule));
+            Assert.That(search, Is.Not.Null, "Missing coverage: no continuing Search decision.");
+            Assert.That(search.Target, Is.EqualTo("location:" + ruins.ShortName));
+            Assert.That(search.BlockingReason, Is.EqualTo(BlockedReasonCategories.InsufficientMoves));
+            Assert.That(traces.Any(trace => trace.ModuleName == nameof(CaptureModule) &&
+                trace.Outcome == "executed"), Is.False);
+            var commands = provider.GetBufferedCommands();
+            Assert.That(commands, Has.Count.EqualTo(1));
+            Assert.That(commands.Single(), Is.InstanceOf<EndTurnCommand>(),
+                "Waiting must end the turn, not queue lower-priority capture travel.");
+            // Inspect but do not execute EndTurn: both decisions observe the same turn.
+            Assert.That(hero.Tile, Is.SameAs(map[6, 3]));
+            Assert.That(hero.MovesRemaining, Is.EqualTo(1));
+            Assert.That(Stimuli(), Is.EqualTo(unchanged));
+        }
         Assert.That(steps, Is.EqualTo(new[]
         {
             (initialId, initialTurn, 5, 3),
-            (initialId, initialTurn, 6, 3),
-            (initialId, initialTurn, 5, 3)
-        }), "Missing coverage: require actual same-army, same-turn A-B-A steps, not queued intent.");
+            (initialId, initialTurn, 6, 3)
+        }), "The executed search progress must be retained.");
+    }
 
-        // Investigative red assertion, reached only after the complete causal witness above.
-        Assert.That(hero.Tile, Is.SameAs(map[6, 3]),
-            "Unchanged preferred search lost its progress to a distant capture's movement-only fallback.");
+    [Test]
+    public void InvalidatedSearchReleasesHeroForCaptureTravel()
+    {
+        SetUpJourney(immediateCapture: false);
+        provider.GenerateCommands();
+        Assert.That(HeroTraces().Any(trace => trace.ModuleName == nameof(SearchModule) &&
+            trace.Outcome == "executed"), Is.True);
+        Execute(provider.GetBufferedCommands().ToList(), allowSearchRouteExhaustion: true);
+        provider.GenerateCommands();
+        Assert.That(provider.GetBufferedCommands().Single(), Is.InstanceOf<EndTurnCommand>());
+
+        ruins.Searched = true;
+        provider.GenerateCommands();
+        var capture = HeroTraces().SingleOrDefault(trace => trace.ModuleName == nameof(CaptureModule) &&
+            trace.Outcome == "executed");
+        Assert.That(capture, Is.Not.Null, "Search invalidation must release the capture alternative.");
+        Assert.That(capture.Target, Is.EqualTo("city:" + opportunity.ShortName));
+        var move = provider.GetBufferedCommands().OfType<MoveOnceCommand>().Single();
+        Assert.That(move.Armies, Is.EqualTo(new[] { hero }));
+        Assert.That(move.Path, Does.Contain(map[5, 3]));
+        Assert.That(hero.Tile, Is.SameAs(map[6, 3]), "This control checks regenerated intent, not a completed journey.");
     }
 
     [Test]

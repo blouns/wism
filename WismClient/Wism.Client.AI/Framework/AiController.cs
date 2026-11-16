@@ -162,6 +162,18 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                if (!isWinningBid && bid.Module is CaptureModule &&
+                    HasReservedArmy(bid, armyIdsWaitingForSearch) &&
+                    generated.Any(command => command is MoveOnceCommand) &&
+                    generated.All(command => command is MoveOnceCommand ||
+                        command is SelectArmyCommand || command is DeselectArmyCommand))
+                {
+                    // Suppress only travel plus selection housekeeping. Keep any batch
+                    // containing capture, combat, or another actionable command intact.
+                    logger?.LogInformation("[Adapta] Skipping capture travel fallback while the stack waits for movement to continue its search.");
+                    continue;
+                }
+
                 var generatedBeforeSuppression = generated.Count;
                 generated = SuppressRepeatedCommandBatch(bid, generated);
                 LogBidCommands(bid, generated);
