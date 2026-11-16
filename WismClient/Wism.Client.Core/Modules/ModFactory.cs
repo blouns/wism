@@ -31,8 +31,8 @@ namespace Wism.Client.Modules
 
         public static string ModPath { get; set; } = "mod";
         public static string WorldPath { get; set; } = "Illuria";
-        public static string WorldsPath { get; set; } = "worlds";
-        public static string HeroPath { get; set; } = "hero.json";
+        public static string WorldsPath { get; set; } = "Worlds";
+        public static string HeroPath { get; set; } = "Hero.json";
         public static IList<string> ActiveFeaturePackIds { get; set; } = new List<string>();
 
         public static void ResetCache()

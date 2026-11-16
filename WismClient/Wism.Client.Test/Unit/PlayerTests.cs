@@ -196,7 +196,7 @@ public class PlayerTests
 
     private static IRecruitHeroStrategy GetRecruitHeroStrategy()
     {
-        var path = ModFactory.ModPath + "\\" + ModFactory.HeroPath;
+        var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath);
         return ModFactory.LoadRecruitHeroStrategy(path);
     }
 }
