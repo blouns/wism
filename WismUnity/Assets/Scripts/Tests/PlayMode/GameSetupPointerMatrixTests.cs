@@ -1268,6 +1268,9 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return Click(Find<Button>("StartButton").GetComponent<RectTransform>());
             yield return WaitFor(() => SceneManager.GetActiveScene().name == "Mini-Illuria" && Game.IsInitialized(), "Active world initialized");
             unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
+            yield return WaitFor(() => unity.InputManager.InputMode == InputMode.WaitForKey,
+                "Human turn announcement");
+            yield return KeyPress(Key.Space);
             var naming = UnityUtilities.GameObjectHardFind("SolicitInputPanel").GetComponent<SolicitInput>();
             yield return WaitFor(() => naming.IsInitialized(), "Human naming panel");
             naming.SetInputText("Recovery Hero");

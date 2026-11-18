@@ -332,6 +332,14 @@ public sealed partial class ArmyUiInputTests
                 () => $"Select hero after viewport layout: {input.LastPrimaryAction}; mode={input.InputMode}");
         }
         var adjacent = World.Current.Map[city.X - 1, city.Y];
+        var follow = Camera.main.GetComponent<CameraFollow>();
+        var selectionFocus = typeof(CameraFollow).GetField("selectionFocus",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.That(selectionFocus, Is.Not.Null);
+        // Selection starts a smooth pan; map coordinates must use the settled view.
+        yield return null;
+        yield return WaitFor(() => selectionFocus.GetValue(follow) == null,
+            () => "Selection camera pan must finish before the next map click.");
         yield return Click(ScreenPoint(adjacent));
         yield return WaitFor(() => hero.Tile == adjacent);
         yield return new WaitForLastCommand(manager.ControllerProvider);
