@@ -46,21 +46,21 @@ namespace Wism.Client.AI.Services
             }
 
             var nearbyEnemies = CountNearbyEnemies(player, origin);
-            if (nearbyEnemies == 0 && city != player.Capitol)
-            {
-                return stack;
-            }
-
             var friendlyCityArmies = city.MusterArmies()
                 .Where(army => army.Player == player)
                 .ToList();
+            // A fast enemy can threaten a city from beyond the local radius.
+            // Check renewed movement only when it can change the reserve decision.
+            var reachableThreat = (nearbyEnemies == 0 ||
+                (city == player.Capitol && friendlyCityArmies.Count == 1)) &&
+                CanEnemyReachCityOnNextTurn(city, player);
             if (city == player.Capitol && friendlyCityArmies.Count == 1 &&
-                CanEnemyReachCapitalOnNextTurn(city, player))
+                reachableThreat)
             {
                 return stack.Where(army => army != friendlyCityArmies[0]).ToList();
             }
 
-            if (nearbyEnemies == 0)
+            if (nearbyEnemies == 0 && !reachableThreat)
             {
                 return stack;
             }
@@ -115,7 +115,7 @@ namespace Wism.Client.AI.Services
                 System.Math.Ceiling(throughput)));
         }
 
-        private static bool CanEnemyReachCapitalOnNextTurn(City city, Player player)
+        private static bool CanEnemyReachCityOnNextTurn(City city, Player player)
         {
             var approaches = city.GetTiles()
                 .Where(tile => tile != null)
