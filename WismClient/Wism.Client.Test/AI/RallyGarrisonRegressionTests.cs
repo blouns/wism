@@ -27,8 +27,8 @@ public class RallyGarrisonRegressionTests
         foreach (var a in Game.Current.Players.SelectMany(p => p.GetArmies()).ToArray()) a.Kill();
         var city = player.GetCities().First();
         var home = city.Tile;
-        var moverTile = World.Current.Map[home.X + 3, home.Y + 2];
-        var receiverTile = World.Current.Map[home.X + 2, home.Y + 2];
+        var moverTile = World.Current.Map[home.X + 3, home.Y];
+        var receiverTile = World.Current.Map[home.X + 2, home.Y];
         var threatTile = World.Current.Map[home.X - 1, home.Y + 1];
         moverTile.Terrain = receiverTile.Terrain = threatTile.Terrain = MapBuilder.TerrainKinds["Grass"];
         Assert.That(threatTile.City, Is.Null);
