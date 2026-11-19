@@ -263,6 +263,14 @@ namespace Wism.Client.AI.Tactical
             return enemies
                 .Select(enemy => enemy.Tile)
                 .Where(tile => tile != null)
+                // A city defends its entire footprint. Approach and attack its
+                // nearest tile, not the interior tile where a defender stands.
+                .Select(tile => tile.City == null ? tile : tile.City.GetTiles()
+                    .Where(cityTile => cityTile != null)
+                    .OrderBy(cityTile => AiUtilities.GetManhattanDistance(leader.Tile, cityTile))
+                    .ThenBy(cityTile => cityTile.X)
+                    .ThenBy(cityTile => cityTile.Y)
+                    .First())
                 .Distinct()
                 .OrderBy(tile => AiUtilities.GetManhattanDistance(leader.Tile, tile))
                 .ThenBy(tile => tile.X)
