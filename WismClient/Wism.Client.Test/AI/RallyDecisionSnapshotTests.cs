@@ -50,7 +50,7 @@ public class RallyDecisionSnapshotTests
         first[0].Armies.Clear();
         Assert.That(Snapshot("repeat", module.GenerateBids(World.Current).Cast<StrategicBid>()), Is.EqualTo(signature),
             "Caller mutations must not contaminate the next decision.");
-        var recruit = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[14, 8]);
+        var recruit = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[6, 8]);
         Assert.That(Snapshot("production", module.GenerateBids(World.Current).Cast<StrategicBid>()), Is.Not.EqualTo(signature));
         var mover = field[1];
         Assert.That(TestUtilities.Select(cp, new List<Army> { mover }), Is.EqualTo(ActionState.Succeeded));
