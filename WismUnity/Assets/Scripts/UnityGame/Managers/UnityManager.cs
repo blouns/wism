@@ -1282,6 +1282,9 @@ namespace Assets.Scripts.Managers
         internal void SetArmyCameraTarget(Transform target, Player player)
         {
             if (this.GameMenu != null && this.GameMenu.IsOpen) return;
+            // Stationary selected armies are drawn as visitors too. Their redraw
+            // must not replace the reticle target of an explicit selection pan.
+            if (Game.Current.GameState != GameState.MovingArmy) return;
             this.cameraFollow.target = ShouldFollowArmy(player) ? target : null;
         }
     }

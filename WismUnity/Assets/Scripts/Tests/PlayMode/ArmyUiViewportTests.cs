@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Assets.Scripts.UI;
 using Assets.Scripts.Managers;
+using Assets.Tests.PlayMode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -237,6 +238,66 @@ public sealed partial class ArmyUiInputTests
             Capture("offscreen-next-framed");
         }
         finally { follow.scale = originalScale; }
+    }
+
+    [UnityTest]
+    public IEnumerator Viewport_NextLeavesCityPickingAndAcceptsMovement()
+    {
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.P));
+        yield return null;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return WaitFor(() => unity.ProductionMode == ProductionMode.SelectCity);
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+        yield return null;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return WaitFor(() => Game.Current.ArmiesSelected());
+        Assert.That(unity.ProductionMode, Is.EqualTo(ProductionMode.None),
+            "Next selected an army but left map clicks owned by production city picking.");
+        // Isolate pointer routing from the separate smooth-pan regression.
+        var follow = Camera.main.GetComponent<CameraFollow>();
+        follow.target = null;
+        follow.SetCameraTarget(unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y));
+        var destination = World.Current.Map[hero.X + 1, hero.Y];
+        yield return Click(ScreenPoint(destination));
+        Assert.That(input.LastPrimaryAction, Is.EqualTo("army.move"));
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        Assert.That(hero.Tile, Is.SameAs(destination));
+    }
+
+    [UnityTest]
+    public IEnumerator Viewport_RepeatedNextCentersBeforePointerMovement()
+    {
+        var camera = Camera.main;
+        var follow = camera.GetComponent<CameraFollow>();
+        var pan = typeof(CameraFollow).GetField("selectionFocus", BindingFlags.Instance | BindingFlags.NonPublic);
+        for (var cycle = 0; cycle < 4; cycle++)
+        {
+            if (Game.Current.ArmiesSelected())
+            {
+                manager.DeselectArmies();
+                yield return new WaitForLastCommand(manager.ControllerProvider);
+            }
+            hero.MovesRemaining = 20;
+            follow.target = null;
+            follow.SetCameraTarget(unity.WorldTilemap.ConvertGameToUnityVector(8, 8));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return WaitFor(() => Game.Current.ArmiesSelected());
+            Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(hero));
+            yield return WaitFor(() => pan.GetValue(follow) == null,
+                () => $"Selection pan stuck on cycle {cycle}; state={Game.Current.GameState}");
+            var point = camera.WorldToViewportPoint(unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y));
+            Assert.That(Vector2.Distance(point, new Vector2(0.5f, 0.5f)), Is.LessThan(0.01f));
+
+            var origin = hero.Tile;
+            var destination = World.Current.Map[hero.X + (cycle % 2 == 0 ? 1 : -1), hero.Y];
+            yield return Click(ScreenPoint(destination));
+            Assert.That(input.LastPrimaryAction, Is.EqualTo("army.move"), $"Movement press rejected on cycle {cycle}");
+            yield return new WaitForLastCommand(manager.ControllerProvider);
+            Assert.That(hero.Tile, Is.SameAs(destination), $"Movement did not execute on cycle {cycle}; origin={origin}");
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
+        }
     }
 
     [UnityTest]
