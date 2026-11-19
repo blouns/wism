@@ -6,6 +6,7 @@ using Wism.Client.AI.Services;
 using Wism.Client.AI.Tactical;
 using Wism.Client.Common;
 using Wism.Client.Core;
+using Wism.Client.Controllers;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
