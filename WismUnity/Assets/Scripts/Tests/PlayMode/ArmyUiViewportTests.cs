@@ -243,7 +243,7 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator Viewport_RepeatedNextCentersBeforePointerMovement()
     {
-        var camera = unity.GetMainCamera();
+        var camera = Camera.main;
         var follow = camera.GetComponent<CameraFollow>();
         var pan = typeof(CameraFollow).GetField("selectionFocus", BindingFlags.Instance | BindingFlags.NonPublic);
         for (var cycle = 0; cycle < 4; cycle++)
