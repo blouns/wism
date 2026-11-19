@@ -241,6 +241,30 @@ public sealed partial class ArmyUiInputTests
     }
 
     [UnityTest]
+    public IEnumerator Viewport_NextLeavesCityPickingAndAcceptsMovement()
+    {
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.P));
+        yield return null;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return WaitFor(() => unity.ProductionMode == ProductionMode.SelectCity);
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+        yield return null;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return WaitFor(() => Game.Current.ArmiesSelected());
+        Assert.That(unity.ProductionMode, Is.EqualTo(ProductionMode.None),
+            "Next selected an army but left map clicks owned by production city picking.");
+        // Isolate pointer routing from the separate smooth-pan regression.
+        var follow = Camera.main.GetComponent<CameraFollow>();
+        follow.target = null;
+        follow.SetCameraTarget(unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y));
+        var destination = World.Current.Map[hero.X + 1, hero.Y];
+        yield return Click(ScreenPoint(destination));
+        Assert.That(input.LastPrimaryAction, Is.EqualTo("army.move"));
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        Assert.That(hero.Tile, Is.SameAs(destination));
+    }
+
+    [UnityTest]
     public IEnumerator Viewport_RepeatedNextCentersBeforePointerMovement()
     {
         var camera = Camera.main;
