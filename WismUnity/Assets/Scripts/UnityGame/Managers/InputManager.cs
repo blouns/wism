@@ -123,7 +123,16 @@ namespace Assets.Scripts.Managers
             }
             switch (action)
             {
-                case GameplayAction.NextArmy: GameManager.SelectNextArmy(); break;
+                case GameplayAction.NextArmy:
+                    // Choosing an army leaves the non-modal city picker; otherwise
+                    // the army is selected but subsequent map presses cannot move it.
+                    if (UnityManager.ProductionMode == ProductionMode.SelectCity)
+                    {
+                        UnityManager.ProductionMode = ProductionMode.None;
+                        ResetPrimaryGesture();
+                    }
+                    GameManager.SelectNextArmy();
+                    break;
                 case GameplayAction.SkipArmy: GameManager.QuitSelectedArmies(); break;
                 case GameplayAction.Defend: GameManager.DefendSelectedArmies(); break;
                 case GameplayAction.Search: GameManager.SearchLocation(); break;

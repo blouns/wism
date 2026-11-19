@@ -130,6 +130,7 @@ public class CameraFollow : MonoBehaviour
         this.target = this.selectionFocus = focus;
         this.selectionPanOrigin = this.transform.position;
         this.selectionPanElapsed = 0f;
+        this.centered = false;
     }
 
     private void HandleCameraMove()
