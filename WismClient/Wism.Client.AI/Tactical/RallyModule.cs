@@ -118,9 +118,15 @@ namespace Wism.Client.AI.Tactical
             }
 
             var origin = armies[0].Tile;
-            var residentCount = stacks.FirstOrDefault(stack => stack[0].Tile == origin)?.Count ?? armies.Count;
+            var residentCount = this.garrisonPolicy.GetMobileArmies(
+                stacks.FirstOrDefault(stack => stack[0].Tile == origin) ?? armies).Count;
             // Strictly increasing size, then stable tile order, prevents reciprocal rendezvous.
             var candidates = stacks
+                // A fixed city garrison cannot reinforce an assault. Counting it
+                // as a rally force sends mobile units home without forming a
+                // larger mobile stack, which can repeat on every siege approach.
+                .Select(stack => this.garrisonPolicy.GetMobileArmies(stack))
+                .Where(stack => stack.Count > 0)
                 .Where(stack => stack.Count > residentCount ||
                     (stack.Count == residentCount &&
                      (stack[0].Tile.X < origin.X || (stack[0].Tile.X == origin.X && stack[0].Tile.Y < origin.Y))))
