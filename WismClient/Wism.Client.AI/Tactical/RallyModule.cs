@@ -42,10 +42,10 @@ namespace Wism.Client.AI.Tactical
                 return bids;
             }
 
-            var stacks = GetFriendlyStacks(player);
+            var stacks = GetMobileStacks(GetFriendlyStacks(player));
             foreach (var residentStack in stacks)
             {
-                var stack = this.garrisonPolicy.GetMobileArmies(residentStack.Where(army => army.MovesRemaining > 0).ToList());
+                var stack = residentStack.Where(army => army.MovesRemaining > 0).ToList();
                 var target = FindRallyTarget(stack, stacks);
                 if (target == null)
                 {
@@ -86,7 +86,7 @@ namespace Wism.Client.AI.Tactical
                 return commands;
             }
 
-            var stacks = GetFriendlyStacks(armies[0].Player);
+            var stacks = GetMobileStacks(GetFriendlyStacks(armies[0].Player));
             var target = FindRallyTarget(armies, stacks);
             if (target == null)
             {
@@ -110,6 +110,17 @@ namespace Wism.Client.AI.Tactical
                 .ToList();
         }
 
+        private List<List<Army>> GetMobileStacks(List<List<Army>> stacks)
+        {
+            // Eligibility is stable during one bid/command calculation. Rebuild
+            // on every call so movement, casualties and production are observed.
+            // Copy each list: the no-reserve policy can return its input directly.
+            // Exhausted receivers remain eligible for incoming reinforcements.
+            return stacks.Select(stack => this.garrisonPolicy.GetMobileArmies(stack).ToList())
+                .Where(stack => stack.Count > 0)
+                .ToList();
+        }
+
         private RallyTarget FindRallyTarget(List<Army> armies, List<List<Army>> stacks)
         {
             if (armies == null || armies.Count == 0 || stacks == null || stacks.Count == 0)
@@ -118,15 +129,12 @@ namespace Wism.Client.AI.Tactical
             }
 
             var origin = armies[0].Tile;
-            var residentCount = this.garrisonPolicy.GetMobileArmies(
-                stacks.FirstOrDefault(stack => stack[0].Tile == origin) ?? armies).Count;
+            var residentCount = stacks.FirstOrDefault(stack => stack[0].Tile == origin)?.Count ?? armies.Count;
             // Strictly increasing size, then stable tile order, prevents reciprocal rendezvous.
             var candidates = stacks
                 // A fixed city garrison cannot reinforce an assault. Counting it
                 // as a rally force sends mobile units home without forming a
                 // larger mobile stack, which can repeat on every siege approach.
-                .Select(stack => this.garrisonPolicy.GetMobileArmies(stack))
-                .Where(stack => stack.Count > 0)
                 .Where(stack => stack.Count > residentCount ||
                     (stack.Count == residentCount &&
                      (stack[0].Tile.X < origin.X || (stack[0].Tile.X == origin.X && stack[0].Tile.Y < origin.Y))))
