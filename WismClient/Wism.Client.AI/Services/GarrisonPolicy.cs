@@ -53,10 +53,12 @@ namespace Wism.Client.AI.Services
                 .Where(army => army.Player == player)
                 .ToList();
             // A fast enemy can threaten a city from beyond the local radius.
+            // A sole defender needs one reaction turn before an approaching enemy
+            // arrives. Spare defenders retain the existing one-turn horizon.
             // Check renewed movement only when it can change the reserve decision.
             var reachableThreat = (nearbyEnemies == 0 ||
                 (city == player.Capitol && friendlyCityArmies.Count == 1)) &&
-                CanEnemyReachCityOnNextTurn(city, player);
+                CanEnemyReachCity(city, player, friendlyCityArmies.Count == 1 ? 2 : 1);
             if (city == player.Capitol && friendlyCityArmies.Count == 1 &&
                 reachableThreat)
             {
@@ -118,7 +120,7 @@ namespace Wism.Client.AI.Services
                 System.Math.Ceiling(throughput)));
         }
 
-        private static bool CanEnemyReachCityOnNextTurn(City city, Player player)
+        private static bool CanEnemyReachCity(City city, Player player, int turns)
         {
             var approaches = city.GetTiles()
                 .Where(tile => tile != null)
@@ -137,7 +139,7 @@ namespace Wism.Client.AI.Services
                 var attacker = new List<Army> { enemy };
                 foreach (var approach in approaches)
                 {
-                    var movesToApproach = enemy.Moves - approach.EntryCost;
+                    var movesToApproach = enemy.Moves * turns - approach.EntryCost;
                     var distance = System.Math.Max(System.Math.Abs(enemy.Tile.X - approach.Tile.X),
                         System.Math.Abs(enemy.Tile.Y - approach.Tile.Y));
                     if (distance > movesToApproach)
