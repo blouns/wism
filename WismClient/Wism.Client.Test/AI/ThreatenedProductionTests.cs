@@ -33,6 +33,8 @@ public class ThreatenedProductionTests
     {
         var f = CreateFixture(condition);
         var prior = f.City.Barracks.ArmyInTraining;
+        var priorDestination = prior.DestinationCity;
+        var priorTurns = prior.TurnsToProduce;
         var gold = f.Player.Gold;
         var module = new ProductionModule(f.Controllers.CityController, TestUtilities.CreateLogFactory().CreateLogger());
         var commands = module.GenerateCommands(World.Current).OfType<StartProductionCommand>()
@@ -40,6 +42,8 @@ public class ThreatenedProductionTests
         Assert.That(commands.Count, Is.EqualTo(replace ? 1 : 0));
         Assert.That(f.City.Barracks.ArmyInTraining, Is.SameAs(prior), "Planning must not mutate production.");
         Assert.That(f.Player.Gold, Is.EqualTo(gold));
+        Assert.That(prior.DestinationCity, Is.SameAs(priorDestination));
+        Assert.That(prior.TurnsToProduce, Is.EqualTo(priorTurns));
         if (replace)
         {
             Assert.That(commands[0].ArmyInfo.ShortName, Is.EqualTo("LightInfantry"));
