@@ -19,7 +19,7 @@ namespace Wism.Client.Test.AI;
 public class ThreatenedProductionTests
 {
     [TestCase("slow-local", true)]
-    [TestCase("remote", true)]
+    [TestCase("remote", false)]
     [TestCase("near-completion", false)]
     [TestCase("barrier", false)]
     [TestCase("distant", false)]

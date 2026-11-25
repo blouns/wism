@@ -131,8 +131,10 @@ namespace Wism.Client.AI.Strategic
         private ProductionInfo ChooseEarlierLocalDefender(City city, List<City> ownedCities, Player player)
         {
             // Reconsider a stranded capital replacement, not normal frontier
-            // production choices or the opening build order.
-            if (city != player.Capitol || !city.Barracks.ProducingArmy())
+            // production choices, forward delivery plans, or the opening build order.
+            var project = city.Barracks.ArmyInTraining;
+            if (city != player.Capitol || project == null ||
+                (project.DestinationCity != null && project.DestinationCity != city))
             {
                 return null;
             }
