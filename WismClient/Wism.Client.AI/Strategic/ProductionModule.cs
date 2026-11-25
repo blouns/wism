@@ -9,6 +9,7 @@ using Wism.Client.Common;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.Core.Armies;
+using Wism.Client.Core.Armies.DeploymentStrategies;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -129,6 +130,12 @@ namespace Wism.Client.AI.Strategic
 
         private ProductionInfo ChooseEarlierLocalDefender(City city, List<City> ownedCities, Player player)
         {
+            // Reconsider a stranded capital replacement, not normal frontier
+            // production choices or the opening build order.
+            if (city != player.Capitol || !city.Barracks.ProducingArmy())
+            {
+                return null;
+            }
             if (city.GetTiles().SelectMany(tile => tile.GetAllArmies())
                 .Any(army => army.Player == player && !army.IsDead))
             {
@@ -160,13 +167,23 @@ namespace Wism.Client.AI.Strategic
         private static int EarliestLocalReplacement(City target, List<City> ownedCities)
         {
             var earliest = int.MaxValue;
+            var deployment = new DefaultDeploymentStrategy();
             foreach (var source in ownedCities)
             {
                 // Deliveries are FIFO, at most one per source per turn. Preserve
                 // paid units already in transit and account for those ahead of them.
                 var previousDelivery = 0;
+                var blockedQueue = false;
                 foreach (var delivery in source.Barracks.ArmiesToDeliver ?? new Queue<ArmyInTraining>())
                 {
+                    if (!deployment.TryFindNextOpenTile(source.Player, delivery.ArmyInfo,
+                        (delivery.DestinationCity ?? source).Tile, out _))
+                    {
+                        // A blocked head does not advance; later deliveries have
+                        // no established arrival time until that blockage clears.
+                        blockedQueue = true;
+                        break;
+                    }
                     previousDelivery = System.Math.Max(previousDelivery + 1, delivery.TurnsToDeliver);
                     if ((delivery.DestinationCity ?? source) == target && IsLandDefender(delivery.ArmyInfo))
                     {
@@ -180,6 +197,11 @@ namespace Wism.Client.AI.Strategic
                     continue;
                 }
 
+                if (!deployment.TryFindNextOpenTile(source.Player, training.ArmyInfo, target.Tile, out _) ||
+                    (training.DestinationCity != null && blockedQueue))
+                {
+                    continue;
+                }
                 var arrival = System.Math.Max(0, training.TurnsToProduce);
                 if (training.DestinationCity != null)
                 {

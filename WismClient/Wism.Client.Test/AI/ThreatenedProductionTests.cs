@@ -27,6 +27,8 @@ public class ThreatenedProductionTests
     [TestCase("selected-resident", false)]
     [TestCase("no-gold", false)]
     [TestCase("incoming", false)]
+    [TestCase("noncapital", false)]
+    [TestCase("blocked-incoming", true)]
     public void ReplacesOnlyLateUnsupportedProduction(string condition, bool replace)
     {
         var f = CreateFixture(condition);
@@ -44,11 +46,22 @@ public class ThreatenedProductionTests
             Assert.That(commands[0].DestinationCity, Is.Null, "The emergency unit must deploy at home.");
             Assert.That(TestUtilities.ExecuteCommandUntilDone(f.Controllers.CommandController, commands[0]),
                 Is.EqualTo(ActionState.Succeeded));
-            Assert.That(f.City.Barracks.ArmyInTraining.TurnsToProduce, Is.EqualTo(1));
+            Assert.That(f.City.Barracks.ArmyInTraining.TurnsToProduce, Is.EqualTo(condition=="blocked-incoming" ? 2 : 1));
             Assert.That(new ProductionModule(f.Controllers.CityController, TestUtilities.CreateLogFactory().CreateLogger())
                 .GenerateCommands(World.Current).OfType<StartProductionCommand>().Any(c => c.ProductionCity == f.City), Is.False,
                 "Replanning must not restart the replacement that is already due next turn.");
         }
+    }
+
+    [Test]
+    public void IdleCapitalKeepsItsNormalProductionChoice()
+    {
+        var f = CreateFixture("slow-local");
+        f.City.Barracks.StopProduction();
+        f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("HeavyInfantry"),World.Current.Map[10,3]);
+        var command = new ProductionModule(f.Controllers.CityController, TestUtilities.CreateLogFactory().CreateLogger())
+            .GenerateCommands(World.Current).OfType<StartProductionCommand>().Single(c => c.ProductionCity==f.City);
+        Assert.That(command.ArmyInfo.ShortName, Is.EqualTo("Cavalry"), "An opening build is not an overdue replacement.");
     }
 
     [Test]
@@ -114,14 +127,15 @@ public class ThreatenedProductionTests
         var enemyPlayer = Player.Create(Clan.Create(ModFactory.FindClanInfo("Elvallie")));
         Game.Current.Players.Add(enemyPlayer);
         var roster = new[] {
-            new ProductionInfo { ArmyInfoName="LightInfantry", Strength=3, Moves=10, TurnsToProduce=1, Upkeep=4 },
+            new ProductionInfo { ArmyInfoName="LightInfantry", Strength=3, Moves=10, TurnsToProduce=condition=="blocked-incoming" ? 2 : 1, Upkeep=4 },
             new ProductionInfo { ArmyInfoName="Cavalry", Strength=6, Moves=16, TurnsToProduce=4, Upkeep=8 } };
         var city = AddCity("ReplacementCity", map[2,3], roster);player.ClaimCity(city);
         var rear = AddCity("RearCity", map[26,3], Array.Empty<ProductionInfo>());player.ClaimCity(rear);
         enemyPlayer.ClaimCity(AddCity("EnemyHome", map[25,6], Array.Empty<ProductionInfo>()));
+        if (condition=="noncapital") player.Capitol=rear;
         player.Gold = 100;
         Assert.That(city.Barracks.StartProduction(ArmyInfo.GetArmyInfo("Cavalry"), condition=="remote" ? rear : null), Is.True);
-        city.Barracks.ArmyInTraining.TurnsToProduce = condition=="near-completion" ? 1 : 2;
+        city.Barracks.ArmyInTraining.TurnsToProduce = condition=="near-completion" ? 1 : condition=="blocked-incoming" ? 3 : 2;
         var enemy = enemyPlayer.ConscriptArmy(ArmyInfo.GetArmyInfo("HeavyInfantry"), map[condition=="distant" ? 22 : 13,3]);
         enemy.Moves = enemy.MovesRemaining = 8;
         if (condition=="barrier") map[7,3].Terrain=MapBuilder.TerrainKinds["Water"];
@@ -133,6 +147,17 @@ public class ThreatenedProductionTests
         }
         if (condition=="incoming") rear.Barracks.ArmiesToDeliver = new Queue<ArmyInTraining>(new[] {
             new ArmyInTraining { ArmyInfo=ArmyInfo.GetArmyInfo("LightInfantry"), ProductionCity=rear, DestinationCity=city, TurnsToDeliver=1 } });
+        if (condition=="blocked-incoming")
+        {
+            map[25,3].Terrain = map[28,3].Terrain = MapBuilder.TerrainKinds["Water"];
+            foreach (var tile in rear.GetTiles())
+                for (var i=0;i<Army.MaxArmies;i++) player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"),tile);
+            rear.Barracks.ArmiesToDeliver = new Queue<ArmyInTraining>(new[] {
+                new ArmyInTraining { ArmyInfo=ArmyInfo.GetArmyInfo("LightInfantry"), ProductionCity=rear, DestinationCity=rear, TurnsToDeliver=0 },
+                new ArmyInTraining { ArmyInfo=ArmyInfo.GetArmyInfo("LightInfantry"), ProductionCity=rear, DestinationCity=city, TurnsToDeliver=1 } });
+            Assert.That(new Wism.Client.Core.Armies.DeploymentStrategies.DefaultDeploymentStrategy()
+                .TryFindNextOpenTile(player, ArmyInfo.GetArmyInfo("LightInfantry"),rear.Tile,out _), Is.False);
+        }
         return (cp,player,city,enemy);
     }
 
