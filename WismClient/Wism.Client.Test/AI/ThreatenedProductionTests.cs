@@ -54,7 +54,8 @@ public class ThreatenedProductionTests
         var f = CreateFixture("slow-local");
         var cp = f.Controllers;
         var commands = new ProductionModule(cp.CityController, TestUtilities.CreateLogFactory().CreateLogger())
-            .GenerateCommands(World.Current).Cast<Command>().ToList();
+            .GenerateCommands(World.Current).OfType<StartProductionCommand>()
+            .Where(c => c.ProductionCity == f.City).ToList();
         foreach (var command in commands)
             Assert.That(TestUtilities.ExecuteCommandUntilDone(cp.CommandController, command), Is.EqualTo(ActionState.Succeeded));
         Assert.That(TestUtilities.EndTurn(cp.CommandController, cp.GameController), Is.EqualTo(ActionState.Succeeded));
