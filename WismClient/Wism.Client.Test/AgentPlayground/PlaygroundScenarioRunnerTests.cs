@@ -14,6 +14,7 @@ using Wism.Client.Modules.Infos;
 using Wism.Client.Pathing;
 using Wism.Client.Commands;
 using Wism.Client.Commands.Players;
+using Wism.Client.Controllers;
 using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.AgentPlayground;
