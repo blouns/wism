@@ -12,6 +12,9 @@ using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 using Wism.Client.Pathing;
+using Wism.Client.Commands;
+using Wism.Client.Commands.Players;
+using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.AgentPlayground;
 
@@ -90,14 +93,24 @@ public class PlaygroundScenarioRunnerTests
         Assert.That(target.MusterArmies(), Is.Empty);
         Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(player));
         army.MovesRemaining = 0;
-        Game.Current.Transition(GameState.StartingTurn);
+        // Movement resets at EndTurn, not StartTurn. Reach the persisted
+        // boundary through the same commands used in normal play.
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.EndTurn(controllers.CommandController, controllers.GameController), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(army.MovesRemaining, Is.EqualTo(army.Moves));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(enemy));
+        Assert.That(TestUtilities.ExecuteCommandUntilDone(controllers.CommandController,
+            new StartTurnCommand(controllers.GameController, enemy)), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.EndTurn(controllers.CommandController, controllers.GameController), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(player));
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
         Directory.CreateDirectory(output);
         var checkpoint = Path.Combine(output, "starting-turn.json");
         File.WriteAllText(checkpoint, JsonConvert.SerializeObject(Game.Current.Snapshot()));
         Assert.That(runner.Jump(checkpoint).Status, Is.EqualTo("Passed"));
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
-        Assert.That(Game.Current.GetCurrentPlayer().GetArmies().Single().MovesRemaining, Is.Zero,
-            "The persisted boundary must require real StartTurn preparation, not already-refreshed movement.");
+        Assert.That(Game.Current.GetCurrentPlayer().GetArmies().Single().MovesRemaining, Is.EqualTo(army.Moves),
+            "A normal StartingTurn checkpoint retains movement refreshed at the preceding EndTurn.");
         Assert.That(runner.ProfileCheckpoint(checkpoint, Path.Combine(output, "comparison"), repetitions: 2), Is.True);
         var comparison = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(output, "comparison", "comparison.json")));
         Assert.That((string)comparison["Preparation"], Is.EqualTo("StartTurnCommand before measurement when StartingTurn"));
