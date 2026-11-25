@@ -3,11 +3,17 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Wism.Client.AI.Services;
+using Wism.Client.AI.Framework;
+using Wism.Client.AI.InfluenceMaps;
+using Wism.Client.AI.Strategic;
+using Wism.Client.AI.Tactical;
+using Wism.Client.Commands;
 using Wism.Client.Core;
 using Wism.Client.Controllers;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
+using Wism.Client.Pathing;
 using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.AI;
@@ -114,6 +120,139 @@ public class CityThreatReachTests
         Assert.That(TestUtilities.AttackUntilDone(cp.CommandController, cp.ArmyController, attacker, 3, 3),
             Is.AnyOf(ActionState.Succeeded, ActionState.Failed));
         Assert.That(f.Enemy.IsDead || f.Defenders[0].IsDead, Is.True, "A legal battle must actually occur.");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DecisionReusesPositiveAndNegativeQueriesOnlyWithinScope(bool barrier)
+    {
+        var f = CreateReactionFixture(13, 1, barrier);
+        var city = f.Defenders[0].Tile.City;
+        var player = f.Defenders[0].Player;
+        var pathing = new CountingPathing(Game.Current.PathingStrategy);
+        Game.Current.PathingStrategy = pathing;
+        var policy = new GarrisonPolicy();
+        Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.EqualTo(!barrier));
+        var oneQuery = pathing.Calls;
+        Assert.That(oneQuery, Is.GreaterThan(0));
+        policy.CanEnemyReachCity(city, player, 2);
+        Assert.That(pathing.Calls, Is.EqualTo(2 * oneQuery), "Unscoped calls must stay fresh.");
+        pathing.Calls = 0;
+        using (policy.BeginDecision())
+        {
+            for (var i = 0; i < 6; i++)
+                Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.EqualTo(!barrier));
+        }
+        Assert.That(pathing.Calls, Is.EqualTo(oneQuery), "Six modules need only one route calculation.");
+
+        World.Current.Map[7, 3].Terrain = MapBuilder.TerrainKinds[barrier ? "Road" : "Water"];
+        using (policy.BeginDecision())
+            Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.EqualTo(barrier));
+    }
+
+    [Test]
+    public void DecisionSeparatesCitiesPlayersAndHorizons()
+    {
+        var f = CreateReactionFixture(13, 1, false);
+        var city = f.Defenders[0].Tile.City;
+        var player = f.Defenders[0].Player;
+        var policy = new GarrisonPolicy();
+        using (policy.BeginDecision())
+        {
+            Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.True);
+            Assert.That(policy.CanEnemyReachCity(city, player, 1), Is.False);
+            Assert.That(policy.CanEnemyReachCity(city, f.Enemy.Player, 1), Is.True);
+        }
+        f.Enemy.Moves = 12;
+        using (policy.BeginDecision())
+        {
+            Assert.That(policy.CanEnemyReachCity(city, player, 1), Is.True);
+            Assert.That(policy.CanEnemyReachCity(player.Capitol, player, 1), Is.False);
+        }
+    }
+
+    [Test]
+    public void NewDecisionSeesCasualtiesReinforcementsAndMovement()
+    {
+        var f = CreateReactionFixture(13, 1, false);
+        var city = f.Defenders[0].Tile.City;
+        var player = f.Defenders[0].Player;
+        var enemyPlayer = f.Enemy.Player;
+        var policy = new GarrisonPolicy();
+        using (policy.BeginDecision()) Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.True);
+        f.Enemy.Kill();
+        using (policy.BeginDecision()) Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.False);
+        var reinforcement = enemyPlayer.ConscriptArmy(ArmyInfo.GetArmyInfo("HeavyInfantry"), World.Current.Map[13, 3]);
+        reinforcement.Moves = 8;
+        using (policy.BeginDecision()) Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.True);
+        reinforcement.Tile.RemoveArmies(new List<Army> { reinforcement });
+        World.Current.Map[24, 3].AddArmy(reinforcement);
+        using (policy.BeginDecision()) Assert.That(policy.CanEnemyReachCity(city, player, 2), Is.False);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ControllerDisposesDecisionAfterReturnOrException(bool throws)
+    {
+        var f = CreateReactionFixture(13, 1, false);
+        var policy = new GarrisonPolicy();
+        var pathing = new CountingPathing(Game.Current.PathingStrategy);
+        Game.Current.PathingStrategy = pathing;
+        var module = new QueryModule(() =>
+        {
+            policy.CanEnemyReachCity(f.Defenders[0].Tile.City, f.Defenders[0].Player, 2);
+            var first = pathing.Calls;
+            policy.CanEnemyReachCity(f.Defenders[0].Tile.City, f.Defenders[0].Player, 2);
+            Assert.That(pathing.Calls, Is.EqualTo(first));
+            if (throws) throw new InvalidOperationException("Test planning failure");
+        });
+        var controller = new AiController(new NoOpStrategy(), new List<ITacticalModule> { module },
+            new List<ITurnModule>(), null, new NoOpSpatialAdvisor(), garrisonPolicy: policy);
+        for (var i = 0; i < 2; i++)
+        {
+            var before = pathing.Calls;
+            if (throws) Assert.Throws<InvalidOperationException>(() => controller.ExecuteTurnAndReturnCommands(World.Current));
+            else Assert.That(controller.ExecuteTurnAndReturnCommands(World.Current), Is.Empty);
+            Assert.That(pathing.Calls, Is.GreaterThan(before), "The next decision must recalculate.");
+        }
+        Game.Current.Transition(GameState.GameOver);
+        Assert.That(controller.ExecuteTurnAndReturnCommands(World.Current), Is.Empty);
+        using (policy.BeginDecision()) { }
+    }
+
+    private sealed class NoOpStrategy : IStrategicModule
+    {
+        public void UpdateGoals(World world) { }
+        public void AllocateAssets(IEnumerable<IBid> bids) { }
+    }
+
+    private sealed class QueryModule : ITacticalModule
+    {
+        private readonly Action query;
+        public QueryModule(Action query) { this.query = query; }
+        public IEnumerable<IBid> GenerateBids(World world) { this.query(); return Array.Empty<IBid>(); }
+        public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world) => Array.Empty<ICommandAction>();
+    }
+
+    private sealed class CountingPathing : IConstrainedPathingStrategy
+    {
+        private readonly IPathingStrategy inner;
+        public int Calls;
+        public CountingPathing(IPathingStrategy inner) { this.inner = inner; }
+        public void FindShortestRoute(Tile[,] map, List<Army> armies, Tile target,
+            out IList<Tile> route, out float distance, bool ignoreClan = false)
+        {
+            this.Calls++;
+            this.inner.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan);
+        }
+        public void FindShortestRoute(Tile[,] map, List<Army> armies, Tile target,
+            out IList<Tile> route, out float distance, bool ignoreClan, Predicate<Tile> admitTile)
+        {
+            this.Calls++;
+            if (this.inner is IConstrainedPathingStrategy constrained)
+                constrained.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan, admitTile);
+            else this.inner.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan);
+        }
     }
 
     private static (ControllerProvider Controllers, List<Army> Defenders, Army Enemy) CreateReactionFixture(

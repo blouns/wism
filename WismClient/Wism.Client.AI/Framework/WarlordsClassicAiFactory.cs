@@ -51,7 +51,8 @@ namespace Wism.Client.AI.Framework
                 },
                 logger,
                 spatialAdvisor,
-                timingSink);
+                timingSink,
+                garrisonPolicy);
         }
 
         public static AdaptaCommandProvider CreateCommandProvider(
