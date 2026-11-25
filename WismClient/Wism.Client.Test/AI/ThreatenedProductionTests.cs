@@ -45,7 +45,27 @@ public class ThreatenedProductionTests
             Assert.That(TestUtilities.ExecuteCommandUntilDone(f.Controllers.CommandController, commands[0]),
                 Is.EqualTo(ActionState.Succeeded));
             Assert.That(f.City.Barracks.ArmyInTraining.TurnsToProduce, Is.EqualTo(1));
+            Assert.That(new ProductionModule(f.Controllers.CityController, TestUtilities.CreateLogFactory().CreateLogger())
+                .GenerateCommands(World.Current).OfType<StartProductionCommand>().Any(c => c.ProductionCity == f.City), Is.False,
+                "Replanning must not restart the replacement that is already due next turn.");
         }
+    }
+
+    [Test]
+    public void FailedReplacementPreservesPaidProjectAndQueuedDelivery()
+    {
+        var f = CreateFixture("slow-local");
+        var project = f.City.Barracks.ArmyInTraining;
+        var queued = new ArmyInTraining { ArmyInfo=ArmyInfo.GetArmyInfo("LightInfantry"),
+            ProductionCity=f.City, DestinationCity=f.Player.GetCities().First(c => c != f.City), TurnsToDeliver=2 };
+        f.City.Barracks.ArmiesToDeliver = new Queue<ArmyInTraining>(new[] { queued });
+        var command = new ProductionModule(f.Controllers.CityController, TestUtilities.CreateLogFactory().CreateLogger())
+            .GenerateCommands(World.Current).OfType<StartProductionCommand>().Single(c => c.ProductionCity == f.City);
+        f.Player.Gold = 0; // Earlier queued commands may have spent the available gold.
+        Assert.That(TestUtilities.ExecuteCommandUntilDone(f.Controllers.CommandController, command), Is.EqualTo(ActionState.Failed));
+        Assert.That(f.City.Barracks.ArmyInTraining, Is.SameAs(project));
+        Assert.That(f.City.Barracks.ArmiesToDeliver.Single(), Is.SameAs(queued));
+        Assert.That(queued.TurnsToDeliver, Is.EqualTo(2));
     }
 
     [Test]

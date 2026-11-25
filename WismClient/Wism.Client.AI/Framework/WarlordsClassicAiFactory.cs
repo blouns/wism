@@ -46,7 +46,7 @@ namespace Wism.Client.AI.Framework
                 },
                 new List<ITurnModule>
                 {
-                    new ProductionModule(controllerProvider.CityController, logger, UsesCandidateProductionProfile(aiProfile))
+                    new ProductionModule(controllerProvider.CityController, new CityTargetEvaluator(), logger, UsesCandidateProductionProfile(aiProfile), garrisonPolicy)
                     { UnsupportedBuildRiskWeight = productionRiskControl ? 0.0 : 8.0 }
                 },
                 logger,
