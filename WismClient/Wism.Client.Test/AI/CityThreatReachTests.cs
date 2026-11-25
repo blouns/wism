@@ -87,7 +87,10 @@ public class CityThreatReachTests
     [Test]
     public void TwoTurnThreatCanExecuteLegalApproachAndAttack()
     {
+        // The fixture starts before this enemy has ever ended a turn.
+        // Give its first turn the normal allowance; later renewal uses EndTurn.
         var f = CreateReactionFixture(13, 1, false);
+        f.Enemy.MovesRemaining = f.Enemy.Moves;
         var cp = f.Controllers;
         var attacker = new List<Army> { f.Enemy };
         Assert.That(TestUtilities.EndTurn(cp.CommandController, cp.GameController), Is.EqualTo(ActionState.Succeeded));
