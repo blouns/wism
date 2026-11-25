@@ -46,7 +46,10 @@ namespace Wism.Client.AI.Services
             }
 
             var nearbyEnemies = CountNearbyEnemies(player, origin);
-            var friendlyCityArmies = city.MusterArmies()
+            // Selected residents are visiting armies, but still defend the city.
+            var friendlyCityArmies = city.GetTiles()
+                .SelectMany(tile => tile.GetAllArmies())
+                .Distinct()
                 .Where(army => army.Player == player)
                 .ToList();
             // A fast enemy can threaten a city from beyond the local radius.
