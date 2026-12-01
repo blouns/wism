@@ -264,6 +264,23 @@ namespace Wism.Client.Core
             this.myCities.Add(city);
         }
 
+        internal void RestoreCityOrder(string[] cityNames)
+        {
+            // Older snapshots may omit the ordering list. Keep reconstructed ownership.
+            if (cityNames == null) return;
+            var citiesByName = this.myCities.ToDictionary(city => city.ShortName);
+            if (this.myCities.Any(city => city.Player != this) || cityNames.Length != this.myCities.Count ||
+                cityNames.Distinct().Count() != cityNames.Length ||
+                cityNames.Any(name => name == null || !citiesByName.ContainsKey(name)))
+            {
+                throw new InvalidOperationException("Saved city order does not match restored ownership.");
+            }
+
+            var ordered = cityNames.Select(name => citiesByName[name]).ToArray();
+            this.myCities.Clear();
+            this.myCities.AddRange(ordered);
+        }
+
         /// <summary>
         ///     Conscript an army from an army-in-training. Overrides defaults
         ///     with city-specific modifiers from training.

@@ -227,7 +227,8 @@ public sealed partial class ArmyUiInputTests
             // Seed a two-city realm and a bounded battle; all journey actions use devices.
             var seededCity = World.Current.GetCities().Single(city => city.ShortName == "Deserton");
             foreach (var defender in seededCity.MusterArmies().ToArray()) defender.Kill();
-            seededCity.Claim(hero.Player);
+            hero.Player.ClaimCity(seededCity);
+            Assert.That(hero.Player.GetCities(), Does.Contain(seededCity));
             var enemy = Game.Current.Players[1];
             enemy.HireHero(enemy.Capitol.Tile);
             enemy.GetArmies().OfType<Hero>().Single().Strength = 1;
