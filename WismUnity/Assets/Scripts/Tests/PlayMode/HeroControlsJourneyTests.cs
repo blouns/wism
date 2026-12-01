@@ -100,6 +100,8 @@ public sealed partial class ArmyUiInputTests
         input = unity.GetComponent<InputManager>();
         manager.StandardTime = 0f;
         manager.WarTime = 0f;
+        yield return WaitFor(() => input.InputMode == InputMode.WaitForKey);
+        yield return ItemKey(Key.Enter);
         var naming = UnityUtilities.GameObjectHardFind("SolicitInputPanel").GetComponent<SolicitInput>();
         yield return WaitFor(() => naming.IsInitialized());
         ApplyViewport(1280, 720);
