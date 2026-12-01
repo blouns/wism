@@ -10,6 +10,7 @@ using Wism.Client.Data.Entities;
 using Wism.Client.Factories;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
+using Wism.Client.Modules.Infos;
 using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.Unit;
@@ -26,9 +27,11 @@ public class SaveCollectionOrderTests
         Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
         Game.CreateDefaultGame(TestUtilities.DefaultTestWorld);
         var world = World.Current;
-        var first = MapBuilder.FindCity("Marthos");
-        var second = MapBuilder.FindCity("BanesCitadel");
-        var third = MapBuilder.FindCity("Deserton");
+        // The default map is 6x6; define our cities explicitly instead of
+        // depending on which city templates the selected world contains.
+        var first = CreateCity("Marthos");
+        var second = CreateCity("BanesCitadel");
+        var third = CreateCity("Deserton");
         world.AddCity(first, world.Map[1, 1]);
         world.AddCity(second, world.Map[4, 4]);
         world.AddCity(third, world.Map[0, 4]);
@@ -167,6 +170,19 @@ public class SaveCollectionOrderTests
             player.ConscriptArmy(ModFactory.FindArmyInfo("Cavalry"), tile)
         };
     }
+
+    private static City CreateCity(string name) => City.Create(new CityInfo
+    {
+        ShortName = name, DisplayName = name, Defense = 3, Income = 20,
+        ProductionInfos = new[]
+        {
+            new ProductionInfo
+            {
+                ArmyInfoName = "LightInfantry", TurnsToProduce = 1,
+                Upkeep = 4, Moves = 12, Strength = 3
+            }
+        }
+    });
 
     private static GameEntity Snapshot() => JsonConvert.DeserializeObject<GameEntity>(
         JsonConvert.SerializeObject(Game.Current.Snapshot(), Settings), Settings);
