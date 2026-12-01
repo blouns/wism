@@ -31,7 +31,7 @@ public class SaveCollectionOrderTests
         var third = MapBuilder.FindCity("Deserton");
         world.AddCity(first, world.Map[1, 1]);
         world.AddCity(second, world.Map[4, 4]);
-        world.AddCity(third, world.Map[7, 7]);
+        world.AddCity(third, world.Map[0, 4]);
         var player = Game.Current.Players[0];
         player.ClaimCity(first);
         player.ClaimCity(third);
