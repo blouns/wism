@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Wism.Client.AI.InfluenceMaps;
+using Wism.Client.AI.Services;
 using Wism.Client.AI.Strategic;
 using Wism.Client.AI.Tactical;
 using Wism.Client.Commands;
@@ -23,6 +24,7 @@ namespace Wism.Client.AI.Framework
         private readonly IWismLogger logger;
         private readonly ISpatialAdvisor spatialAdvisor;
         private readonly Action<string, TimeSpan> timingSink;
+        private readonly GarrisonPolicy garrisonPolicy;
         private readonly Dictionary<string, int> commandSignatureCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, int> blockedBidCounts = new Dictionary<string, int>();
         private List<AiDecisionTrace> lastDecisionTraces = new List<AiDecisionTrace>();
@@ -44,7 +46,8 @@ namespace Wism.Client.AI.Framework
             List<ITurnModule> turnModules,
             IWismLogger logger,
             ISpatialAdvisor spatialAdvisor = null,
-            Action<string, TimeSpan> timingSink = null)
+            Action<string, TimeSpan> timingSink = null,
+            GarrisonPolicy garrisonPolicy = null)
         {
             this.strategicModule = strategicModule;
             this.tacticalModules = tacticalModules ?? new List<ITacticalModule>();
@@ -52,6 +55,7 @@ namespace Wism.Client.AI.Framework
             this.logger = logger;
             this.spatialAdvisor = spatialAdvisor ?? new ForwardFeedInfluenceMap();
             this.timingSink = timingSink;
+            this.garrisonPolicy = garrisonPolicy;
         }
 
         /// <summary>
@@ -80,6 +84,14 @@ namespace Wism.Client.AI.Framework
         public IReadOnlyList<AiDecisionTrace> LastDecisionTraces => lastDecisionTraces;
 
         public List<ICommandAction> ExecuteTurnAndReturnCommands(World world)
+        {
+            using (this.garrisonPolicy?.BeginDecision())
+            {
+                return this.PlanCommands(world);
+            }
+        }
+
+        private List<ICommandAction> PlanCommands(World world)
         {
             var commands = new List<ICommandAction>();
             var traces = new List<AiDecisionTrace>();

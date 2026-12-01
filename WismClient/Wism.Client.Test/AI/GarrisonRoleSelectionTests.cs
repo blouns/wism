@@ -51,6 +51,31 @@ public class GarrisonRoleSelectionTests
         Assert.That(f.Strong.Tile.City, Is.EqualTo(f.City), "The reserved defender must remain home.");
     }
 
+    [TestCase(true, true)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void SelectionDoesNotChangeReservedDefender(bool selectStrong, bool selectFast)
+    {
+        var f = CreateFixture(raiders: 1);
+        var policy = new GarrisonPolicy();
+        var whole = new List<Army> { f.Strong, f.Fast };
+        Assert.That(policy.GetMobileArmies(whole), Is.EqualTo(new[] { f.Fast }));
+        var selected = new List<Army>();
+        if (selectStrong) selected.Add(f.Strong);
+        if (selectFast) selected.Add(f.Fast);
+        Assert.That(TestUtilities.Select(f.Provider, selected), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(selected.All(army => army.Tile.VisitingArmies.Contains(army)), Is.True,
+            "Exercise selected residents through the real selection command.");
+
+        Assert.That(policy.GetMobileArmies(whole), Is.EqualTo(new[] { f.Fast }));
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Strong }), Is.Empty);
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Fast }), Is.EqualTo(new[] { f.Fast }));
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(selected),
+            "Planning must not change the player's selection.");
+        Assert.That(f.Strong.MovesRemaining, Is.EqualTo(6));
+        Assert.That(f.Fast.MovesRemaining, Is.EqualTo(10));
+    }
+
     // Spent movement on either unit must not swap the defender and the mobile unit.
     [TestCase(0, 10)]
     [TestCase(6, 2)]

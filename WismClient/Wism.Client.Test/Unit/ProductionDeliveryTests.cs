@@ -24,7 +24,29 @@ public class ProductionDeliveryTests
     [SetUp]
     public void Setup()
     {
-        Game.CreateDefaultGame();
+        Game.CreateDefaultGame("Illuria");
+    }
+
+    [TestCase("TestWorld")]
+    [TestCase("UnitTestWorld")]
+    public void SetupLoadsRequiredCitiesRegardlessOfPreviousWorld(string previousWorld)
+    {
+        var originalWorld = ModFactory.WorldPath;
+        try
+        {
+            ModFactory.WorldPath = previousWorld;
+            Game.CreateDefaultGame();
+            Assert.That(MapBuilder.FindCity("Elvallie"), Is.Null,
+                "The preceding world must reproduce the missing city precondition.");
+            Setup();
+            Assert.That(MapBuilder.FindCity("Marthos"), Is.Not.Null);
+            Assert.That(MapBuilder.FindCity("Elvallie"), Is.Not.Null);
+            Assert.That(MapBuilder.FindCity("BanesCitadel"), Is.Not.Null);
+        }
+        finally
+        {
+            ModFactory.WorldPath = originalWorld;
+        }
     }
 
     [Test]

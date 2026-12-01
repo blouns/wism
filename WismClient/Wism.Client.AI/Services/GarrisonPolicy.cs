@@ -14,6 +14,7 @@ namespace Wism.Client.AI.Services
         private const int MaximumProductionReserve = 3;
 
         private readonly int minimumOwnedCityDefenders;
+        private Dictionary<(City City, Player Player, int Turns), bool> decisionThreats;
 
         public GarrisonPolicy()
             : this(1)
@@ -23,6 +24,32 @@ namespace Wism.Client.AI.Services
         private GarrisonPolicy(int minimumOwnedCityDefenders)
         {
             this.minimumOwnedCityDefenders = minimumOwnedCityDefenders;
+        }
+
+        // Scope only command planning; dispose before any command changes the world.
+        public IDisposable BeginDecision()
+        {
+            if (this.decisionThreats != null)
+            {
+                throw new InvalidOperationException("A garrison decision is already active.");
+            }
+
+            this.decisionThreats = new Dictionary<(City, Player, int), bool>();
+            return new DecisionScope(this);
+        }
+
+        private sealed class DecisionScope : IDisposable
+        {
+            private GarrisonPolicy policy;
+
+            public DecisionScope(GarrisonPolicy policy) { this.policy = policy; }
+
+            public void Dispose()
+            {
+                if (this.policy == null) return;
+                this.policy.decisionThreats = null;
+                this.policy = null;
+            }
         }
 
         public List<Army> GetMobileArmies(List<Army> stack)
@@ -46,21 +73,26 @@ namespace Wism.Client.AI.Services
             }
 
             var nearbyEnemies = CountNearbyEnemies(player, origin);
-            if (nearbyEnemies == 0 && city != player.Capitol)
-            {
-                return stack;
-            }
-
-            var friendlyCityArmies = city.MusterArmies()
+            // Selected residents are visiting armies, but still defend the city.
+            var friendlyCityArmies = city.GetTiles()
+                .SelectMany(tile => tile.GetAllArmies())
+                .Distinct()
                 .Where(army => army.Player == player)
                 .ToList();
+            // A fast enemy can threaten a city from beyond the local radius.
+            // A sole defender needs one reaction turn before an approaching enemy
+            // arrives. Spare defenders retain the existing one-turn horizon.
+            // Check renewed movement only when it can change the reserve decision.
+            var reachableThreat = (nearbyEnemies == 0 ||
+                (city == player.Capitol && friendlyCityArmies.Count == 1)) &&
+                this.CanEnemyReachCity(city, player, friendlyCityArmies.Count == 1 ? 2 : 1);
             if (city == player.Capitol && friendlyCityArmies.Count == 1 &&
-                CanEnemyReachCapitalOnNextTurn(city, player))
+                reachableThreat)
             {
                 return stack.Where(army => army != friendlyCityArmies[0]).ToList();
             }
 
-            if (nearbyEnemies == 0)
+            if (nearbyEnemies == 0 && !reachableThreat)
             {
                 return stack;
             }
@@ -115,7 +147,24 @@ namespace Wism.Client.AI.Services
                 System.Math.Ceiling(throughput)));
         }
 
-        private static bool CanEnemyReachCapitalOnNextTurn(City city, Player player)
+        public bool CanEnemyReachCity(City city, Player player, int turns)
+        {
+            if (city == null) throw new ArgumentNullException(nameof(city));
+            if (player == null) throw new ArgumentNullException(nameof(player));
+            if (turns < 1) throw new ArgumentOutOfRangeException(nameof(turns));
+
+            var key = (city, player, turns);
+            if (this.decisionThreats != null && this.decisionThreats.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            var reachable = CalculateEnemyReachCity(city, player, turns);
+            if (this.decisionThreats != null) this.decisionThreats[key] = reachable;
+            return reachable;
+        }
+
+        private static bool CalculateEnemyReachCity(City city, Player player, int turns)
         {
             var approaches = city.GetTiles()
                 .Where(tile => tile != null)
@@ -134,7 +183,7 @@ namespace Wism.Client.AI.Services
                 var attacker = new List<Army> { enemy };
                 foreach (var approach in approaches)
                 {
-                    var movesToApproach = enemy.Moves - approach.EntryCost;
+                    var movesToApproach = enemy.Moves * turns - approach.EntryCost;
                     var distance = System.Math.Max(System.Math.Abs(enemy.Tile.X - approach.Tile.X),
                         System.Math.Abs(enemy.Tile.Y - approach.Tile.Y));
                     if (distance > movesToApproach)

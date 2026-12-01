@@ -9,6 +9,7 @@ using Wism.Client.Common;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.Core.Armies;
+using Wism.Client.Core.Armies.DeploymentStrategies;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -24,6 +25,7 @@ namespace Wism.Client.AI.Strategic
 
         private readonly CityController cityController;
         private readonly CityTargetEvaluator cityTargetEvaluator;
+        private readonly GarrisonPolicy garrisonPolicy;
         private readonly IWismLogger logger;
         private readonly bool useExpandedProductionRouting;
         public double UnsupportedBuildRiskWeight { get; set; } = 8.0;
@@ -45,7 +47,14 @@ namespace Wism.Client.AI.Strategic
         }
 
         public ProductionModule(CityController cityController, CityTargetEvaluator cityTargetEvaluator, IWismLogger logger, bool useExpandedProductionRouting)
+            : this(cityController, cityTargetEvaluator, logger, useExpandedProductionRouting, new GarrisonPolicy())
         {
+        }
+
+        public ProductionModule(CityController cityController, CityTargetEvaluator cityTargetEvaluator, IWismLogger logger,
+            bool useExpandedProductionRouting, GarrisonPolicy garrisonPolicy)
+        {
+            this.garrisonPolicy = garrisonPolicy ?? new GarrisonPolicy();
             this.cityController = cityController;
             this.cityTargetEvaluator = cityTargetEvaluator;
             this.logger = logger;
@@ -80,8 +89,22 @@ namespace Wism.Client.AI.Strategic
                 .Where(c => c != null && c.Clan != player.Clan)
                 .ToList();
 
-            foreach (var city in ownedCities.Where(c => !c.Barracks.ProducingArmy()))
+            foreach (var city in ownedCities)
             {
+                var emergency = ChooseEarlierLocalDefender(city, ownedCities, player);
+                if (emergency != null)
+                {
+                    // StartProduction validates before replacing an existing project.
+                    // Do not stop first: a failed replacement must preserve that project.
+                    commands.Add(new StartProductionCommand(cityController, city,
+                        ModFactory.FindArmyInfo(emergency.ArmyInfoName)));
+                    continue;
+                }
+
+                if (city.Barracks.ProducingArmy())
+                {
+                    continue;
+                }
                 var pressureTarget = SelectPressureTarget(city, pressureTargets);
                 var destination = ChooseDestination(city, ownedCities, pressureTargets, pressureTarget);
                 var production = ChooseProduction(city, pressureTarget, destination);
@@ -103,6 +126,94 @@ namespace Wism.Client.AI.Strategic
             }
 
             return commands;
+        }
+
+        private ProductionInfo ChooseEarlierLocalDefender(City city, List<City> ownedCities, Player player)
+        {
+            // Reconsider a stranded capital replacement, not normal frontier
+            // production choices, forward delivery plans, or the opening build order.
+            var project = city.Barracks.ArmyInTraining;
+            if (city != player.Capitol || project == null ||
+                (project.DestinationCity != null && project.DestinationCity != city))
+            {
+                return null;
+            }
+            if (city.GetTiles().SelectMany(tile => tile.GetAllArmies())
+                .Any(army => army.Player == player && !army.IsDead))
+            {
+                return null;
+            }
+
+            var quickest = city.Barracks.GetProductionKinds()
+                .Where(info => info.TurnsToProduce > 0 && info.Strength > 0)
+                .Where(info => IsLandDefender(ModFactory.FindArmyInfo(info.ArmyInfoName)) &&
+                    city.Barracks.CanStartProduction(ModFactory.FindArmyInfo(info.ArmyInfoName)))
+                .OrderBy(info => info.TurnsToProduce)
+                .ThenByDescending(info => info.Strength)
+                .ThenBy(info => info.Upkeep)
+                .ThenBy(info => info.ArmyInfoName)
+                .FirstOrDefault();
+            if (quickest == null || EarliestLocalReplacement(city, ownedCities) <= quickest.TurnsToProduce)
+            {
+                return null;
+            }
+
+            return this.garrisonPolicy.CanEnemyReachCity(city, player, 2) ? quickest : null;
+        }
+
+        private static bool IsLandDefender(ArmyInfo info)
+        {
+            return info != null && (info.CanWalk || info.CanFly);
+        }
+
+        private static int EarliestLocalReplacement(City target, List<City> ownedCities)
+        {
+            var earliest = int.MaxValue;
+            var deployment = new DefaultDeploymentStrategy();
+            foreach (var source in ownedCities)
+            {
+                // Deliveries are FIFO, at most one per source per turn. Preserve
+                // paid units already in transit and account for those ahead of them.
+                var previousDelivery = 0;
+                var blockedQueue = false;
+                foreach (var delivery in source.Barracks.ArmiesToDeliver ?? new Queue<ArmyInTraining>())
+                {
+                    if (!deployment.TryFindNextOpenTile(source.Player, delivery.ArmyInfo,
+                        (delivery.DestinationCity ?? source).Tile, out _))
+                    {
+                        // A blocked head does not advance; later deliveries have
+                        // no established arrival time until that blockage clears.
+                        blockedQueue = true;
+                        break;
+                    }
+                    previousDelivery = System.Math.Max(previousDelivery + 1, delivery.TurnsToDeliver);
+                    if ((delivery.DestinationCity ?? source) == target && IsLandDefender(delivery.ArmyInfo))
+                    {
+                        earliest = System.Math.Min(earliest, previousDelivery);
+                    }
+                }
+
+                var training = source.Barracks.ArmyInTraining;
+                if (training == null || (training.DestinationCity ?? source) != target || !IsLandDefender(training.ArmyInfo))
+                {
+                    continue;
+                }
+
+                if (!deployment.TryFindNextOpenTile(source.Player, training.ArmyInfo, target.Tile, out _) ||
+                    (training.DestinationCity != null && blockedQueue))
+                {
+                    continue;
+                }
+                var arrival = System.Math.Max(0, training.TurnsToProduce);
+                if (training.DestinationCity != null)
+                {
+                    // Production precedes delivery processing at turn start.
+                    arrival += System.Math.Max(0, training.TurnsToDeliver - 1);
+                    arrival = System.Math.Max(arrival, previousDelivery + 1);
+                }
+                earliest = System.Math.Min(earliest, arrival);
+            }
+            return earliest;
         }
 
         private City ChooseDestination(

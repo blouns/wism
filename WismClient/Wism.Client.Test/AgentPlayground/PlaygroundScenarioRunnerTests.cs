@@ -7,7 +7,15 @@ using NUnit.Framework;
 using Wism.Agent.Playground;
 using Wism.Client.Core;
 using Wism.Client.Core.Validation;
+using Wism.Client.Data;
+using Wism.Client.MapObjects;
+using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
+using Wism.Client.Pathing;
+using Wism.Client.Commands;
+using Wism.Client.Commands.Players;
+using Wism.Client.Controllers;
+using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.AgentPlayground;
 
@@ -15,7 +23,7 @@ namespace Wism.Client.Test.AgentPlayground;
 public class PlaygroundScenarioRunnerTests
 {
     [Test]
-    public void ProfileCheckpoint_PreparesStartingTurnBeforeComparingRecorderModes()
+    public void ProfileCheckpoint_GeneratedCampaignPreservesRecorderParityAndLegality()
     {
         var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-turn-" + Guid.NewGuid().ToString("N"));
         var runner = new PlaygroundScenarioRunner(suppressConsoleLogs: true);
@@ -28,9 +36,112 @@ public class PlaygroundScenarioRunnerTests
             "A turn-boundary replay must refresh the turn before attempting movement.");
         var comparison = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(output, "comparison", "comparison.json")));
         Assert.That((string)comparison["Preparation"], Is.EqualTo("StartTurnCommand before measurement when StartingTurn"));
+        Assert.That((bool)comparison["IdenticalFinalStates"], Is.True);
+        Assert.That((bool)comparison["NoUnexpectedCommandFailures"], Is.True);
+        Assert.That(comparison["Runs"].Count(), Is.EqualTo(4));
+    }
+
+    [Test]
+    public void ProfileCheckpoint_PreparesStartingTurnBeforeComparingRecorderModes()
+    {
+        var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-corridor-" + Guid.NewGuid().ToString("N"));
+        var runner = new PlaygroundScenarioRunner(suppressConsoleLogs: true);
+        Assert.That(runner.WorldSample("TestWorld").Status, Is.EqualTo("Passed"));
+        var map = new Tile[40, 8];
+        for (var x = 0; x < map.GetLength(0); x++)
+            for (var y = 0; y < map.GetLength(1); y++)
+                map[x, y] = new Tile { Terrain = MapBuilder.TerrainKinds[y == 3 ? "Road" : "Water"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        World.Current.Name = "TestWorld";
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("Sirians")));
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        Game.Current.Players.Add(enemy);
+        player.IsHuman = enemy.IsHuman = false;
+        player.Gold = enemy.Gold = 1000;
+        Game.Current.RandomSeed = 1990;
+        Game.Current.Random = new DeterministicRandom(1990);
+
+        City AddCity(string name, int x, int y)
+        {
+            var city = City.Create(new CityInfo
+            {
+                ShortName = name, DisplayName = name, ProductionInfos = Array.Empty<ProductionInfo>()
+            });
+            World.Current.AddCity(city, map[x, y]);
+            return city;
+        }
+
+        // Isolated homes keep both clans viable without a reachable enemy or city garrison competing for the mover.
+        player.ClaimCity(AddCity("CorridorHome", 2, 7));
+        enemy.ClaimCity(AddCity("IsolatedHome", 36, 7));
+        enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[36, 7]);
+        var target = AddCity("CorridorOpportunity", 30, 3);
+        target.Claim(Player.GetNeutralPlayer());
+        var army = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[2, 3]);
+        var armyId = army.Id;
+        var force = new List<Army> { army };
+        Game.Current.PathingStrategy = new AStarPathingStrategy();
+        Game.Current.PathingStrategy.FindShortestRoute(map, force, map[29, 3], out var route, out _, false);
+        Assert.That(route, Is.Not.Null.And.Not.Empty);
+        Assert.That(route.First(), Is.SameAs(army.Tile));
+        Assert.That(route.Last(), Is.SameAs(map[29, 3]));
+        Assert.That(route.Skip(1).All(tile => tile.CanTraverseHere(force) && tile.Terrain.ShortName == "Road"), Is.True);
+        Assert.That(route.Skip(1).Sum(army.GetEffectiveMovementCost), Is.GreaterThan(army.Moves));
+        Assert.That(army.Moves, Is.GreaterThan(0));
+        Assert.That(target.MusterArmies(), Is.Empty);
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(player));
+        army.MovesRemaining = 0;
+        // Movement resets at EndTurn, not StartTurn. Reach the persisted
+        // boundary through the same commands used in normal play.
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.EndTurn(controllers.CommandController, controllers.GameController), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(army.MovesRemaining, Is.EqualTo(army.Moves));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(enemy));
+        Assert.That(TestUtilities.ExecuteCommandUntilDone(controllers.CommandController,
+            new StartTurnCommand(controllers.GameController, enemy)), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.EndTurn(controllers.CommandController, controllers.GameController), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(player));
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
+        Directory.CreateDirectory(output);
+        var checkpoint = Path.Combine(output, "starting-turn.json");
+        File.WriteAllText(checkpoint, JsonConvert.SerializeObject(Game.Current.Snapshot()));
+        Assert.That(runner.Jump(checkpoint).Status, Is.EqualTo("Passed"));
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
+        Assert.That(Game.Current.GetCurrentPlayer().GetArmies().Single().MovesRemaining, Is.EqualTo(army.Moves),
+            "A normal StartingTurn checkpoint retains movement refreshed at the preceding EndTurn.");
+        Assert.That(runner.ProfileCheckpoint(checkpoint, Path.Combine(output, "comparison"), repetitions: 2), Is.True);
+        var comparison = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(output, "comparison", "comparison.json")));
+        Assert.That((string)comparison["Preparation"], Is.EqualTo("StartTurnCommand before measurement when StartingTurn"));
+        Assert.That((bool)comparison["IdenticalFinalStates"], Is.True);
+        Assert.That((bool)comparison["NoUnexpectedCommandFailures"], Is.True);
+        Assert.That(comparison["Runs"].Count(), Is.EqualTo(4));
         Assert.That(comparison["Runs"].All(r => (int)r["MovementExhaustions"] > 0), Is.True);
         Assert.That(comparison["Runs"].All(r => r["Outcomes"].Any(o => (string)o == "MoveOnceCommand:Failed")), Is.True,
             "Expected exhaustion must retain the raw engine result.");
+        foreach (var run in comparison["Runs"])
+        {
+            var failed = run["FailedMoves"].Single();
+            Assert.That((bool)failed["ExpectedExhaustion"], Is.True);
+            Assert.That((int)failed["Continuations"], Is.GreaterThan(0));
+            var before = failed["Before"]["Armies"].Single();
+            var after = failed["After"]["Armies"].Single();
+            Assert.That((int)before["Id"], Is.EqualTo(armyId));
+            Assert.That((int)after["Id"], Is.EqualTo(armyId));
+            Assert.That((int)before["X"], Is.EqualTo(2));
+            Assert.That((int)before["MovesRemaining"], Is.EqualTo(army.Moves));
+            Assert.That((int)after["X"], Is.GreaterThan(2).And.LessThan(29));
+            Assert.That((int)after["Y"], Is.EqualTo(3));
+            Assert.That((int)after["MovesRemaining"], Is.Zero);
+            var remaining = failed["After"]["Path"].ToArray();
+            Assert.That(remaining.Length, Is.GreaterThan(1));
+            Assert.That((int)remaining[0]["X"], Is.EqualTo((int)after["X"]));
+            Assert.That((int)remaining[1]["X"], Is.EqualTo((int)after["X"] + 1));
+            Assert.That((int)remaining[1]["Y"], Is.EqualTo(3));
+            Assert.That(army.GetEffectiveMovementCost(World.Current.Map[(int)remaining[1]["X"], 3]), Is.GreaterThan((int)after["MovesRemaining"]));
+        }
     }
 
     [Test]

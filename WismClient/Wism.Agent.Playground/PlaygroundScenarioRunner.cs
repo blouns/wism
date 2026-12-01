@@ -339,11 +339,13 @@ public sealed partial class PlaygroundScenarioRunner
         var winner = CountViableClans() == 1 ? Game.Current.Players.FirstOrDefault(IsViable) : null;
         var victoryOutcome = completedVictoryOutcome ??
                              (winner is not null
-                                 ? VictoryEvaluator.EvaluateDominance(
-                                     World.Current,
-                                     Game.Current.Players,
-                                     completedTurns,
-                                     DominanceVictoryPolicy.Disabled).WithOutcome(VictoryOutcomeKind.Conquest, false)
+                                 ? CampaignVictory.FromSoleViableClan(
+                                     Game.Current.Players.Select(player => new VictoryClanStanding(
+                                         player.Clan.ShortName, player.Clan.DisplayName,
+                                         player.GetCities().Count, player.GetArmies().Count,
+                                         player.GetIncome(), player.IsHuman, player.IsDead)).ToArray(),
+                                     World.Current.GetCities().Count,
+                                     completedTurns)
                                  : VictoryEvaluator.EvaluateDominance(
                                      World.Current,
                                      Game.Current.Players,
