@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Wism.Client.Core;
 using Wism.Client.Core.Armies;
@@ -113,6 +114,7 @@ namespace Wism.Client.Factories
 
             LoadCities(snapshot, world, cityToPlayer, capitolToPlayer);
             LoadArmies(snapshot, armiesToTile, visitingToTile);
+            RestoreCollectionOrder(snapshot, world);
 
             if (snapshot.VictoryOutcome != null)
                 Game.Current.SetVictoryOutcome(snapshot.VictoryOutcome);
@@ -125,6 +127,35 @@ namespace Wism.Client.Factories
 
 
             return Game.Current;
+        }
+
+        private static void RestoreCollectionOrder(GameEntity snapshot, World world)
+        {
+            for (var i = 0; i < snapshot.Players.Length; i++)
+                Game.Current.Players[i].RestoreCityOrder(snapshot.Players[i].MyCitiesShortNames);
+
+            foreach (var tileSnapshot in snapshot.World.Tiles)
+            {
+                var tile = world.Map[tileSnapshot.X, tileSnapshot.Y];
+                RestoreArmyOrder(tile.Armies, tileSnapshot.ArmyIds);
+                RestoreArmyOrder(tile.VisitingArmies, tileSnapshot.VisitingArmyIds);
+            }
+        }
+
+        private static void RestoreArmyOrder(List<Army> armies, int[] armyIds)
+        {
+            if (armyIds == null) return;
+            var byId = (armies ?? new List<Army>()).ToDictionary(army => army.Id);
+            if (armyIds.Length != byId.Count || armyIds.Distinct().Count() != armyIds.Length ||
+                armyIds.Any(id => !byId.ContainsKey(id)))
+            {
+                throw new InvalidOperationException("Saved army order does not match restored tile membership.");
+            }
+
+            if (armies == null) return;
+            var ordered = armyIds.Select(id => byId[id]).ToArray();
+            armies.Clear();
+            armies.AddRange(ordered);
         }
 
         private static T CreateObject<T>(AssemblyEntity entity)
@@ -230,7 +261,6 @@ namespace Wism.Client.Factories
         private static void LoadArmies(GameEntity snapshot, Dictionary<int, Tile> armiesToTile,
             Dictionary<int, Tile> visitingToTile)
         {
-            var selectedArmies = new List<Army>();
             var allArmies = Game.Current.GetAllArmies();
             foreach (var army in allArmies)
             {
@@ -245,26 +275,18 @@ namespace Wism.Client.Factories
                     var tile = visitingToTile[army.Id];
                     tile.AddVisitingArmies(new List<Army> { army });
                 }
-
-                // Selected armies
-                if (snapshot.SelectedArmyIds != null)
-                {
-                    for (var i = 0; i < snapshot.SelectedArmyIds.Length; i++)
-                    {
-                        if (army.Id == snapshot.SelectedArmyIds[i])
-                        {
-                            selectedArmies.Add(army);
-                            break;
-                        }
-                    }
-
-                    // Select armies: need to side-load since they were saved as Visiting Armies
-                    if (selectedArmies.Count > 0)
-                    {
-                        Game.Current.SelectArmiesInternal(selectedArmies);
-                    }
-                }
             }
+
+            // Restore the recorded selection, not the player's army insertion order.
+            var selectedIds = snapshot.SelectedArmyIds;
+            if (selectedIds == null || selectedIds.Length == 0) return;
+            var byId = allArmies.ToDictionary(army => army.Id);
+            if (selectedIds.Distinct().Count() != selectedIds.Length || selectedIds.Any(id => !byId.ContainsKey(id)))
+                throw new InvalidOperationException("Saved selection contains duplicate or missing armies.");
+            var selected = selectedIds.Select(id => byId[id]).ToList();
+            if (selected.Any(army => army.Player != Game.Current.GetCurrentPlayer()))
+                throw new InvalidOperationException("Saved selection contains another player's armies.");
+            Game.Current.SelectArmiesInternal(selected);
         }
 
         private static void LoadCities(GameEntity snapshot, World world,
