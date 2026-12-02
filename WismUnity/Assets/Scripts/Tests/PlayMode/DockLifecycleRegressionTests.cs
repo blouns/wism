@@ -83,7 +83,9 @@ public sealed partial class ArmyUiInputTests
         Canvas.ForceUpdateCanvases();
         var root = (RectTransform)panel.transform;
         var first = (RectTransform)(root.Find("YesButton") ?? root.Find("OkButton"));
-        var last = (RectTransform)root.Find("CancelButton");
+        var last = (RectTransform)(root.Find("CancelButton") ?? root.Find("AcceptAllButton"));
+        Assert.That(first, Is.Not.Null);
+        Assert.That(last, Is.Not.Null);
         Assert.That(first.rect.width, Is.EqualTo(last.rect.width).Within(0.1f));
         Assert.That(first.offsetMin.x + last.offsetMax.x, Is.EqualTo(0f).Within(0.1f));
         var canvas = panel.GetComponentInParent<Canvas>();
