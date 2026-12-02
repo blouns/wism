@@ -89,7 +89,7 @@ public class YesNoBox : MonoBehaviour
         PlaceDockControl("Message", new Vector2(0.04f, 0.62f), new Vector2(0.96f, 0.98f));
         PlaceDockControl("Question", new Vector2(0.04f, 0.32f), new Vector2(0.96f, 0.62f));
         var buttons = new System.Collections.Generic.List<RectTransform>();
-        foreach (var name in new[] { "YesButton", "NoButton", "CancelButton" })
+        foreach (var name in new[] { "YesButton", "NoButton", "OkButton", "CancelButton" })
             if (this.transform.Find(name) is RectTransform button && button.gameObject.activeSelf)
                 buttons.Add(button);
         if (buttons.Count > 0)

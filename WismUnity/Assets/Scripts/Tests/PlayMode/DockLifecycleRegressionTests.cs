@@ -64,8 +64,10 @@ public sealed partial class ArmyUiInputTests
 
     [UnityTest] public IEnumerator ProductionDock_CenteredButtonsStandard() => CheckProductionDock(1280, 720);
     [UnityTest] public IEnumerator ProductionDock_CenteredButtonsUltrawide() => CheckProductionDock(3840, 1600);
+    [UnityTest] public IEnumerator DeliveryDock_CenteredButtonsStandard() => CheckProductionDock(1280, 720, "ReviewDeliveriesPanel");
+    [UnityTest] public IEnumerator DeliveryDock_CenteredButtonsUltrawide() => CheckProductionDock(3840, 1600, "ReviewDeliveriesPanel");
 
-    private IEnumerator CheckProductionDock(int width, int height)
+    private IEnumerator CheckProductionDock(int width, int height, string panelName = "RenewProductionPanel")
     {
         var originalWidth = Screen.width;
         var originalHeight = Screen.height;
@@ -75,12 +77,12 @@ public sealed partial class ArmyUiInputTests
         yield return WaitFor(() => Screen.width == width && Screen.height == height);
         unity.enabled = false;
         unity.InteractiveUI = true;
-        var panel = UnityUtilities.GameObjectHardFind("RenewProductionPanel").GetComponent<YesNoBox>();
+        var panel = UnityUtilities.GameObjectHardFind(panelName).GetComponent<YesNoBox>();
         panel.AskFullWidth("Gimlad 1st Light Infantry - Produced!");
         yield return null;
         Canvas.ForceUpdateCanvases();
         var root = (RectTransform)panel.transform;
-        var first = (RectTransform)root.Find("YesButton");
+        var first = (RectTransform)(root.Find("YesButton") ?? root.Find("OkButton"));
         var last = (RectTransform)root.Find("CancelButton");
         Assert.That(first.rect.width, Is.EqualTo(last.rect.width).Within(0.1f));
         Assert.That(first.offsetMin.x + last.offsetMax.x, Is.EqualTo(0f).Within(0.1f));
@@ -89,7 +91,7 @@ public sealed partial class ArmyUiInputTests
         var originalMode = canvas.renderMode;
         var originalCamera = canvas.worldCamera;
         var originalPlane = canvas.planeDistance;
-        try { CaptureUiCanvas(canvas, "production-dock-centered", width, height); }
+        try { CaptureUiCanvas(canvas, panelName + "-dock-centered", width, height); }
         finally
         {
             canvas.renderMode = originalMode;
