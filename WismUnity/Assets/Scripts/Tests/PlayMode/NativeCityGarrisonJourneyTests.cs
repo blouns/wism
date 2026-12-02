@@ -65,7 +65,8 @@ public sealed partial class ArmyUiInputTests
         AddNativeGarrisonCity("NativeReserveOwnedTwo", 28, 14, ai);
         human.ClaimCity(originalCities[0]);
         ai.Capitol = home;
-        var opportunity = AddNativeGarrisonCity("NativeReserveOpportunity", 28, 9, Player.GetNeutralPlayer());
+        var neutral = Player.GetNeutralPlayer();
+        var opportunity = AddNativeGarrisonCity("NativeReserveOpportunity", 28, 9, neutral);
         typeof(Player).GetProperty(nameof(Player.Turn)).SetValue(ai, 12);
         ai.Gold = 1000;
         ai.IsHuman = false;
@@ -82,7 +83,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(ai.GetCities().All(c => c.Player == ai), Is.True);
         Assert.That(garrison.GetTiles().SelectMany(t => t.GetAllArmies()), Is.EquivalentTo(residents));
         Assert.That(residents.All(a => !(a is Hero) && !a.IsSpecial() && a.MovesRemaining > 0), Is.True);
-        Assert.That(opportunity.Player, Is.SameAs(Player.GetNeutralPlayer()));
+        Assert.That(opportunity.Player, Is.SameAs(neutral));
         Assert.That(opportunity.GetTiles().SelectMany(t => t.GetAllArmies()), Is.Empty);
         Assert.That(Math.Max(Math.Abs(hero.X - garrison.X), Math.Abs(hero.Y - garrison.Y)),
             Is.GreaterThan(hero.Moves * 2), "Control must not substitute threat retention for routine defense");
