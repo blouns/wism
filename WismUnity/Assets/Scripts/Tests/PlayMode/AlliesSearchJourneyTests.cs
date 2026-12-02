@@ -86,7 +86,11 @@ public class AlliesSearchJourneyTests : ArmyActionTests
         yield return new WaitForSeconds(0.5f);
         Assert.That(message.text, Is.EqualTo(expected), "Join message cleared before acknowledgment");
         input.KeyPressed?.Invoke();
-        yield return new WaitForLastCommand(gameManager.ControllerProvider);
+        // Core redemption completes before the human cutscene returns control.
+        deadline = Time.realtimeSinceStartup + 2f;
+        while (input.InputMode != InputMode.Game && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
         Assert.That(player.GetArmies().Count(a => !before.Contains(a)), Is.EqualTo(spawned.Length));
         Assert.That(message.text, Is.Empty);
         LogAssert.NoUnexpectedReceived();
