@@ -75,6 +75,14 @@ namespace Wism.Client.AI.Services
                 return stack;
             }
 
+            var routineReserves = this.GetRoutineReserves(player);
+            // Every later branch retains these armies regardless of threat.
+            // Avoid legal-route searches when this stack has no mobile remainder.
+            if (stack.All(routineReserves.Contains))
+            {
+                return new List<Army>();
+            }
+
             var nearbyEnemies = CountNearbyEnemies(player, origin);
             // Selected residents are visiting armies, but still defend the city.
             var friendlyCityArmies = city.GetTiles()
@@ -95,7 +103,6 @@ namespace Wism.Client.AI.Services
                 return stack.Where(army => army != friendlyCityArmies[0]).ToList();
             }
 
-            var routineReserves = this.GetRoutineReserves(player);
             if (nearbyEnemies == 0 && !reachableThreat)
             {
                 return stack.Where(army => !routineReserves.Contains(army)).ToList();
@@ -143,7 +150,7 @@ namespace Wism.Client.AI.Services
             var cities = player.GetCities().Count;
             // Opening forces may explore and expand freely. A mature but small
             // or recovering realm still uses the lighter established-city target.
-            if (player.Turn <= 8 && cities < 4) return 0;
+            if (player.Turn <= 8) return 0;
             var target = player.Turn >= 30 && cities >= 6 ? 2 : 1;
             if (player.GetIncome() <= player.GetUpkeep() && player.Gold < System.Math.Max(1, player.GetIncome() * 2))
                 target = 1;

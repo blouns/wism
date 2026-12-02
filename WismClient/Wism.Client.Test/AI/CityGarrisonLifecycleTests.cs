@@ -11,6 +11,7 @@ using Wism.Client.Controllers;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
+using Wism.Client.Pathing;
 using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.AI;
@@ -25,6 +26,8 @@ public class CityGarrisonLifecycleTests
     [TestCase(30, 6, 2)]
     [TestCase(100, 2, 1)]
     [TestCase(8, 3, 0)]
+    [TestCase(8, 4, 0)]
+    [TestCase(8, 8, 0)]
     [TestCase(9, 3, 1)]
     [TestCase(30, 5, 1)]
     public void PeacefulCityReserveFollowsEmpireLifecycle(int turn, int cities, int expectedReserve)
@@ -78,6 +81,30 @@ public class CityGarrisonLifecycleTests
         Assert.That(policy.GetMobileArmies(f.Residents).Count, Is.LessThan(f.Residents.Count));
         Assert.That(wizard.Tile, Is.SameAs(World.Current.Map[42, 3]));
         Assert.That(wizard.MovesRemaining, Is.Zero, "Threat observation must not move or renew the enemy.");
+    }
+
+    [Test]
+    public void RoutineReservedStackNeedsNoThreatRouteQuery()
+    {
+        var f = CreateFixture(12, 4);
+        f.Enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("Wizards"), World.Current.Map[42, 3]);
+        var policy = new GarrisonPolicy();
+        var pathing = new CountingPathing(Game.Current.PathingStrategy);
+        Game.Current.PathingStrategy = pathing;
+        Assert.That(policy.CanEnemyReachCity(f.City, f.Player, 1), Is.True);
+        Assert.That(pathing.Calls, Is.GreaterThan(0), "The enemy must exercise actual legal pathing.");
+        pathing.Calls = 0;
+        var reserved = f.Residents.Where(a => a != f.Fast).OrderByDescending(a => a.Id).First();
+        using (policy.BeginDecision())
+            Assert.That(policy.GetMobileArmies(new List<Army> { reserved }), Is.Empty);
+        Assert.That(pathing.Calls, Is.Zero,
+            "Threat evaluation cannot release an army already committed to routine defense.");
+
+        using (policy.BeginDecision())
+            Assert.That(policy.GetMobileArmies(new List<Army> { f.Fast }), Does.Contain(f.Fast),
+                "The emergency reserve must leave this spare cavalry mobile.");
+        Assert.That(pathing.Calls, Is.GreaterThan(0),
+            "A mobile remainder must still evaluate the fast enemy on a fresh decision.");
     }
 
     [Test]
@@ -211,4 +238,25 @@ public class CityGarrisonLifecycleTests
 
     private sealed record Fixture(ControllerProvider Controllers, Player Player, Player Enemy,
         City City, City Opportunity, List<Army> Residents, Army Fast);
+
+    private sealed class CountingPathing : IConstrainedPathingStrategy
+    {
+        private readonly IPathingStrategy inner;
+        public int Calls;
+        public CountingPathing(IPathingStrategy inner) { this.inner = inner; }
+        public void FindShortestRoute(Tile[,] map, List<Army> armies, Tile target,
+            out IList<Tile> route, out float distance, bool ignoreClan = false)
+        {
+            this.Calls++;
+            this.inner.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan);
+        }
+        public void FindShortestRoute(Tile[,] map, List<Army> armies, Tile target,
+            out IList<Tile> route, out float distance, bool ignoreClan, Predicate<Tile> admitTile)
+        {
+            this.Calls++;
+            if (this.inner is IConstrainedPathingStrategy constrained)
+                constrained.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan, admitTile);
+            else this.inner.FindShortestRoute(map, armies, target, out route, out distance, ignoreClan);
+        }
+    }
 }
