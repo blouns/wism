@@ -84,6 +84,8 @@ public sealed partial class ArmyUiInputTests
         Assert.That(first.rect.width * canvas.scaleFactor, Is.LessThanOrEqualTo(241f));
         CaptureUiCanvas(canvas, "production-dock-centered", width, height);
         panel.Cancel();
+        panel.Clear();
+        Assert.That(panel.IsActive(), Is.False, "Consuming the answer before Update must still dismiss the overlay");
         yield return null;
         Assert.That(panel.IsActive(), Is.False);
     }

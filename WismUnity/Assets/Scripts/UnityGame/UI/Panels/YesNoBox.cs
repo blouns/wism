@@ -148,6 +148,8 @@ public class YesNoBox : MonoBehaviour
     {
         this.Answer = null;
         this.Cancelled = false;
+        // A processor may consume the answer before Update sees it.
+        if (this.canvasGroup != null) Hide();
     }
 
     public void Yes()
