@@ -107,7 +107,8 @@ namespace Wism.Client.AI.Strategic
                 }
                 var pressureTarget = SelectPressureTarget(city, pressureTargets);
                 var destination = ChooseDestination(city, ownedCities, pressureTargets, pressureTarget);
-                var production = ChooseProduction(city, pressureTarget, destination);
+                var production = ChooseRoutineGarrisonProduction(city, player) ??
+                    ChooseProduction(city, pressureTarget, destination);
                 if (production == null)
                 {
                     continue;
@@ -166,6 +167,33 @@ namespace Wism.Client.AI.Strategic
             return info != null && (info.CanWalk || info.CanFly);
         }
 
+        private bool NeedsRoutineDefender(City city, Player player)
+        {
+            var target = this.garrisonPolicy.GetRoutineDefenderTarget(city, player);
+            return target > 0 && city.GetTiles().SelectMany(tile => tile.GetAllArmies())
+                .Distinct().Count(army => !army.IsDead && army.Player == player &&
+                    !(army is Hero) && !army.IsSpecial() && (army.CanWalk || army.CanFly)) < target;
+        }
+
+        private ProductionInfo ChooseRoutineGarrisonProduction(City city, Player player)
+        {
+            if (!this.NeedsRoutineDefender(city, player)) return null;
+            // Only idle projects reach this branch. Do not cancel paid production
+            // or count a unit still in transit as an arrived garrison.
+            return city.Barracks.GetProductionKinds()
+                .Where(info => info.TurnsToProduce > 0 && info.Strength > 0)
+                .Where(info =>
+                {
+                    var kind = ModFactory.FindArmyInfo(info.ArmyInfoName);
+                    return IsLandDefender(kind) && !kind.IsSpecial && city.Barracks.CanStartProduction(kind);
+                })
+                .OrderBy(info => info.TurnsToProduce)
+                .ThenByDescending(info => info.Strength)
+                .ThenBy(info => info.Upkeep)
+                .ThenBy(info => info.ArmyInfoName)
+                .FirstOrDefault();
+        }
+
         private static int EarliestLocalReplacement(City target, List<City> ownedCities)
         {
             var earliest = int.MaxValue;
@@ -222,6 +250,8 @@ namespace Wism.Client.AI.Strategic
             List<City> pressureTargets,
             City pressureTarget = null)
         {
+            if (this.NeedsRoutineDefender(productionCity, productionCity?.Player))
+                return null;
             if (productionCity == null || ownedCities == null || ownedCities.Count < 2 || pressureTargets == null || pressureTargets.Count == 0)
             {
                 return null;

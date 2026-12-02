@@ -15,6 +15,7 @@ namespace Wism.Client.AI.Services
 
         private readonly int minimumOwnedCityDefenders;
         private Dictionary<(City City, Player Player, int Turns), bool> decisionThreats;
+        private Dictionary<Player, HashSet<Army>> decisionRoutineReserves;
 
         public GarrisonPolicy()
             : this(1)
@@ -35,6 +36,7 @@ namespace Wism.Client.AI.Services
             }
 
             this.decisionThreats = new Dictionary<(City, Player, int), bool>();
+            this.decisionRoutineReserves = new Dictionary<Player, HashSet<Army>>();
             return new DecisionScope(this);
         }
 
@@ -48,6 +50,7 @@ namespace Wism.Client.AI.Services
             {
                 if (this.policy == null) return;
                 this.policy.decisionThreats = null;
+                this.policy.decisionRoutineReserves = null;
                 this.policy = null;
             }
         }
@@ -92,9 +95,10 @@ namespace Wism.Client.AI.Services
                 return stack.Where(army => army != friendlyCityArmies[0]).ToList();
             }
 
+            var routineReserves = this.GetRoutineReserves(player);
             if (nearbyEnemies == 0 && !reachableThreat)
             {
-                return stack;
+                return stack.Where(army => !routineReserves.Contains(army)).ToList();
             }
 
             var reservableDefenders = friendlyCityArmies
@@ -103,7 +107,8 @@ namespace Wism.Client.AI.Services
             var productionReserve = GetProductionReserve(city);
             var reserveTarget = System.Math.Max(this.minimumOwnedCityDefenders,
                 System.Math.Min(nearbyEnemies, productionReserve));
-            var reserveCount = System.Math.Min(reserveTarget, reservableDefenders.Count);
+            var reserved = new HashSet<Army>(reservableDefenders.Where(routineReserves.Contains));
+            var reserveCount = System.Math.Min(System.Math.Max(reserveTarget, reserved.Count), reservableDefenders.Count);
             if (friendlyCityArmies.Count <= reserveCount)
             {
                 return new List<Army>();
@@ -119,12 +124,78 @@ namespace Wism.Client.AI.Services
                 : reservableDefenders.OrderBy(army => army.Moves)
                     .ThenByDescending(army => army.Strength)
                     .ThenByDescending(army => army.Id);
-            var reserved = new HashSet<Army>(reserveOrder.Take(reserveCount));
+            foreach (var army in reserveOrder.Where(army => !reserved.Contains(army)).Take(reserveCount - reserved.Count))
+            {
+                reserved.Add(army);
+            }
             return stack
                 .Where(army => !reserved.Contains(army))
                 .OrderByDescending(GetMobilityPriority)
                 .ThenBy(army => army.Id)
                 .ToList();
+        }
+
+        internal int GetRoutineDefenderTarget(City city, Player player)
+        {
+            if (this.minimumOwnedCityDefenders <= 0 || city == null || player == null || city.Player != player)
+                return 0;
+
+            var cities = player.GetCities().Count;
+            // Opening forces may explore and expand freely. A mature but small
+            // or recovering realm still uses the lighter established-city target.
+            if (player.Turn <= 8 && cities < 4) return 0;
+            var target = player.Turn >= 30 && cities >= 6 ? 2 : 1;
+            if (player.GetIncome() <= player.GetUpkeep() && player.Gold < System.Math.Max(1, player.GetIncome() * 2))
+                target = 1;
+            return target;
+        }
+
+        private HashSet<Army> GetRoutineReserves(Player player)
+        {
+            if (this.decisionRoutineReserves != null && this.decisionRoutineReserves.TryGetValue(player, out var cached))
+                return cached;
+
+            var ordinary = player.GetArmies()
+                .Where(army => !army.IsDead && !(army is Hero) && !army.IsSpecial() &&
+                    (army.CanWalk || army.CanFly))
+                .ToList();
+            // Routine defense must leave at least half the ordinary army free.
+            // Actual reachable threats retain their independent emergency reserve.
+            var budget = ordinary.Count / 2;
+            var enemyCities = Game.Current.Players.Where(other => other != player && !other.IsDead)
+                .SelectMany(other => other.GetCities()).Where(city => city?.Tile != null).ToList();
+            var cities = player.GetCities().Where(city => city?.Tile != null)
+                .Select(city => new
+                {
+                    City = city,
+                    Target = this.GetRoutineDefenderTarget(city, player),
+                    Armies = ordinary.Where(army => army.Tile?.City == city)
+                        .OrderBy(army => army.Moves).ThenByDescending(army => army.Strength)
+                        .ThenByDescending(army => army.Id).ToList(),
+                    // This orders scarce routine coverage, never declares a city safe.
+                    // Fast-enemy safety still uses legal route costs above.
+                    FrontierDistance = enemyCities.Select(enemy => GetManhattanDistance(city.Tile, enemy.Tile))
+                        .DefaultIfEmpty(int.MaxValue).Min()
+                })
+                .Where(entry => entry.Target > 0 && entry.Armies.Count > 0)
+                .OrderByDescending(entry => entry.City == player.Capitol)
+                .ThenBy(entry => entry.FrontierDistance)
+                .ThenByDescending(entry => entry.City.Income)
+                .ThenBy(entry => entry.City.ShortName, StringComparer.Ordinal)
+                .ToList();
+            var reserved = new HashSet<Army>();
+            // Fill light coverage before adding a second defender anywhere.
+            for (var rank = 0; rank < 2 && reserved.Count < budget; rank++)
+            {
+                foreach (var entry in cities)
+                {
+                    if (rank < entry.Target && rank < entry.Armies.Count)
+                        reserved.Add(entry.Armies[rank]);
+                    if (reserved.Count >= budget) break;
+                }
+            }
+            if (this.decisionRoutineReserves != null) this.decisionRoutineReserves[player] = reserved;
+            return reserved;
         }
 
         private static int GetProductionReserve(City city)
