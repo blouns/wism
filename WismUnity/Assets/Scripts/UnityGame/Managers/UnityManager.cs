@@ -1273,7 +1273,8 @@ namespace Assets.Scripts.Managers
 
         internal void SetCameraTarget(Transform transform)
         {
-            this.cameraFollow.target = transform;
+            this.cameraFollow.target = Game.IsInitialized() && ShouldFollowArmy(Game.Current.GetCurrentPlayer())
+                ? transform : null;
         }
 
         internal bool ShouldFollowArmy(Player player) => player != null &&

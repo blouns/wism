@@ -88,9 +88,25 @@ public class YesNoBox : MonoBehaviour
 
         PlaceDockControl("Message", new Vector2(0.04f, 0.62f), new Vector2(0.96f, 0.98f));
         PlaceDockControl("Question", new Vector2(0.04f, 0.32f), new Vector2(0.96f, 0.62f));
-        PlaceDockControl("YesButton", new Vector2(0.04f, 0.04f), new Vector2(0.19f, 0.32f));
-        PlaceDockControl("NoButton", new Vector2(0.20f, 0.04f), new Vector2(0.35f, 0.32f));
-        PlaceDockControl("CancelButton", new Vector2(0.65f, 0.04f), new Vector2(0.96f, 0.32f));
+        var buttons = new System.Collections.Generic.List<RectTransform>();
+        foreach (var name in new[] { "YesButton", "NoButton", "OkButton", "CancelButton", "AcceptAllButton" })
+            if (this.transform.Find(name) is RectTransform button && button.gameObject.activeSelf)
+                buttons.Add(button);
+        if (buttons.Count > 0)
+        {
+            var canvas = GetComponentInParent<Canvas>();
+            var scale = canvas != null ? Mathf.Max(0.01f, canvas.scaleFactor) : 1f;
+            var gap = 16f / scale;
+            var width = Mathf.Min(240f / scale, (rect.rect.width * 0.92f - gap * (buttons.Count - 1)) / buttons.Count);
+            var left = -(width * buttons.Count + gap * (buttons.Count - 1)) * 0.5f;
+            for (var i = 0; i < buttons.Count; i++)
+            {
+                var button = buttons[i];
+                PlaceDockControl(button.name, new Vector2(0.5f, 0.04f), new Vector2(0.5f, 0.32f));
+                button.offsetMin = new Vector2(left + i * (width + gap), 0f);
+                button.offsetMax = new Vector2(left + i * (width + gap) + width, 0f);
+            }
+        }
     }
 
     private void PlaceDockControl(string name, Vector2 min, Vector2 max)
@@ -132,6 +148,8 @@ public class YesNoBox : MonoBehaviour
     {
         this.Answer = null;
         this.Cancelled = false;
+        // A processor may consume the answer before Update sees it.
+        if (this.canvasGroup != null) Hide();
     }
 
     public void Yes()
