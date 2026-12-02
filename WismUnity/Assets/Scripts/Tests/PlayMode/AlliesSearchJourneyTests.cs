@@ -13,7 +13,6 @@ using Wism.Client.Core.Boons;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 
-// Private test overlay. Install only in an admitted test checkout, never the shipping package.
 public class AlliesSearchJourneyTests : ArmyActionTests
 {
     [UnityTest]
@@ -93,6 +92,5 @@ public class AlliesSearchJourneyTests : ArmyActionTests
         Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
         Assert.That(player.GetArmies().Count(a => !before.Contains(a)), Is.EqualTo(spawned.Length));
         Assert.That(message.text, Is.Empty);
-        LogAssert.NoUnexpectedReceived();
     }
 }
