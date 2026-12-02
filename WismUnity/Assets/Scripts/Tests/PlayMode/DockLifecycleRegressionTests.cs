@@ -67,6 +67,10 @@ public sealed partial class ArmyUiInputTests
 
     private IEnumerator CheckProductionDock(int width, int height)
     {
+        var originalWidth = Screen.width;
+        var originalHeight = Screen.height;
+        try
+        {
         ApplyViewport(width, height);
         yield return WaitFor(() => Screen.width == width && Screen.height == height);
         unity.enabled = false;
@@ -82,11 +86,22 @@ public sealed partial class ArmyUiInputTests
         Assert.That(first.offsetMin.x + last.offsetMax.x, Is.EqualTo(0f).Within(0.1f));
         var canvas = panel.GetComponentInParent<Canvas>();
         Assert.That(first.rect.width * canvas.scaleFactor, Is.LessThanOrEqualTo(241f));
-        CaptureUiCanvas(canvas, "production-dock-centered", width, height);
+        var originalMode = canvas.renderMode;
+        var originalCamera = canvas.worldCamera;
+        var originalPlane = canvas.planeDistance;
+        try { CaptureUiCanvas(canvas, "production-dock-centered", width, height); }
+        finally
+        {
+            canvas.renderMode = originalMode;
+            canvas.worldCamera = originalCamera;
+            canvas.planeDistance = originalPlane;
+        }
         panel.Cancel();
         panel.Clear();
         Assert.That(panel.IsActive(), Is.False, "Consuming the answer before Update must still dismiss the overlay");
         yield return null;
         Assert.That(panel.IsActive(), Is.False);
+        }
+        finally { ApplyViewport(originalWidth, originalHeight); }
     }
 }
