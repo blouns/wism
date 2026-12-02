@@ -211,7 +211,7 @@ namespace Assets.Scripts.CommandProcessors
             if (!this.okCancelBox.Cancelled &&
                 !this.okCancelBox.Answer.HasValue)
             {
-                this.okCancelBox.Ask($"{ait.DisplayName} reaches {ait.DestinationCity.DisplayName}");
+                this.okCancelBox.AskFullWidth($"{ait.DisplayName} reaches {ait.DestinationCity.DisplayName}");
             }
             else if (this.okCancelBox.Cancelled)
             {

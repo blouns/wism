@@ -12,6 +12,7 @@ namespace Assets.Scripts.UI
         private CanvasGroup infoPanelGroup;
         private float timer;
         private float waitTime = DefaultInterval;
+        private bool hasNotification;
 
         public void Start()
         {
@@ -25,7 +26,7 @@ namespace Assets.Scripts.UI
         public void Update()
         {
             this.timer += Time.deltaTime;
-            if (this.timer > this.waitTime)
+            if (!this.hasNotification || this.timer > this.waitTime)
             {
                 ClearNotification();
             }
@@ -42,6 +43,7 @@ namespace Assets.Scripts.UI
 
         public void ClearNotification()
         {
+            this.hasNotification = false;
             this.notificationText.text = "";
             this.infoPanelGroup.alpha = 1f;
         }
@@ -53,6 +55,13 @@ namespace Assets.Scripts.UI
                 throw new ArgumentNullException(nameof(message));
             }
 
+            if (message.Length == 0)
+            {
+                ClearNotification();
+                return;
+            }
+
+            this.hasNotification = true;
             this.infoPanelGroup.alpha = 0f;
             this.notificationText.text = message;
             this.timer = 0f;
