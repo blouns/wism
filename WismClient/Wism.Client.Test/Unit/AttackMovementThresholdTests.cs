@@ -112,7 +112,7 @@ public class AttackMovementThresholdTests
         string type, string terrain, int moves, bool city, bool defended)
     {
         var controller = TestUtilities.CreateArmyController();
-        var origin = World.Current.Map[2, 2];
+        var origin = city ? World.Current.Map[1, 3] : World.Current.Map[2, 2];
         var target = World.Current.Map[2, 3];
         var enemy = Game.Current.Players[1];
         if (city)
@@ -129,6 +129,8 @@ public class AttackMovementThresholdTests
             enemy.ClaimCity(settlement);
         }
         target.Terrain = MapBuilder.TerrainKinds[terrain];
+        Assert.That(origin.HasCity(), Is.False, "Attacker must start outside the hostile city's footprint.");
+        Assert.That(origin.IsNeighbor(target), Is.True);
         var attacker = Game.Current.GetCurrentPlayer().ConscriptArmy(ArmyInfo.GetArmyInfo(type), origin);
         attacker.MovesRemaining = moves;
         if (defended) enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), target);
