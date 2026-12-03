@@ -49,7 +49,9 @@ namespace Assets.Scripts.UI
                     value = player.Clan.DisplayName;
                     break;
                 case 1: // Move
-                    value = armies.Min(a => a.MovesRemaining).ToString();
+                    var coordinator = Game.Current.MovementCoordinator;
+                    var budgetArmies = coordinator.GetArmiesWithApplicableMoves(armies, subject);
+                    value = coordinator.GetEffectiveMovesRemaining(budgetArmies).ToString();
                     break;
                 case 2: // Army
                     value = (armies.Count == 1) ? armies[0].DisplayName : "Group";

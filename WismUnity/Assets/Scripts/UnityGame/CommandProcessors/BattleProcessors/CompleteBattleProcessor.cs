@@ -48,6 +48,7 @@ namespace Assets.Scripts.CommandProcessors
                 HideWarScene();
             }
 
+            var cityOwnerBeforeCompletion = completeBattle.TargetTile.City?.Player;
             var completeResult = command.Execute();
 
             if (attackCommand.Result == ActionState.Failed || completeResult == ActionState.Failed)
@@ -56,7 +57,8 @@ namespace Assets.Scripts.CommandProcessors
             }
             else if (attackCommand.Result == ActionState.Succeeded && completeResult == ActionState.Succeeded && isHuman)
             {
-                OpenProductionPanelIfClaimingCity(attackCommand);
+                OpenProductionPanelIfClaimingCity(attackCommand,
+                    cityOwnerBeforeCompletion != attackCommand.Player);
             }
 
             if (BattlePresentation.ShouldPresent(unityGame, attackCommand.Player, defender))
@@ -88,15 +90,19 @@ namespace Assets.Scripts.CommandProcessors
                 unityGame.NotifyUser("{0} won the battle.", winner.Clan.DisplayName);
         }
 
-        private void OpenProductionPanelIfClaimingCity(AttackOnceCommand attackCommand)
+        private void OpenProductionPanelIfClaimingCity(AttackOnceCommand attackCommand, bool changedOwner)
         {
             var tile = World.Current.Map[attackCommand.X, attackCommand.Y];
             if (tile.HasCity())
             {
-                // Transition state to production
-                this.unityGame.InputManager.InputHandler.DeselectObject();
-                this.unityGame.SetProductionMode(ProductionMode.SelectCity);
-                this.unityGame.ShowProductionPanel(tile.City);
+                var selection = changedOwner && tile.City.Player == attackCommand.Player
+                    ? Assets.Scripts.UI.CaptureProductionSelection.TryCreate(
+                        tile.City, attackCommand.OriginalAttackingArmies)
+                    : null;
+                if (selection == null)
+                    this.unityGame.InputManager.InputHandler.DeselectObject();
+                this.unityGame.SetCaptureProductionMode(ProductionMode.SelectCity, selection);
+                this.unityGame.ShowCapturedCityProductionPanel(tile.City, selection);
                 this.unityGame.InputManager.SetInputMode(InputMode.UI);
             }
         }

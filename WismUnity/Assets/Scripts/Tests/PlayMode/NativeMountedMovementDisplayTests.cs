@@ -10,7 +10,6 @@ using Wism.Client.Core;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules.Infos;
 
-// Private uncompiled/unrun draft. Add to the existing ArmyUiInputTests partial fixture.
 // Uses its native TestWorld setup/teardown, bounded waits, real queue and LateUpdate.
 public sealed partial class ArmyUiInputTests
 {

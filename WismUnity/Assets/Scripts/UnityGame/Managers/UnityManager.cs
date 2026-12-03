@@ -937,6 +937,13 @@ namespace Assets.Scripts.Managers
             this.productionPanel.SetActive(true);
         }
 
+        internal void ShowCapturedCityProductionPanel(City city, CaptureProductionSelection selection)
+        {
+            this.productionPanel.GetComponent<CityProduction>()
+                            .InitializeCapturedCity(this, city, selection);
+            this.productionPanel.SetActive(true);
+        }
+
         internal void FrameBattleAttacker(Army army)
         {
             if (army.Tile == null || !ShouldFollowArmy(army.Player)) return;
@@ -1005,7 +1012,13 @@ namespace Assets.Scripts.Managers
 
         public void SetProductionMode(ProductionMode mode)
         {
-            if (Game.Current.GameState == GameState.SelectedArmy)
+            SetCaptureProductionMode(mode, null);
+        }
+
+        internal void SetCaptureProductionMode(ProductionMode mode, CaptureProductionSelection selection)
+        {
+            if (Game.Current.GameState == GameState.SelectedArmy &&
+                (selection == null || !selection.CanPreserve()))
             {
                 this.inputManager
                     .InputHandler.DeselectObject();

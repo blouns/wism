@@ -2,7 +2,11 @@ using Assets.Scripts.Managers;
 using Assets.Scripts.UI;
 using System;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 public class YesNoBox : MonoBehaviour
 {
@@ -12,6 +16,8 @@ public class YesNoBox : MonoBehaviour
     private UnityManager unityManager;
     private float minimumDockHeight;
     private Vector2 lastDockParentSize;
+    private int askedFrame = -1;
+    private bool awaitingPointerRelease;
 
     public bool? Answer { get => this.answer; set => this.answer = value; }
 
@@ -29,7 +35,17 @@ public class YesNoBox : MonoBehaviour
 
     public void Update()
     {
-            if (this.canvasGroup != null && IsActive() && WismUiInputAdapter.CancelPressedThisFrame()) No();
+        // A press that began on a previous prompt must be fully released before this
+        // prompt's buttons accept it. The release frame itself still counts as held.
+        if (this.awaitingPointerRelease && !PrimaryPointerHeldOrReleasedThisFrame())
+            this.awaitingPointerRelease = false;
+
+        // Keys pressed on the frame a prompt opens belong to the previous prompt.
+        if (this.canvasGroup != null && IsActive() && Time.frameCount > this.askedFrame)
+        {
+            if (WismUiInputAdapter.CancelPressedThisFrame()) No();
+            else if (IsAcknowledgeOnly() && !OwnControlSelected() && WismUiInputAdapter.ItemPickerConfirmPressed()) Yes();
+        }
         if (this.Answer.HasValue || this.Cancelled)
         {
             Hide();
@@ -43,9 +59,70 @@ public class YesNoBox : MonoBehaviour
             throw new ArgumentNullException(nameof(message));
         }
 
-        this.notificationText.text = String.Format(message, args);
+        var text = String.Format(message, args);
+        // Processors re-ask every frame while waiting; only a newly opened prompt resets input.
+        var newPrompt = this.canvasGroup == null || !IsActive() || this.notificationText.text != text;
+        this.notificationText.text = text;
         Clear();
+        if (newPrompt) ResetInteractionState();
         Show();
+    }
+
+    /// <summary>
+    /// True while a pointer press that started before this prompt opened is still held.
+    /// Button answers are ignored until it is released.
+    /// </summary>
+    public bool AwaitingPointerRelease => this.awaitingPointerRelease;
+
+    // Each prompt reuses the same buttons. Drop any selection, hover, or press state the
+    // previous prompt left behind so the new prompt starts neutral and needs its own input.
+    private void ResetInteractionState()
+    {
+        this.askedFrame = Time.frameCount;
+        this.awaitingPointerRelease = PrimaryPointerHeldOrReleasedThisFrame();
+
+        var events = EventSystem.current;
+        var selected = events != null ? events.currentSelectedGameObject : null;
+        if (selected != null && selected.transform.IsChildOf(this.transform))
+        {
+            events.SetSelectedGameObject(null);
+        }
+
+        foreach (var selectable in GetComponentsInChildren<Selectable>(true))
+        {
+            if (!selectable.enabled) continue;
+            // Selectable.OnDisable clears pointer-inside, pointer-down and selection state
+            // and snaps the visual transition back to Normal.
+            selectable.enabled = false;
+            selectable.enabled = true;
+        }
+    }
+
+    // When one of this prompt's controls is selected (for example End Report reached with
+    // the keyboard), Enter belongs to the EventSystem submit for that control, not to OK.
+    private bool OwnControlSelected()
+    {
+        var selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+        return selected != null && selected.transform.IsChildOf(this.transform);
+    }
+
+    private bool IsAcknowledgeOnly()
+    {
+        var ok = this.transform.Find("OkButton");
+        var yes = this.transform.Find("YesButton");
+        return ok != null && ok.gameObject.activeSelf && (yes == null || !yes.gameObject.activeSelf);
+    }
+
+    private static bool PrimaryPointerHeldOrReleasedThisFrame()
+    {
+        if (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0)) return true;
+#if ENABLE_INPUT_SYSTEM
+        var mouse = Mouse.current;
+        if (mouse != null && (mouse.leftButton.isPressed || mouse.leftButton.wasReleasedThisFrame)) return true;
+        var touch = Touchscreen.current;
+        if (touch != null && (touch.primaryTouch.press.isPressed || touch.primaryTouch.press.wasReleasedThisFrame)) return true;
+#endif
+        return false;
     }
 
     public bool IsActive()
@@ -86,8 +163,25 @@ public class YesNoBox : MonoBehaviour
         rect.localScale = Vector3.one;
         rect.SetAsLastSibling();
 
-        PlaceDockControl("Message", new Vector2(0.04f, 0.62f), new Vector2(0.96f, 0.98f));
-        PlaceDockControl("Question", new Vector2(0.04f, 0.32f), new Vector2(0.96f, 0.62f));
+        // Message-only docks (deliveries) center the message in the whole band above the
+        // buttons instead of pinning it to the top edge over an empty question row.
+        var question = this.transform.Find("Question");
+        if (question != null && question.gameObject.activeSelf)
+        {
+            PlaceDockControl("Message", new Vector2(0.04f, 0.62f), new Vector2(0.96f, 0.96f));
+            PlaceDockControl("Question", new Vector2(0.04f, 0.34f), new Vector2(0.96f, 0.62f));
+        }
+        else
+        {
+            PlaceDockControl("Message", new Vector2(0.04f, 0.34f), new Vector2(0.96f, 0.96f));
+        }
+        if (this.transform.Find("Message") is RectTransform message &&
+            message.GetComponent<Text>() is Text messageText)
+        {
+            messageText.alignment = TextAnchor.MiddleCenter;
+            messageText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            messageText.verticalOverflow = VerticalWrapMode.Truncate;
+        }
         var buttons = new System.Collections.Generic.List<RectTransform>();
         foreach (var name in new[] { "YesButton", "NoButton", "OkButton", "CancelButton", "AcceptAllButton" })
             if (this.transform.Find(name) is RectTransform button && button.gameObject.activeSelf)
@@ -154,16 +248,19 @@ public class YesNoBox : MonoBehaviour
 
     public void Yes()
     {
+        if (this.awaitingPointerRelease) return;
         this.Answer = true;
     }
 
     public void No()
     {
+        if (this.awaitingPointerRelease) return;
         this.Answer = false;
     }
 
     public void Cancel()
     {
+        if (this.awaitingPointerRelease) return;
         this.Cancelled = true;
     }
 }

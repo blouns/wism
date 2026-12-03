@@ -3,7 +3,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
@@ -46,6 +50,271 @@ namespace Assets.Scripts.UI
         private MinimapCityOverlay destinationOverlay;
         private Player productionPlayer;
         private Wism.Client.Core.Armies.ArmyInTraining displayedTraining;
+        private CaptureProductionSelection captureSelection;
+        private int optionHotkeyFrame = -1;
+        private ProductionArmyOverview armyOverview;
+        private readonly List<RaycastResult> optionHotkeyHits = new List<RaycastResult>();
+
+        public void Update()
+        {
+            var index = ReadPressedOptionNumber(this.armyButtons == null ? 0 : this.armyButtons.Length) - 1;
+            if (index >= 0)
+            {
+                TryActivateProductionOption(index);
+            }
+        }
+
+        /// <summary>
+        /// Activates the production option labelled <c>index + 1</c> exactly as a pointer
+        /// click on that option would. Returns false, doing nothing, when the option is not
+        /// displayed, not interactable, not reachable by a click (covered by a modal or
+        /// overlay), when a text field has focus, or when an option was already activated
+        /// by a key this frame.
+        /// </summary>
+        public bool TryActivateProductionOption(int index)
+        {
+            if (this.optionHotkeyFrame == Time.frameCount) return false;
+            if (!CanActivateProductionOption(index)) return false;
+            this.optionHotkeyFrame = Time.frameCount;
+            this.armyButtons[index].onClick.Invoke();
+            return true;
+        }
+
+        private bool CanActivateProductionOption(int index)
+        {
+            if (!this.isActiveAndEnabled || this.unityManager == null || this.productionCity == null ||
+                this.armyButtons == null || this.productionInfos == null ||
+                index < 0 || index >= this.armyButtons.Length || index >= this.productionInfos.Length)
+            {
+                return false;
+            }
+
+            var button = this.armyButtons[index];
+            // IsActive covers both a hidden GameObject and a disabled Button component.
+            if (button == null || !button.IsActive() || !button.IsInteractable())
+            {
+                return false;
+            }
+
+            if (AnotherSurfaceOwnsInput())
+            {
+                return false;
+            }
+
+            var events = EventSystem.current;
+            if (events == null || TextEntryHasFocus(events))
+            {
+                return false;
+            }
+
+            // The key stands in for a click, so it is only live where a click would land:
+            // any dialog, dock or overlay drawn over the option blocks it.
+            var rect = (RectTransform)button.transform;
+            var canvas = button.GetComponentInParent<Canvas>();
+            var camera = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            var point = RectTransformUtility.WorldToScreenPoint(camera, rect.TransformPoint(rect.rect.center));
+            this.optionHotkeyHits.Clear();
+            events.RaycastAll(new PointerEventData(events) { position = point }, this.optionHotkeyHits);
+            if (this.optionHotkeyHits.Count == 0)
+            {
+                return false;
+            }
+
+            var top = this.optionHotkeyHits[0].gameObject.transform;
+            return top == button.transform || top.IsChildOf(button.transform);
+        }
+
+        // Explicit modal ownership. Any of these owns keyboard input even when it does not
+        // cover the option, so the raycast check below is only an additional guard.
+        private bool AnotherSurfaceOwnsInput()
+        {
+            var input = this.unityManager.InputManager;
+            if (input != null && input.InputMode != InputMode.UI &&
+                !(this.selectingDestination && input.InputMode == InputMode.Game))
+            {
+                return true;
+            }
+
+            if (IsArmyOverviewOpen)
+            {
+                return true;
+            }
+
+            var menu = this.unityManager.GameMenu;
+            if (menu != null && menu.IsOpen)
+            {
+                return true;
+            }
+
+            var campaign = this.unityManager.CampaignPresentation;
+            if (campaign != null && campaign.IsOpen)
+            {
+                return true;
+            }
+
+            foreach (var prompt in FindObjectsByType<YesNoBox>(FindObjectsSortMode.None))
+            {
+                if (IsShowing(prompt.GetComponent<CanvasGroup>())) return true;
+            }
+
+            foreach (var prompt in FindObjectsByType<SolicitInput>(FindObjectsSortMode.None))
+            {
+                if (IsShowing(prompt.GetComponent<CanvasGroup>())) return true;
+            }
+
+            // These dialogs show by activating their GameObject.
+            return FindAnyObjectByType<SaveLoadPicker>() != null ||
+                FindAnyObjectByType<ArmyPicker>() != null ||
+                FindAnyObjectByType<ItemPicker>() != null ||
+                FindAnyObjectByType<WarPanel>() != null ||
+                FindAnyObjectByType<HeroControlsView>() != null ||
+                FindAnyObjectByType<PlayerControlView>() != null;
+        }
+
+        private static bool IsShowing(CanvasGroup group)
+        {
+            return group != null && group.alpha > 0f && group.blocksRaycasts;
+        }
+
+        // Cheap per-frame check: never pull keyboard focus away from a text field.
+        private static bool SelectedObjectIsTextEntry(EventSystem events)
+        {
+            var selected = events != null ? events.currentSelectedGameObject : null;
+            return selected != null && (selected.GetComponent<InputField>() != null ||
+                selected.GetComponent("TMP_InputField") != null);
+        }
+
+        private static bool TextEntryHasFocus(EventSystem events)
+        {
+            if (SelectedObjectIsTextEntry(events))
+            {
+                return true;
+            }
+
+            foreach (var field in FindObjectsByType<InputField>(FindObjectsSortMode.None))
+            {
+                if (field.isFocused) return true;
+            }
+
+            return false;
+        }
+
+        // Returns the 1-based option number pressed this frame on the top row or the
+        // numpad, or 0. Only the lowest number counts when several go down together.
+        private static int ReadPressedOptionNumber(int optionCount)
+        {
+            for (var number = 1; number <= optionCount && number <= 9; number++)
+            {
+                if (Input.GetKeyDown(KeyCode.Alpha0 + number) || Input.GetKeyDown(KeyCode.Keypad0 + number))
+                {
+                    return number;
+                }
+#if ENABLE_INPUT_SYSTEM
+                var keyboard = Keyboard.current;
+                if (keyboard != null &&
+                    (keyboard[Key.Digit1 + (number - 1)].wasPressedThisFrame ||
+                     keyboard[Key.Numpad1 + (number - 1)].wasPressedThisFrame))
+                {
+                    return number;
+                }
+#endif
+            }
+
+            return 0;
+        }
+
+        public bool IsArmyOverviewOpen => this.armyOverview != null && this.armyOverview.IsOpen;
+
+        public ProductionArmyOverview ArmyOverview => this.armyOverview;
+
+        /// <summary>
+        /// Opens the army overview for the option labelled <c>index + 1</c>. Read-only: it
+        /// never selects, starts, stops or re-routes production. Returns false when that
+        /// option is not available to a click.
+        /// </summary>
+        public bool OpenArmyOverview(int index)
+        {
+            if (IsArmyOverviewOpen || !CanActivateProductionOption(index))
+            {
+                return false;
+            }
+
+            var production = this.productionInfos[index];
+            var armyInfo = ModFactory.FindArmyInfo(production.ArmyInfoName);
+            if (armyInfo == null)
+            {
+                return false;
+            }
+
+            if (this.armyOverview == null)
+            {
+                var canvas = GetComponentInParent<Canvas>();
+                if (canvas == null) return false;
+                var background = GetComponent<Image>();
+                this.armyOverview = ProductionArmyOverview.Create(canvas.rootCanvas, background != null ? background.sprite : null);
+                this.armyOverview.Closed += OnArmyOverviewClosed;
+            }
+
+            var portrait = ResolveArmyPortrait(armyInfo, out var source);
+            // Move and Strength are this city's production values: what an army built here gets.
+            this.armyOverview.Show(
+                new ProductionArmyOverviewModel(
+                    armyInfo.ShortName,
+                    armyInfo.DisplayName,
+                    this.productionCity.DisplayName,
+                    production.Moves,
+                    production.Strength),
+                portrait,
+                source);
+            ResetDoubleClicks();
+            return true;
+        }
+
+        public void CloseArmyOverview()
+        {
+            if (IsArmyOverviewOpen)
+            {
+                this.armyOverview.Close();
+            }
+        }
+
+        private void OnArmyOverviewClosed()
+        {
+            ResetDoubleClicks();
+
+            if (this.isActiveAndEnabled && this.armyButtons != null &&
+                this.armySelectedIndex >= 0 && this.armySelectedIndex < this.armyButtons.Length)
+            {
+                this.armyButtons[this.armySelectedIndex].Select();
+            }
+        }
+
+        private static void ResetDoubleClicks() => ProductionOptionDoubleClick.ResetAll();
+
+        private Sprite ResolveArmyPortrait(ArmyInfo armyInfo, out ArmyPortraitSource source)
+        {
+            var portrait = Resources.Load<Sprite>(ProductionArmyOverview.PortraitResourceFolder + armyInfo.ShortName);
+            if (portrait != null)
+            {
+                source = ArmyPortraitSource.Portrait;
+                return portrait;
+            }
+
+            var clan = (this.productionPlayer ?? Game.Current.GetCurrentPlayer()).Clan;
+            GameObject armyPrefab = null;
+            try
+            {
+                if (this.armyManager != null) armyPrefab = this.armyManager.FindGameObjectKind(clan, armyInfo);
+            }
+            catch (KeyNotFoundException)
+            {
+                // Modded or new army types may have no clan artwork yet.
+            }
+            var renderer = armyPrefab != null ? armyPrefab.GetComponent<SpriteRenderer>() : null;
+            var mapSprite = renderer != null ? renderer.sprite : null;
+            source = mapSprite != null ? ArmyPortraitSource.MapSpriteFallback : ArmyPortraitSource.None;
+            return mapSprite;
+        }
 
         public void LateUpdate()
         {
@@ -56,13 +325,20 @@ namespace Assets.Scripts.UI
             FitPickerToPanel();
             if (this.armyButtons != null &&
                 this.armySelectedIndex >= 0 &&
-                this.armySelectedIndex < this.armyButtons.Length)
+                this.armySelectedIndex < this.armyButtons.Length &&
+                !IsArmyOverviewOpen &&
+                !SelectedObjectIsTextEntry(EventSystem.current))
             {
                 this.armyButtons[this.armySelectedIndex].Select();
             }
         }
 
         public void Initialize(UnityManager unityManager, City city)
+        {
+            InitializeCapturedCity(unityManager, city, null);
+        }
+
+        internal void InitializeCapturedCity(UnityManager unityManager, City city, CaptureProductionSelection selection)
         {
             if (unityManager is null)
             {
@@ -74,6 +350,7 @@ namespace Assets.Scripts.UI
                 throw new ArgumentNullException(nameof(city));
             }
 
+            this.captureSelection = selection;
             this.productionCity = city;
             this.productionPlayer = city.Player;
             this.unityManager = unityManager;
@@ -101,6 +378,7 @@ namespace Assets.Scripts.UI
             this.unityManager = unityManager;
             this.armyManager = unityManager.GetComponent<ArmyManager>();
             this.armySelectedIndex = -1;
+            this.captureSelection = null;
             this.managementPlayer = player;
             this.productionPlayer = player;
             this.panelMode = ProductionPanelMode.Management;
@@ -112,6 +390,7 @@ namespace Assets.Scripts.UI
 
         private void InitializeProduction()
         {
+            CloseArmyOverview();
             CancelDestination();
             EnsurePickerLayout();
             this.transform.SetAsLastSibling();
@@ -321,7 +600,7 @@ namespace Assets.Scripts.UI
                 this.destinationOverlay.Refresh();
             }
             this.locButton.GetComponentInChildren<Text>().text = "Back";
-            this.unityManager.SetProductionMode(ProductionMode.SelectDestination);
+            SetProductionMode(ProductionMode.SelectDestination);
             this.unityManager.InputManager.SetInputMode(InputMode.Game);
             SetStatus("Choose a destination city.");
         }
@@ -358,7 +637,7 @@ namespace Assets.Scripts.UI
             if (!this.selectingDestination) return;
             this.selectingDestination = false;
             this.locButton.GetComponentInChildren<Text>().text = "Loc";
-            this.unityManager.SetProductionMode(ProductionMode.CitySelected);
+            SetProductionMode(ProductionMode.CitySelected);
             this.unityManager.InputManager.SetInputMode(InputMode.UI);
             SetStatus(string.Empty);
         }
@@ -372,7 +651,19 @@ namespace Assets.Scripts.UI
             this.destinationOverlay = null;
         }
 
-        private void OnDisable() => CancelDestination();
+        private void OnDisable()
+        {
+            CloseArmyOverview();
+            CancelDestination();
+            this.captureSelection = null;
+        }
+
+        private void SetProductionMode(ProductionMode mode)
+        {
+            this.unityManager.SetCaptureProductionMode(mode, this.captureSelection);
+            if (mode == ProductionMode.None)
+                this.captureSelection = null;
+        }
 
         public void OnStopClick()
         {
@@ -391,7 +682,7 @@ namespace Assets.Scripts.UI
             this.armySelectedIndex = -1;
             this.selectingDestination = false;
             this.unityManager.InputManager.SetInputMode(InputMode.Game);
-            this.unityManager.SetProductionMode(ProductionMode.None);
+            SetProductionMode(ProductionMode.None);
             this.gameObject.SetActive(false);
         }
 
@@ -668,6 +959,12 @@ namespace Assets.Scripts.UI
                     "production.select-army",
                     WismUiControlRole.Selection,
                     20);
+                if (this.armyButtons[i] == null) continue;
+                var doubleClick = this.armyButtons[i].GetComponent<ProductionOptionDoubleClick>() ??
+                    this.armyButtons[i].gameObject.AddComponent<ProductionOptionDoubleClick>();
+                var option = i;
+                // Assign, never add, so re-initializing cannot stack handlers.
+                doubleClick.DoubleClicked = () => OpenArmyOverview(option);
             }
         }
 
