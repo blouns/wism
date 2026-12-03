@@ -53,6 +53,10 @@ namespace Assets.Scripts.UI
         private CaptureProductionSelection captureSelection;
         private int optionHotkeyFrame = -1;
         private ProductionArmyOverview armyOverview;
+        private MinimapCityOverlay vectorOverlay;
+        private Func<City, int> vectorRouteDirections;
+        private City shownVectorOrigin;
+        private City shownVectorDestination;
         private readonly List<RaycastResult> optionHotkeyHits = new List<RaycastResult>();
 
         public void Update()
@@ -316,12 +320,79 @@ namespace Assets.Scripts.UI
             return mapSprite;
         }
 
+        /// <summary>The city the selected city's current production is vectored to, or null.</summary>
+        public City OutgoingVectorDestination => VectorDestinationOf(this.productionCity);
+
+        private static City VectorDestinationOf(City city)
+        {
+            var destination = city?.Barracks?.ArmyInTraining?.DestinationCity;
+            return destination == null || destination == city ? null : destination;
+        }
+
+        private static string TurnsRemainingText(City city)
+        {
+            var barracks = city?.Barracks;
+            if (barracks == null || !barracks.ProducingArmy()) return "None";
+            return barracks.ArmyInTraining.TurnsToProduce + "t" + (VectorDestinationOf(city) != null ? " - Loc" : string.Empty);
+        }
+
+        // Origin yellow / destination white outlines on the main minimap while this panel is
+        // open, through the overlay's existing RouteDirections channel (bit 2 = yellow,
+        // bit 1 = white). Evaluated live, so a new, changed or removed vector shows at once.
+        private int VectorRouteDirections(City city)
+        {
+            var destination = VectorDestinationOf(this.productionCity);
+            if (destination == null || city == null) return 0;
+            return (city == this.productionCity ? 2 : 0) | (city == destination ? 1 : 0);
+        }
+
+        private void ShowVectorPresentation()
+        {
+            if (this.productionCity == null) return;
+            if (this.vectorOverlay == null)
+            {
+                this.vectorOverlay = UnityUtilities.GameObjectHardFind("Minimap")?.GetComponentInChildren<MinimapCityOverlay>(true);
+            }
+
+            if (this.vectorOverlay != null)
+            {
+                if (this.vectorRouteDirections == null) this.vectorRouteDirections = VectorRouteDirections;
+                var destination = VectorDestinationOf(this.productionCity);
+                if (this.vectorOverlay.RouteDirections != this.vectorRouteDirections ||
+                    this.shownVectorOrigin != this.productionCity || this.shownVectorDestination != destination)
+                {
+                    this.vectorOverlay.RouteDirections = this.vectorRouteDirections;
+                    this.shownVectorOrigin = this.productionCity;
+                    this.shownVectorDestination = destination;
+                    this.vectorOverlay.Refresh();
+                }
+            }
+
+            var turns = this.pickerContent != null ? this.pickerContent.Find("TurnsRemainingText") : null;
+            var turnsText = turns != null ? turns.GetComponent<Text>() : null;
+            var expected = TurnsRemainingText(this.productionCity);
+            if (turnsText != null && turnsText.text != expected) turnsText.text = expected;
+        }
+
+        private void ClearVectorPresentation()
+        {
+            this.shownVectorOrigin = this.shownVectorDestination = null;
+            if (this.vectorOverlay == null || this.vectorRouteDirections == null) return;
+            // Only remove our own outlines; never clear another surface's route display.
+            if (this.vectorOverlay.RouteDirections == this.vectorRouteDirections)
+            {
+                this.vectorOverlay.RouteDirections = null;
+                this.vectorOverlay.Refresh();
+            }
+        }
+
         public void LateUpdate()
         {
             if (this.productionCity != null && !this.selectingDestination &&
                 this.unityManager.ProductionMode == ProductionMode.CitySelected &&
                 this.productionCity.Barracks.ArmyInTraining != this.displayedTraining)
                 InitializeProduction();
+            ShowVectorPresentation();
             FitPickerToPanel();
             if (this.armyButtons != null &&
                 this.armySelectedIndex >= 0 &&
@@ -414,13 +485,14 @@ namespace Assets.Scripts.UI
             }
 
             InitializeCurrentProduction();
+            ShowVectorPresentation();
             this.unityManager.InputManager.SetInputMode(InputMode.UI);
         }
 
         private void InitializeCurrentProduction()
         {
             this.displayedTraining = this.productionCity.Barracks.ArmyInTraining;
-            string turnsRemainingString = "None";
+            string turnsRemainingString = TurnsRemainingText(this.productionCity);
 
             var barracks = this.productionCity.Barracks;
             if (barracks.ProducingArmy())
@@ -435,8 +507,6 @@ namespace Assets.Scripts.UI
                 {
                     currentArmyKind.gameObject.SetActive(true);
                 }
-
-                turnsRemainingString = barracks.ArmyInTraining.TurnsToProduce + "t";
             }
             else
             {
@@ -655,6 +725,7 @@ namespace Assets.Scripts.UI
         {
             CloseArmyOverview();
             CancelDestination();
+            ClearVectorPresentation();
             this.captureSelection = null;
         }
 
