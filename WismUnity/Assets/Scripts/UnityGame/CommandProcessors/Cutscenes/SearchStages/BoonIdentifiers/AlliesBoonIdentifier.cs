@@ -21,13 +21,14 @@ namespace Assets.Scripts.CommandProcessors
             }
 
             var armies = (Army[])boon.Result;
-            if (armies.Length == 1)
+            if (armies.Length > 0)
             {
-                ShowNotification($"A {armies[0].DisplayName} has offered to join your party!");
-            }
-            else if (armies.Length > 0)
-            {
-                ShowNotification($"{armies.Length} {armies[0].DisplayName} have offered to join your party!");
+                bool sameKind = true;
+                for (int i = 1; i < armies.Length; i++)
+                    sameKind &= armies[i].ShortName == armies[0].ShortName;
+                ShowNotification(sameKind
+                    ? AllyOfferText.JoinParty(armies.Length, armies[0].ShortName, armies[0].KindName)
+                    : armies.Length + " allies have offered to join your party!");
             }
             else
             {

@@ -179,6 +179,7 @@ namespace Assets.Scripts.CommandProcessors
         {
             return unityGame.InteractiveUI && attackingPlayer != null && defendingPlayer != null &&
                    attackingPlayer != defendingPlayer &&
+                   (attackingPlayer.IsHuman || defendingPlayer.Clan.ShortName != "Neutral") &&
                    (unityGame.ShowAiCombat || attackingPlayer.IsHuman || defendingPlayer.IsHuman);
         }
     }

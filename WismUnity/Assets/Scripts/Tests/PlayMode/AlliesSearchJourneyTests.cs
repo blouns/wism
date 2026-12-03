@@ -77,9 +77,24 @@ public class AlliesSearchJourneyTests : ArmyActionTests
         Assert.That(ruins.Searched, Is.True);
         Assert.That(hero.IsDead, Is.False);
         Assert.That(hero.MovesRemaining, Is.EqualTo(0));
+        // Independent literal oracle for stock army names (never "A Demons").
+        var phrases = new Dictionary<string, string[]>
+        {
+            { "Cavalry", new[] { "A Cavalry unit", "Cavalry units" } }, { "Demons", new[] { "A Demon", "Demons" } },
+            { "Devils", new[] { "A Devil", "Devils" } }, { "Dragons", new[] { "A Dragon", "Dragons" } },
+            { "DwarvenLegion", new[] { "A Dwarven Legion", "Dwarven Legions" } },
+            { "ElvenArchers", new[] { "An Elven Archer", "Elven Archers" } },
+            { "GiantWarriors", new[] { "A Giant Warrior", "Giant Warriors" } }, { "Griffins", new[] { "A Griffin", "Griffins" } },
+            { "HeavyInfantry", new[] { "A Heavy Infantry unit", "Heavy Infantry units" } }, { "Hero", new[] { "A Hero", "Heroes" } },
+            { "LightInfantry", new[] { "A Light Infantry unit", "Light Infantry units" } }, { "Navy", new[] { "A Navy unit", "Navy units" } },
+            { "Pegasus", new[] { "A Pegasus", "Pegasi" } }, { "Undead", new[] { "An Undead unit", "Undead units" } },
+            { "Wizards", new[] { "A Wizard", "Wizards" } }, { "WolfRiders", new[] { "A Wolf Rider", "Wolf Riders" } }
+        };
+        Assert.That(phrases.ContainsKey(spawned[0].ShortName), Is.True, "Fixture: stock ally kind " + spawned[0].ShortName);
+        var words = phrases[spawned[0].ShortName];
         var expected = spawned.Length == 1
-            ? $"A {spawned[0].DisplayName} has offered to join your party!"
-            : $"{spawned.Length} {spawned[0].DisplayName} have offered to join your party!";
+            ? words[0] + " has offered to join your party!"
+            : spawned.Length + " " + words[1] + " have offered to join your party!";
         Assert.That(message.text, Is.EqualTo(expected));
 
         yield return new WaitForSeconds(0.5f);
