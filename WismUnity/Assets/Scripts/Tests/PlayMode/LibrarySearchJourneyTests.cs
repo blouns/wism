@@ -44,7 +44,7 @@ public sealed partial class ArmyUiInputTests
         // The native scene does not place every location in its mod catalog.
         var site = World.Current.Map.Cast<Tile>().First(t => t.X > 0 && t.Y > 0 &&
             t.City == null && t.Location == null && !t.HasArmies() && t.Terrain.ShortName == "Grass");
-        var library = Location.Create(new LocationInfo
+        var library = Location.Create(new Wism.Client.Modules.Infos.LocationInfo
         {
             ShortName = "Suzzallo", DisplayName = "Suzzallo", Kind = "Library", Terrain = "Temple"
         });
