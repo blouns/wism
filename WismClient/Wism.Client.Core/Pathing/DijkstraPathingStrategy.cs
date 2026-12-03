@@ -42,6 +42,7 @@ namespace Wism.Client.Pathing
             distance = int.MaxValue;
 
             var queue = new PathNodeQueue();
+            var visited = new HashSet<PathNode>();
 
             var graph = new LazyGraph(map, armiesToMove, target, ignoreClan, admitTile);
 
@@ -66,12 +67,12 @@ namespace Wism.Client.Pathing
             {
                 var currentEntry = queue.Dequeue();
                 var currentNode = currentEntry.Node;
-                if (((IndexedPathNode)currentNode).Settled || currentEntry.Distance > currentNode.Distance)
+                if (visited.Contains(currentNode) || currentEntry.Distance > currentNode.Distance)
                 {
                     continue;
                 }
 
-                ((IndexedPathNode)currentNode).Settled = true;
+                visited.Add(currentNode);
                 diagnostics?.PathExpanded();
 
                 if (currentNode.Value == target)
@@ -97,7 +98,7 @@ namespace Wism.Client.Pathing
                 PrepareNeighbors(graph, currentNode);
                 foreach (var neighbor in currentNode.Neighbors)
                 {
-                    UpdateNeighborIfShorter(queue, currentNode, neighbor, armiesToMove, graph);
+                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbor, armiesToMove, graph);
                 }
             }
             }
@@ -108,7 +109,6 @@ namespace Wism.Client.Pathing
             public int ArrayX { get; set; }
             public int ArrayY { get; set; }
             public int? MovementCost { get; set; }
-            public bool Settled { get; set; }
         }
 
         private sealed class LazyGraph
@@ -296,12 +296,13 @@ namespace Wism.Client.Pathing
 
         private static void UpdateNeighborIfShorter(
             PathNodeQueue queue,
+            HashSet<PathNode> visited,
             PathNode currentNode,
             PathNode neighborNode,
             List<Army> armiesToMove,
             LazyGraph graph)
         {
-            if (neighborNode == null || ((IndexedPathNode)neighborNode).Settled)
+            if (neighborNode == null || visited.Contains(neighborNode))
             {
                 return;
             }
