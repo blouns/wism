@@ -217,8 +217,23 @@ namespace WismUnity.Playground
                 foreach (var pair in objects)
                     if (pair.Key==null || EditorJsonUtility.ToJson(pair.Key)!=pair.Value) throw new InvalidOperationException("Existing GameObject changed");
                 var afterContainer=JObject.Parse(EditorJsonUtility.ToJson(container));
-                afterContainer["TotalLocations"]=containerBefore["TotalLocations"];
-                if (!JToken.DeepEquals(containerBefore,afterContainer)) throw new InvalidOperationException("Unrelated container setting changed");
+                var rawAfterContainer=afterContainer.ToString();
+                var beforeCounts=containerBefore.Descendants().OfType<JProperty>()
+                    .Where(p=>p.Name==nameof(LocationContainer.TotalLocations)).ToArray();
+                var afterCounts=afterContainer.Descendants().OfType<JProperty>()
+                    .Where(p=>p.Name==nameof(LocationContainer.TotalLocations)).ToArray();
+                var containerDiagnostic=" Before="+containerBefore+" After="+rawAfterContainer+
+                    " BeforePaths="+string.Join(",",beforeCounts.Select(p=>p.Path))+
+                    " AfterPaths="+string.Join(",",afterCounts.Select(p=>p.Path));
+                if (beforeCounts.Length!=1 || afterCounts.Length!=1 ||
+                    beforeCounts[0].Path!=afterCounts[0].Path ||
+                    beforeCounts[0].Value.Type!=JTokenType.Integer || afterCounts[0].Value.Type!=JTokenType.Integer ||
+                    beforeCounts[0].Value.Value<int>()!=(initial?0:40) || afterCounts[0].Value.Value<int>()!=40)
+                    throw new InvalidOperationException("Unexpected serialized location count"+containerDiagnostic);
+                // Editor serialization may wrap component fields; normalize only this declared change.
+                afterCounts[0].Value=beforeCounts[0].Value.DeepClone();
+                if (!JToken.DeepEquals(containerBefore,afterContainer))
+                    throw new InvalidOperationException("Unrelated container setting changed"+containerDiagnostic);
                 entries=container.GetComponentsInChildren<LocationEntry>(true);
                 if (entries.Length!=40 || container.TotalLocations!=40 || !LocationMarkersAreRuntimeReady(entries))
                     throw new InvalidOperationException("Final marker inventory invalid");
