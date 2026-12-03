@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using Wism.Client.AI.Framework;
+using Wism.Client.AI.Services;
+using Wism.Client.AI.Tactical;
+using Wism.Client.Commands.Armies;
+using Wism.Client.Controllers;
+using Wism.Client.Core;
+using Wism.Client.MapObjects;
+using Wism.Client.Modules;
+using Wism.Client.Modules.Infos;
+using Wism.Client.Pathing;
+using Wism.Client.Test.Common;
+
+namespace Wism.Client.Test.AI;
+
+[TestFixture, NonParallelizable]
+public class CaptureBlockerLegalityTests
+{
+    private string previousDirectory;
+
+    [SetUp]
+    public void SetUp()
+    {
+        previousDirectory = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
+    }
+
+    [TearDown]
+    public void TearDown() => Environment.CurrentDirectory = previousDirectory;
+
+    [TestCase("Road")]
+    [TestCase("Forest")]
+    public void BidRejectsAdjacentBlockerWhenOneAttackerCannotPayAttackCost(string terrain)
+    {
+        var f = CreateFixture(terrain, favorable: true);
+        f.Attackers[0].MovesRemaining = f.RequiredMoves - 1;
+        Assert.That(f.Attackers[0].MovesRemaining, Is.GreaterThan(0));
+        Assert.That(f.Blocker.CanAttackHere(f.Attackers), Is.False);
+        AssertRealRouteAndOdds(f, favorable: true);
+
+        Assert.That(f.Module.GenerateBids(World.Current), Is.Empty,
+            "A favorable blocker is not an actionable city bid without legal movement.");
+    }
+
+    [TestCase("Road")]
+    [TestCase("Forest")]
+    public void RememberedTargetRechecksAdjacentBlockerAttackCost(string terrain)
+    {
+        var f = CreateFixture(terrain, favorable: true);
+        var bid = f.Module.GenerateBids(World.Current).Single();
+        Assert.That(bid.Armies, Is.EquivalentTo(f.Attackers));
+        // Stage an allocation-time budget change after the real bid remembered its target.
+        // No private target dictionary, path mock, or candidate-only API is used.
+        f.Attackers[0].MovesRemaining = f.RequiredMoves - 1;
+        Assert.That(f.Blocker.CanAttackHere(f.Attackers), Is.False);
+        AssertRealRouteAndOdds(f, favorable: true);
+
+        var commands = f.Module.GenerateCommands(bid.Armies, World.Current).ToList();
+        Assert.That(commands, Is.Empty, "The remembered target must not bypass current attack legality.");
+        Assert.That(f.Module.LastBlockingReason, Is.EqualTo(BlockedReasonCategories.InsufficientMoves));
+    }
+
+    [TestCase("Road")]
+    [TestCase("Forest")]
+    public void ExactLegalMovementAndFavorableOddsStillQueueRealBlockerAttack(string terrain)
+    {
+        var f = CreateFixture(terrain, favorable: true);
+        Assert.That(f.Attackers.All(army => army.MovesRemaining == f.RequiredMoves), Is.True);
+        Assert.That(f.Blocker.CanAttackHere(f.Attackers), Is.True);
+        AssertRealRouteAndOdds(f, favorable: true);
+        var bid = f.Module.GenerateBids(World.Current).Single();
+        Assert.That(bid.Armies, Is.EquivalentTo(f.Attackers));
+
+        var commands = f.Module.GenerateCommands(bid.Armies, World.Current).ToList();
+        var attack = commands.OfType<AttackOnceCommand>().Single();
+        Assert.That(attack.X, Is.EqualTo(f.Blocker.X));
+        Assert.That(attack.Y, Is.EqualTo(f.Blocker.Y));
+        Assert.That(attack.Armies, Is.EquivalentTo(f.Attackers));
+        Assert.That(commands.OfType<PrepareForBattleCommand>().Count(), Is.EqualTo(1));
+        Assert.That(commands.OfType<CompleteBattleCommand>().Count(), Is.EqualTo(1));
+        Assert.That(commands.OfType<MoveOnceCommand>(), Is.Empty,
+            "The hypothetical combat route must not become movement through the enemy.");
+        Assert.That(f.Attackers.All(army => army.Tile == f.Origin && army.MovesRemaining == f.RequiredMoves), Is.True,
+            "Generating commands must not execute combat or spend movement.");
+    }
+
+    [TestCase("Road")]
+    [TestCase("Forest")]
+    public void EnoughMovementDoesNotOverrideUnfavorableBlockerOdds(string terrain)
+    {
+        var f = CreateFixture(terrain, favorable: false);
+        Assert.That(f.Blocker.CanAttackHere(f.Attackers), Is.True);
+        AssertRealRouteAndOdds(f, favorable: false);
+        Assert.That(f.Module.GenerateBids(World.Current), Is.Empty);
+        Assert.That(f.Module.GenerateCommands(f.Attackers, World.Current), Is.Empty);
+    }
+
+    private static Fixture CreateFixture(string blockerTerrain, bool favorable)
+    {
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.NewGame(controllers, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(controllers), Is.EqualTo(ActionState.Succeeded));
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("Sirians")));
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        Game.Current.Players.Add(enemy);
+        player.IsHuman = false;
+        player.AiDifficulty = AiDifficultyTier.Lord;
+        var map = new Tile[13, 9];
+        for (var x = 0; x < map.GetLength(0); x++)
+            for (var y = 0; y < map.GetLength(1); y++)
+                map[x, y] = new Tile { Terrain = MapBuilder.TerrainKinds[y == 4 ? "Road" : "Water"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        AddCity(player, "Home", map[1, 7]);
+        var target = AddCity(enemy, "Objective", map[9, 4]);
+        var origin = map[3, 4];
+        var blocker = map[4, 4];
+        blocker.Terrain = MapBuilder.TerrainKinds[blockerTerrain];
+        var attackers = Enumerable.Range(0, favorable ? 4 : 1).Select(_ =>
+            player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), origin)).ToList();
+        foreach (var army in attackers) army.Strength = favorable ? 8 : 1;
+        foreach (var unused in Enumerable.Range(0, favorable ? 1 : 4))
+        {
+            var defender = enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), blocker);
+            defender.Strength = favorable ? 1 : 8;
+        }
+        int required = attackers.Max(army => Math.Max(2, army.GetEffectiveMovementCost(blocker)));
+        if (blockerTerrain == "Road") Assert.That(required, Is.EqualTo(2));
+        else Assert.That(required, Is.GreaterThan(2), "The forest case must exercise terrain cost, not only the two-move minimum.");
+        foreach (var army in attackers) army.MovesRemaining = required;
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(player));
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready));
+        Assert.That(Game.Current.ArmiesSelected(), Is.False);
+        Assert.That(Game.Current.PathingStrategy, Is.TypeOf<AStarPathingStrategy>());
+        Assert.That(World.Current.GetCities().Count(city => city.Clan != player.Clan), Is.EqualTo(1));
+        Assert.That(target.MusterArmies(), Is.Empty);
+        Assert.That(origin.GetAllArmies(), Is.EquivalentTo(attackers));
+        Assert.That(attackers.All(army => army.Tile == origin && player.GetArmies().Contains(army)), Is.True);
+        Assert.That(blocker.HasCity(), Is.False);
+        Assert.That(blocker.GetAllArmies().All(army => army.Player == enemy && army.Tile == blocker), Is.True);
+        Assert.That(map[3, 3].CanTraverseHere(attackers, true), Is.False);
+        Assert.That(map[3, 5].CanTraverseHere(attackers, true), Is.False);
+        var module = new CaptureModule(controllers.ArmyController, controllers.CityController,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        return new Fixture(module, attackers, origin, blocker, target, required);
+    }
+
+    private static City AddCity(Player player, string name, Tile tile)
+    {
+        var city = City.Create(new CityInfo
+        {
+            ShortName = name, DisplayName = name, Income = 20,
+            ProductionInfos = Array.Empty<ProductionInfo>()
+        });
+        World.Current.AddCity(city, tile);
+        player.ClaimCity(city);
+        Assert.That(city.GetTiles().Distinct().Count(), Is.EqualTo(4));
+        Assert.That(city.GetTiles().All(cell => cell.City == city), Is.True);
+        return city;
+    }
+
+    private static void AssertRealRouteAndOdds(Fixture f, bool favorable)
+    {
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, f.Attackers, f.Target.Tile,
+            out var combatRoute, out _, ignoreClan: true);
+        Assert.That(combatRoute, Is.Not.Null.And.Not.Empty);
+        Assert.That(combatRoute.Count, Is.GreaterThan(3));
+        Assert.That(combatRoute[0], Is.SameAs(f.Origin));
+        Assert.That(combatRoute[1], Is.SameAs(f.Blocker), "The adjacent blocker must be the real route's next tile.");
+        Assert.That(combatRoute.Last(), Is.SameAs(f.Target.Tile));
+        var approach = combatRoute[combatRoute.Count - 2];
+        Assert.That(approach, Is.Not.SameAs(f.Origin));
+        Assert.That(approach.CanTraverseHere(f.Attackers), Is.True);
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, f.Attackers, approach,
+            out var ordinaryRoute, out _, ignoreClan: false);
+        Assert.That(ordinaryRoute, Is.Empty, "There must be no legal movement detour around the blocker.");
+        var estimate = new CombatEstimator().EstimateAttack(f.Attackers, f.Blocker);
+        Assert.That(estimate.DefenderCount, Is.GreaterThan(0));
+        double threshold = AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability;
+        if (favorable) Assert.That(estimate.WinProbability, Is.GreaterThanOrEqualTo(threshold));
+        else Assert.That(estimate.WinProbability, Is.LessThan(threshold));
+    }
+
+    private sealed record Fixture(CaptureModule Module, List<Army> Attackers, Tile Origin,
+        Tile Blocker, City Target, int RequiredMoves);
+}

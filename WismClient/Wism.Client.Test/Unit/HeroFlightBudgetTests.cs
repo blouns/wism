@@ -1,0 +1,118 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using Wism.Client.Commands.Armies;
+using Wism.Client.Controllers;
+using Wism.Client.Core;
+using Wism.Client.Core.Armies;
+using Wism.Client.MapObjects;
+using Wism.Client.Modules;
+using Wism.Client.Modules.Infos;
+using Wism.Client.Test.Common;
+
+namespace Wism.Client.Test.Unit;
+
+[TestFixture, NonParallelizable]
+public class HeroFlightBudgetTests
+{
+    [SetUp]
+    public void Setup() => Game.CreateDefaultGame(TestUtilities.DefaultTestWorld);
+
+    [TestCase(16)]
+    [TestCase(18)]
+    public void MountedTravel_StopsAtCarrierBudgetDespiteReselection(int budget)
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        var origin = World.Current.Map[2, 2];
+        var hero = player.HireHero(origin);
+        // Exercise the production override API, not a changed global Griffins definition.
+        var carrier = player.ConscriptArmy(new ArmyInTraining
+        {
+            ArmyInfo = ArmyInfo.GetArmyInfo("Griffins"), Moves = budget,
+            Strength = 6, Upkeep = 16, DisplayName = "Budget Griffins"
+        }, origin);
+        var stack = new List<Army> { hero, carrier };
+        var controller = TestUtilities.CreateArmyController();
+        var route = new[] { World.Current.Map[2, 3], World.Current.Map[3, 2], origin };
+        route[0].Terrain = MapBuilder.TerrainKinds["Hill"];
+        route[1].Terrain = MapBuilder.TerrainKinds["Forest"];
+        origin.Terrain = MapBuilder.TerrainKinds["Grass"];
+        var expectedHero = hero.MovesRemaining;
+        for (var step = 0; step < budget; step++)
+        {
+            Assert.That(new SelectArmyCommand(controller, stack).Execute(), Is.EqualTo(ActionState.Succeeded));
+            var next = route[step % route.Length];
+            Assert.That(carrier.Tile.IsNeighbor(next), Is.True);
+            var applicable = Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(stack, next);
+            Assert.That(applicable, Is.EqualTo(new[] { carrier }));
+            Assert.That(carrier.GetEffectiveMovementCost(next), Is.EqualTo(1));
+            expectedHero = System.Math.Max(0, expectedHero - hero.GetEffectiveMovementCost(next));
+            Assert.That(controller.TryMove(stack, next), Is.EqualTo(MoveResult.Moved));
+            Assert.That(carrier.MovesRemaining, Is.EqualTo(budget - step - 1));
+            // Current implementation debits riders too, then clamps; this is NOT a proposed new rule.
+            Assert.That(hero.MovesRemaining, Is.EqualTo(expectedHero));
+            Game.Current.DeselectArmies();
+            Assert.That(carrier.Tile.GetAllArmies(), Is.EquivalentTo(stack));
+        }
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(new SelectArmyCommand(controller, stack).Execute(), Is.EqualTo(ActionState.Succeeded));
+        var stoppedAt = carrier.Tile;
+        Assert.That(controller.TryMove(stack, route[budget % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
+        Assert.That(stack.All(a => a.Tile == stoppedAt && a.MovesRemaining == 0), Is.True);
+        Assert.That(new SelectArmyCommand(controller, new List<Army> { carrier }).Execute(), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(controller.TryMove(new List<Army> { carrier }, route[budget % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
+        Assert.That(carrier.MovesRemaining, Is.Zero, "Split/reselect must not refill a carrier.");
+        Game.Current.EndTurn();
+        Assert.That(carrier.MovesRemaining, Is.EqualTo(budget), "Current engine resets at owner's EndTurn.");
+        Assert.That(hero.MovesRemaining, Is.EqualTo(hero.Moves));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.Not.SameAs(player));
+    }
+
+    [Test]
+    public void ExhaustedHero_CanRideButCannotWalkAfterSplitting()
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        var hero = player.HireHero(World.Current.Map[2, 2]);
+        var carrier = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
+        hero.MovesRemaining = 0;
+        carrier.MovesRemaining = 2;
+        var controller = TestUtilities.CreateArmyController();
+        var stack = new List<Army> { hero, carrier };
+        var next = World.Current.Map[2, 3];
+        next.Terrain = MapBuilder.TerrainKinds["Hill"];
+        new SelectArmyCommand(controller, stack).Execute();
+        Assert.That(controller.TryMove(stack, next), Is.EqualTo(MoveResult.Moved));
+        Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
+        Game.Current.DeselectArmies();
+        var solo = new List<Army> { hero };
+        new SelectArmyCommand(controller, solo).Execute();
+        Assert.That(controller.TryMove(solo, World.Current.Map[2, 2]), Is.EqualTo(MoveResult.InsuffientMoves));
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
+        Assert.That(hero.Tile, Is.SameAs(carrier.Tile));
+    }
+
+    [Test]
+    public void TwoCarriers_UseLowestCarrierBudget_OrdinaryTroopDisablesHeroFlight()
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        var hero = player.HireHero(World.Current.Map[2, 2]);
+        var first = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
+        var second = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
+        hero.MovesRemaining = 0;
+        first.MovesRemaining = 4;
+        second.MovesRemaining = 0;
+        var target = World.Current.Map[2, 3];
+        target.Terrain = MapBuilder.TerrainKinds["Forest"];
+        var stack = new List<Army> { hero, first, second };
+        var coordinator = Game.Current.MovementCoordinator;
+        var applicable = coordinator.GetArmiesWithApplicableMoves(stack, target);
+        Assert.That(applicable, Is.EquivalentTo(new[] { first, second }));
+        Assert.That(coordinator.GetEffectiveMovesRemaining(applicable), Is.Zero);
+        Assert.That(coordinator.HasSufficientMovesAdjacentTile(applicable, target), Is.False);
+        stack.Add(player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), hero.Tile));
+        Assert.That(coordinator.GetArmiesWithApplicableMoves(stack, target), Is.EquivalentTo(stack));
+    }
+}
+
+

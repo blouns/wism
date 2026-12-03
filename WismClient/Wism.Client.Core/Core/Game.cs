@@ -304,29 +304,33 @@ namespace Wism.Client.Core
                 return false;
             }
 
-            if (this.nextArmyQueue.Count == 0)
+            var rebuilt = false;
+            while (true)
             {
-                this.nextArmyQueue = this.GetTilesWithArmiesWithMoves(this.GetCurrentPlayer());
-
-                // No more armies with moves
                 if (this.nextArmyQueue.Count == 0)
                 {
-                    return false;
+                    if (rebuilt) return false;
+                    this.nextArmyQueue = this.GetTilesWithArmiesWithMoves(this.GetCurrentPlayer());
+                    rebuilt = true;
+                    if (this.nextArmyQueue.Count == 0) return false;
                 }
-            }
 
-            Current.DeselectArmies();
-            while (this.nextArmyQueue.Count > 0)
-            {
-                var tileWithArmies = this.nextArmyQueue[0];
-                this.nextArmyQueue.RemoveAt(0);
-                var eligible = tileWithArmies.GetAllArmies().Where(army =>
-                    army.Player == this.GetCurrentPlayer() && !army.IsDefending && army.MovesRemaining > 0).ToList();
-                if (eligible.Count == 0) continue;
-                this.SelectArmies(eligible);
-                return true;
+                this.DeselectArmies();
+                while (this.nextArmyQueue.Count > 0)
+                {
+                    var tileWithArmies = this.nextArmyQueue[0];
+                    this.nextArmyQueue.RemoveAt(0);
+                    if (tileWithArmies == null || this.quitArmySet.Contains(tileWithArmies)) continue;
+                    var eligible = tileWithArmies.GetAllArmies().Where(army =>
+                        !army.IsDead && army.Tile == tileWithArmies &&
+                        army.Player == this.GetCurrentPlayer() && !army.IsDefending && army.MovesRemaining > 0).ToList();
+                    if (eligible.Count == 0) continue;
+                    this.SelectArmies(eligible);
+                    return true;
+                }
+                // Movement or capture can invalidate every remaining cached tile.
+                // Refresh at most once in this call, not on a second user action.
             }
-            return false;
         }
 
         /// <summary>

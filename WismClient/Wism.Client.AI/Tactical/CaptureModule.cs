@@ -11,6 +11,7 @@ using System.Linq;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
 using Wism.Client.Common;
+using Wism.Client.Pathing;
 
 public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 {
@@ -27,6 +28,24 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
     private readonly Dictionary<string, string> bidTargetByArmyKey = new Dictionary<string, string>();
     private readonly Dictionary<string, City> bidTargetCityByArmyKey = new Dictionary<string, City>();
     private readonly Dictionary<int, City> bidTargetCityByLeadArmyId = new Dictionary<int, City>();
+
+    private CaptureDecisionPaths decisionPaths;
+
+    internal IDisposable BeginDecisionPaths()
+    {
+        if (this.decisionPaths != null)
+            throw new InvalidOperationException("A capture planning scope is already active.");
+        var strategy = Game.Current.PathingStrategy;
+        // Do not memoize custom strategies with unknown determinism or side effects.
+        if (strategy == null || (strategy.GetType() != typeof(DijkstraPathingStrategy) &&
+            strategy.GetType() != typeof(AStarPathingStrategy))) return null;
+        this.decisionPaths = new CaptureDecisionPaths(strategy, () => this.decisionPaths = null);
+        return this.decisionPaths;
+    }
+
+    private IPathingStrategy CapturePathing =>
+        this.decisionPaths != null && ReferenceEquals(this.decisionPaths.Inner, Game.Current.PathingStrategy)
+            ? this.decisionPaths : Game.Current.PathingStrategy;
 
     public string LastBlockingReason { get; private set; }
 
@@ -244,7 +263,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         // 3) Otherwise just move toward the city
         var attackPosition = AiUtilities.FindAttackPosition(
-            target.Tile, armies, Game.Current.PathingStrategy, logger);
+            target.Tile, armies, this.CapturePathing, logger);
 
         if (attackPosition != null)
         {
@@ -262,6 +281,12 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             var blocker = FindEnemyBlockerOnRoute(armies, attackPosition, out var routeToAttackPosition);
             if (blocker != null)
             {
+                if (!blocker.CanAttackHere(armies))
+                {
+                    LastBlockingReason = BlockedReasonCategories.InsufficientMoves;
+                    return commands;
+                }
+
                 var estimate = this.combatEstimator.EstimateAttack(armies, blocker);
                 if (estimate.WinProbability >= AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability)
                 {
@@ -496,7 +521,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         var attackPosition = AiUtilities.FindAttackPosition(
             city.Tile,
             armies,
-            Game.Current.PathingStrategy,
+            this.CapturePathing,
             logger);
         if (attackPosition == null || attackPosition == armies[0].Tile)
         {
@@ -506,7 +531,8 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         var blocker = FindEnemyBlockerOnRoute(armies, attackPosition, out var routeToAttackPosition);
         if (blocker != null)
         {
-            return this.combatEstimator.EstimateAttack(armies, blocker).WinProbability >=
+            return blocker.CanAttackHere(armies) &&
+                   this.combatEstimator.EstimateAttack(armies, blocker).WinProbability >=
                    AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability;
         }
 
@@ -681,7 +707,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         // Inspect a combat route for an adjacent blocker, but never issue movement
         // along that hypothetical route. Ordinary movement must avoid hostile stacks.
-        Game.Current.PathingStrategy.FindShortestRoute(
+        this.CapturePathing.FindShortestRoute(
             World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
         if (combatPath != null && combatPath.Count > 1)
         {
@@ -693,7 +719,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             }
         }
 
-        Game.Current.PathingStrategy.FindShortestRoute(
+        this.CapturePathing.FindShortestRoute(
             World.Current.Map, armies, destination, out path, out _, ignoreClan: false);
         return null;
     }

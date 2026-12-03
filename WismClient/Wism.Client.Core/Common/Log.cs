@@ -31,7 +31,7 @@ namespace Wism.Client.Common
 
         public static void WriteLine(TraceLevel level, string message, params object[] args)
         {
-            WriteLineIf(level, message);
+            WriteLineIf(level, message, args);
         }
 
         public static void WriteLineIf(TraceLevel level, string message, params object[] args)
@@ -41,7 +41,19 @@ namespace Wism.Client.Common
                 string.Format("{0}, {1}, \"{2}\"",
                     DateTime.Now.ToShortTimeString(),
                     level.ToString(),
-                    string.Format(message, args)));
+                    FormatMessage(message, args)));
+        }
+
+        private static string FormatMessage(string message, object[] args)
+        {
+            if (message == null)
+            {
+                throw new ArgumentNullException(nameof(message));
+            }
+
+            // Keep this inside Trace.WriteLine's conditional call: no work when TRACE is absent.
+            // Already-rendered messages are literal, including braces in JSON/errors.
+            return args == null || args.Length == 0 ? message : string.Format(message, args);
         }
     }
 }

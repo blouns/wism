@@ -15,6 +15,8 @@ namespace Assets.Scripts.UI
         private UnityManager unityManager;
         private InputManager inputManager;
         private InputHandler inputHandler;
+        private Tile contextTile;
+        private Player contextPlayer;
 
         public void Awake()
         {
@@ -51,14 +53,40 @@ namespace Assets.Scripts.UI
                 this.inputHandler = this.inputManager.InputHandler;
             }
 
-            if (Game.Current.GameState == GameState.MovingArmy ||
-                Game.Current.GameState == GameState.SelectedArmy)
+            // The selected-army box is only redrawn in Game input mode; during an AI turn it
+            // still sits where the human last selected or inspected, so it is not a valid source.
+            if ((Game.Current.GameState == GameState.MovingArmy ||
+                Game.Current.GameState == GameState.SelectedArmy) &&
+                this.inputManager.GetInputMode() == InputMode.Game)
             {
                 var gamePosition = this.unityManager.GetSelectedBoxGamePosition();
                 this.inputHandler.SetCurrentTile(World.Current.Map[gamePosition.x, gamePosition.y]);
             }
 
-            UpdateInformationPanel(this.inputHandler.GetCurrentTile());
+            UpdateInformationPanel(CurrentContextTile());
+        }
+
+        // An inspected or selected tile belongs to the turn it was chosen in. When the current
+        // player changes, a tile chosen earlier is dropped; one chosen in this turn, including a
+        // deliberate inspection of another clan's city, is kept.
+        private Tile CurrentContextTile()
+        {
+            var tile = this.inputHandler.GetCurrentTile();
+            var player = Game.Current.GetCurrentPlayer();
+            if (!ReferenceEquals(tile, this.contextTile))
+            {
+                this.contextTile = tile;
+                this.contextPlayer = player;
+            }
+            else if (tile != null && !ReferenceEquals(this.contextPlayer, player))
+            {
+                this.inputHandler.SetCurrentTile(null);
+                this.contextTile = null;
+                this.contextPlayer = player;
+                tile = null;
+            }
+
+            return tile;
         }
 
         private static bool HasInitializedPlayers()

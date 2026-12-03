@@ -1,6 +1,7 @@
 ﻿using Wism.Client.Commands.Locations;
 namespace Assets.Scripts.CommandProcessors
 {
+    using Wism.Client.Controllers;
     public class LibraryFinalStage : LocationCutsceneStage
     {
         public LibraryFinalStage(SearchLocationCommand command)
@@ -12,8 +13,16 @@ namespace Assets.Scripts.CommandProcessors
         {
             var knowledge = ((SearchLibraryCommand)this.Command).Knowledge;
 
-            Notify(knowledge);
-            return ContinueOnKeyPress();
+            Notify("{0}", string.IsNullOrEmpty(knowledge) ? "You find nothing!" : knowledge);
+            if (!KeyPressed())
+            {
+                return SceneResult.Wait;
+            }
+
+            ClearNotifications();
+            return this.Command.Result == ActionState.Succeeded
+                ? SceneResult.Success
+                : SceneResult.Failure;
         }
     }
 }

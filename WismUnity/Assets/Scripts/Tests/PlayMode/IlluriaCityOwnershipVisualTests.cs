@@ -93,7 +93,7 @@ public sealed class IlluriaCityOwnershipVisualTests
         Assert.That(temple.ShortName, Is.EqualTo("TempleofIris"));
         Assert.That(temple.DisplayName, Is.EqualTo("Temple of Iris"));
         Assert.That(temple.Kind, Is.EqualTo("Temple"));
-        Assert.That(World.Current.Map[45, 125].Location, Is.Null, "The old placement cannot retain a second temple.");
+        Assert.That(World.Current.Map[45, 125].Location?.ShortName, Is.EqualTo("SeeroftheRiver"), "The restored sage is not a second Iris temple.");
         var map = unity.WorldTilemap.GetComponent<Tilemap>();
         var cell = map.WorldToCell(unity.WorldTilemap.ConvertGameToUnityVector(tile.X, tile.Y));
         Assert.That(map.GetTile(cell), Is.TypeOf<TempleTile>());

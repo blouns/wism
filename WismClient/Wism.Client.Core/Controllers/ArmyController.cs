@@ -46,9 +46,9 @@ namespace Wism.Client.Controllers
                 return ActionState.Failed;
             }
 
-            if (Game.Current.GetSelectedArmies().Any(army => army.MovesRemaining <= 0))
+            if (Game.Current.GetSelectedArmies().Any(army => army.MovesRemaining < 2))
             {
-                this.logger.LogInformation("Cannot prepare for battle with an exhausted army.");
+                this.logger.LogInformation("Cannot prepare for battle with fewer than two moves per army.");
                 return ActionState.Failed;
             }
 

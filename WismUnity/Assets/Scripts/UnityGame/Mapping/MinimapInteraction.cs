@@ -54,6 +54,15 @@ public class MinimapInteraction : MonoBehaviour, IPointerDownHandler
             var unityManager = GetUnityManager();
             unityManager.InputManager.SkipInput();
 
+            // Outside vector picking, a click on an owned city in the open production report
+            // shows that city in the report. The camera still follows the click as before.
+            if (unityManager.ProductionMode == ProductionMode.CitySelected)
+            {
+                var overlay = UnityUtilities.GameObjectHardFind("Minimap").GetComponentInChildren<MinimapCityOverlay>();
+                var city = overlay != null ? overlay.HitTestCity(eventData.position, eventData.pressEventCamera) : null;
+                if (city != null) unityManager.TryNavigateProductionReport(city);
+            }
+
             RectTransform panelRect = UnityUtilities.GameObjectHardFind("Minimap")
                 .GetComponent<RectTransform>();
             if (!TryProjectMinimapScreenPointToMapTarget(
