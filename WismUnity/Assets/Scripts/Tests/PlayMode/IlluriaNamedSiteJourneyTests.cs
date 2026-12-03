@@ -113,7 +113,7 @@ public sealed class IlluriaNamedSiteJourneyTests
             visitor.Tile.RemoveArmies(new List<Army>{visitor}); site.Tile.AddArmy(visitor);
         } else visitor=player.ConscriptArmy(ArmyInfo.GetArmyInfo(kind),site.Tile);
         Assert.That(visitor.Tile, Is.SameAs(site.Tile));
-        Assert.That(visitor.BlessedAt, Does.Not.Contain(site));
+        Assert.That(visitor.BlessedAt.Any(item => ReferenceEquals(item, site)), Is.False);
         visitor.MovesRemaining=8;
         var strength=visitor.Strength;
         Assert.That(strength, Is.LessThan(Army.MaxStrength), "Use an uncapped fixture to prove the strength effect");

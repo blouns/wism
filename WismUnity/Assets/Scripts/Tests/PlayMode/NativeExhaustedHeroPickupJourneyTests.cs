@@ -52,7 +52,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(tile.GetAllArmies(), Is.Empty);
         Assert.That(tile.HasItems(), Is.False);
         tile.Terrain = MapBuilder.TerrainKinds["Road"];
-        var site = Location.Create(new LocationInfo
+        var site = Location.Create(new Wism.Client.Modules.Infos.LocationInfo
         {
             ShortName = "NativePickupRuin", DisplayName = "Native Pickup Ruin",
             Kind = "Ruins", Terrain = "Road"
@@ -71,7 +71,7 @@ public sealed partial class ArmyUiInputTests
         var explorer = ai.HireHero(tile);
         Assert.That(explorer.Tile, Is.SameAs(tile));
         Assert.That(explorer.MovesRemaining, Is.GreaterThan(0));
-        Assert.That(explorer.Items, Does.Not.Contain(artifact));
+        Assert.That(explorer.Items.Any(item => ReferenceEquals(item, artifact)), Is.False);
         Assert.That(tile.HasItems(), Is.False, "The actual search must release the artifact");
 
         var providerField = unity.GetType().GetField("adaptaProvider", BindingFlags.Instance | BindingFlags.NonPublic);
