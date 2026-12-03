@@ -33,6 +33,10 @@ namespace Assets.Scripts.CommandProcessors
             {
                 this.Stages[this.SceneIndex].OnAnyKeyPressed();
             }
+            else
+            {
+                this.Final.OnAnyKeyPressed();
+            }
         }
 
         public ActionState Action()
