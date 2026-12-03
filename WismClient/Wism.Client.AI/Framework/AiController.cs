@@ -89,7 +89,18 @@ namespace Wism.Client.AI.Framework
         {
             using (this.garrisonPolicy?.BeginDecision())
             {
-                return this.PlanCommands(world);
+                var captureScopes = new List<IDisposable>();
+                try
+                {
+                    foreach (var capture in this.tacticalModules.OfType<CaptureModule>().Distinct())
+                        captureScopes.Add(capture.BeginDecisionPaths());
+                    return this.PlanCommands(world);
+                }
+                finally
+                {
+                    for (var index = captureScopes.Count - 1; index >= 0; index--)
+                        captureScopes[index]?.Dispose();
+                }
             }
         }
 
