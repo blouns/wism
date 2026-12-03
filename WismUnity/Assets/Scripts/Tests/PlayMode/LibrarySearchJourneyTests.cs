@@ -41,7 +41,14 @@ public sealed partial class ArmyUiInputTests
     {
         var commands = manager.ControllerProvider.CommandController;
         yield return WaitFor(() => !commands.CommandExists(unity.LastCommandId + 1));
-        var library = World.Current.GetLocations().Single(l => l.ShortName == "Suzzallo");
+        // The native scene does not place every location in its mod catalog.
+        var site = World.Current.Map.Cast<Tile>().First(t => t.X > 0 && t.Y > 0 &&
+            t.City == null && t.Location == null && !t.HasArmies() && t.Terrain.ShortName == "Grass");
+        var library = Location.Create(new LocationInfo
+        {
+            ShortName = "Suzzallo", DisplayName = "Suzzallo", Kind = "Library", Terrain = "Temple"
+        });
+        World.Current.AddLocation(library, site);
         Assert.That(library.Tile.GetAllArmies(), Is.Empty);
         Army visitor;
         if (useHero)
