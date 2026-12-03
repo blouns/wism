@@ -119,7 +119,8 @@ public sealed partial class ArmyUiInputTests
             Assert.That(end.Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Succeeded));
             TestContext.WriteLine("Frame observation: exhausted ground artifact=" + sawExhaustedGroundArtifact);
             Assert.That(site.Searched, Is.True);
-            Assert.That(explorer.MovesRemaining, Is.Zero, "No artificial movement replenishment");
+            Assert.That(explorer.MovesRemaining, Is.EqualTo(explorer.Moves),
+                "The completed native EndTurn performs normal movement replenishment");
             var pickups = processed.OfType<TakeItemsCommand>().Where(c => c.Hero == explorer).ToArray();
             Assert.That(pickups, Has.Length.EqualTo(1), "Regenerated AI must perform exactly one pickup");
             Assert.That(pickups[0].Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Succeeded));
