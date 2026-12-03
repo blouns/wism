@@ -157,7 +157,7 @@ namespace WismUnity.Playground
                 if (components.Any(c=>c==null)) throw new InvalidDataException("Missing scene script");
                 var serialized=components.Where(c=>!(c is Transform) && c!=map && c!=container)
                     .ToDictionary(c=>c,c=>EditorJsonUtility.ToJson(c));
-                var objects=transforms.ToDictionary(t=>t.gameObject,g=>EditorJsonUtility.ToJson(g));
+                var objects=transforms.ToDictionary(t=>t.gameObject,t=>EditorJsonUtility.ToJson(t.gameObject));
                 var containerBefore=JObject.Parse(EditorJsonUtility.ToJson(container));
                 var bounds=map.cellBounds;
                 var tileAnchor=map.tileAnchor; var orientation=map.orientation;
