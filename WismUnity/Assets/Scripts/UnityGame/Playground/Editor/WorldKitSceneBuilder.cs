@@ -17,7 +17,7 @@ using UnityEngine.UI;
 
 namespace WismUnity.Playground
 {
-    public static class WorldKitSceneBuilder
+    public static partial class WorldKitSceneBuilder
     {
         const string SourceScenePath = "Assets/Scenes/Mini-Illuria.unity";
         const string PluginWorldsRoot = "Assets/Plugins/WismClient/Mods/Worlds";
