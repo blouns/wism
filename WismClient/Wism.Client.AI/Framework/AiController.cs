@@ -87,6 +87,7 @@ namespace Wism.Client.AI.Framework
 
         public List<ICommandAction> ExecuteTurnAndReturnCommands(World world)
         {
+            using (Wism.Client.Diagnostics.PerformanceProbe.Measure("ai-plan-total"))
             using (this.garrisonPolicy?.BeginDecision())
             {
                 var captureScopes = new List<IDisposable>();
