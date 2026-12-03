@@ -1232,6 +1232,15 @@ namespace Assets.Scripts.UI
                 return false;
             }
 
+            // A changed destination roster must not cancel a still-valid source selection.
+            if (this.selectingDestination && standing.Contains(this.productionCity))
+            {
+                this.viewModel = ProductionPanelViewModelBuilder.BuildManagement(owner, this.productionCity);
+                RefreshDynamicControls();
+                this.destinationOverlay?.Refresh();
+                return true;
+            }
+
             if (!standing.Contains(this.productionCity))
             {
                 this.productionCity = standing.Contains(owner.Capitol) ? owner.Capitol : standing[0];
