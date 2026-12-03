@@ -20,6 +20,12 @@ public sealed partial class ArmyUiInputTests
     }
 
     [UnityTest]
+    public IEnumerator LibrarySearch_InfantryReturnsControlWithoutKnowledge()
+    {
+        yield return RunLibrarySearchJourney(false, 7, "LightInfantry");
+    }
+
+    [UnityTest]
     public IEnumerator LibrarySearch_ExhaustedHeroReturnsControlWithoutKnowledge()
     {
         yield return RunLibrarySearchJourney(true, 1);
@@ -31,7 +37,7 @@ public sealed partial class ArmyUiInputTests
         yield return RunLibrarySearchJourney(true, 8);
     }
 
-    private IEnumerator RunLibrarySearchJourney(bool useHero, int moves)
+    private IEnumerator RunLibrarySearchJourney(bool useHero, int moves, string armyKind = "Griffins")
     {
         var commands = manager.ControllerProvider.CommandController;
         yield return WaitFor(() => !commands.CommandExists(unity.LastCommandId + 1));
@@ -46,7 +52,7 @@ public sealed partial class ArmyUiInputTests
         }
         else
         {
-            visitor = hero.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), library.Tile);
+            visitor = hero.Player.ConscriptArmy(ArmyInfo.GetArmyInfo(armyKind), library.Tile);
         }
         visitor.MovesRemaining = moves;
         manager.SelectArmies(new List<Army> { visitor });
