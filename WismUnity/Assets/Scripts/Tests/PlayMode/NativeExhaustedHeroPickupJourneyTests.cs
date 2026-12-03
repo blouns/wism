@@ -67,7 +67,7 @@ public sealed partial class ArmyUiInputTests
         site.Searched = false;
         ai.IsHuman = false;
         ai.AiDifficulty = AiDifficultyTier.Lord;
-        ai.Gold = 0; // No unrelated startup offer; the staged hero is hired for zero price.
+        ai.Gold = 0; // Stage this hero for zero price; native startup recruitment remains enabled.
         var explorer = ai.HireHero(tile);
         Assert.That(explorer.Tile, Is.SameAs(tile));
         Assert.That(explorer.MovesRemaining, Is.GreaterThan(0));
@@ -106,8 +106,9 @@ public sealed partial class ArmyUiInputTests
             Assert.That(ai.Turn, Is.EqualTo(entryTurn + 1), "Require the complete native AI turn");
             Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(human));
             Assert.That(providerField.GetValue(unity), Is.SameAs(provider));
-            var processed = commands.GetCommandsAfterId(firstId)
-                .Where(c => c.Player == ai && c.Id <= unity.LastCommandId).ToArray();
+            var processedAll = commands.GetCommandsAfterId(firstId)
+                .Where(c => c.Id <= unity.LastCommandId).ToArray();
+            var processed = processedAll.Where(c => c.Player == ai).ToArray();
             CollectionAssert.AreEqual(new[] { "StartTurnCommand", "RecruitHeroCommand", "HireHeroCommand",
                 "ReviewProductionCommand", "RenewProductionCommand" }, processed.Take(5).Select(c => c.GetType().Name));
             var start = processed.OfType<StartTurnCommand>().Single();
@@ -121,7 +122,9 @@ public sealed partial class ArmyUiInputTests
             Assert.That(site.Searched, Is.True);
             Assert.That(explorer.MovesRemaining, Is.EqualTo(explorer.Moves),
                 "The completed native EndTurn performs normal movement replenishment");
-            var pickups = processed.OfType<TakeItemsCommand>().Where(c => c.Hero == explorer).ToArray();
+            // TakeItemsCommand identifies its actor through Hero, not Command.Player.
+            var pickups = processedAll.OfType<TakeItemsCommand>()
+                .Where(c => ReferenceEquals(c.Hero, explorer)).ToArray();
             Assert.That(pickups, Has.Length.EqualTo(1), "Regenerated AI must perform exactly one pickup");
             Assert.That(pickups[0].Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Succeeded));
             Assert.That(pickups[0].Id, Is.GreaterThan(search.Id).And.LessThan(end.Id));

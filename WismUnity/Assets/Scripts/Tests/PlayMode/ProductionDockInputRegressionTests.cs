@@ -194,7 +194,10 @@ public sealed partial class ArmyUiInputTests
         var later = BeginDeliveries(1);
         try
         {
-            yield return PumpDeliveries(later, 2);
+            // A stationary pointer may legitimately highlight the reopened End Report button.
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(Screen.width * 0.5f, Screen.height - 4f) });
+            yield return PumpDeliveries(later, 3);
+            Assert.That(later.Review.ArmiesDeliveredResult.Count, Is.EqualTo(1), "The new arrival still needs its own input.");
             Assert.That(later.Panel.IsActive(), Is.True);
             Assert.That(later.Panel.Answer, Is.Null);
             Assert.That(later.Panel.Cancelled, Is.False);
