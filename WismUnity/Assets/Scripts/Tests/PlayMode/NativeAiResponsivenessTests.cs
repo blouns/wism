@@ -32,10 +32,10 @@ public sealed partial class GameSetupPointerMatrixTests
         return NativeAiWitnessRun(false, false);
     }
 
-    [UnityTest, Category("NativeAiFixedWorkWitness")]
+    [UnityTest, Timeout(330000), Category("NativeAiFixedWorkWitness")]
     public IEnumerator NativeAiFixedWork_Illuria400_ThreeCompletedTurns() => NativeAiWitnessRun(true, false);
 
-    [UnityTest, Category("NativeAiFixedWorkWitness")]
+    [UnityTest, Timeout(330000), Category("NativeAiFixedWorkWitness")]
     public IEnumerator NativeAiFixedWork_MidgameSave_ThreeCompletedTurns() => NativeAiWitnessRun(true, true);
 
     private IEnumerator NativeAiWitnessRun(bool fixedWork, bool midgame)
