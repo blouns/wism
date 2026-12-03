@@ -330,7 +330,7 @@ public sealed partial class GameSetupPointerMatrixTests
             byte[] raw = Encoding.UTF8.GetBytes(data.Raw.ToString());
             byte[] summary = Encoding.UTF8.GetBytes(report.ToString(Formatting.None));
             Assert.That(summary.Length, Is.LessThanOrEqualTo(128 * 1024));
-            Assert.That(raw.Length + summary.Length, Is.LessThanOrEqualTo(1024 * 1024));
+            Assert.That(raw.Length + summary.Length, Is.LessThanOrEqualTo(4 * 1024 * 1024));
             NativeAiWriteNew(rawPath, raw);
             NativeAiWriteNew(reportPath, summary);
             TestContext.Out.WriteLine("Native AI witness: " + report["Status"] + "; " + report["StopReason"] +

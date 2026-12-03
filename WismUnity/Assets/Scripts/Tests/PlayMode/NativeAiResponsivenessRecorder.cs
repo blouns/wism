@@ -11,7 +11,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 // Bounded in-memory evidence; no production recorder, output worker or network.
 public sealed class NativeAiResponsivenessRecorder
 {
-    public const int RawLimit = 800 * 1024;
+    public const int RawLimit = 3 * 1024 * 1024;
     public readonly StringBuilder Raw = new StringBuilder();
     public readonly Dictionary<string, List<double>> Metrics = new Dictionary<string, List<double>>();
     public readonly Stopwatch Wall = new Stopwatch();
@@ -53,7 +53,7 @@ public sealed class NativeAiResponsivenessRecorder
             Metrics.Add(name, values = new List<double>());
         }
         // Row budget normally bounds this earlier. Never retain unlimited samples.
-        if (values.Count >= 20000) { Full = true; return; }
+        if (values.Count >= 100000) { Full = true; return; }
         values.Add(value);
     }
 
