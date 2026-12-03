@@ -91,27 +91,13 @@ namespace Assets.Scripts.Managers
             {
                 foreach (var city in player.GetCities())
                 {
-                    var cityTile = FindCityTile(player.Clan.ShortName);
-                    SetCityTileIfChanged(city.Tile.X, city.Tile.Y, cityTile);
-                    SetCityTileIfChanged(city.Tile.X + 1, city.Tile.Y, cityTile);
-                    SetCityTileIfChanged(city.Tile.X, city.Tile.Y - 1, cityTile);
-                    SetCityTileIfChanged(city.Tile.X + 1, city.Tile.Y - 1, cityTile);
+                    // Draw city from top-left
+                    SetCityTile(city.Tile.X, city.Tile.Y, player.Clan.ShortName);
+                    SetCityTile(city.Tile.X + 1, city.Tile.Y, player.Clan.ShortName);
+                    SetCityTile(city.Tile.X, city.Tile.Y - 1, player.Clan.ShortName);
+                    SetCityTile(city.Tile.X + 1, city.Tile.Y - 1, player.Clan.ShortName);
                 }
             }
-        }
-
-        private void SetCityTileIfChanged(int x, int y, CityTile cityTile)
-        {
-            var worldVector = this.worldTilemap.ConvertGameToUnityVector(x, y);
-            var tilemap = this.worldTilemap.GetTilemap();
-            // Read the actual cell so load/reset and external tile writes cannot stale a cache.
-            if (tilemap.GetTile(tilemap.WorldToCell(worldVector)) == cityTile)
-            {
-                return;
-            }
-
-            this.worldTilemap.SetTile(worldVector, cityTile);
-            this.worldTilemap.RefreshTile(worldVector);
         }
 
         internal void SetCityTile(int x, int y, string clanName)

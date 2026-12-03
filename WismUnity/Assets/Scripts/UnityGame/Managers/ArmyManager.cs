@@ -152,12 +152,6 @@ namespace Assets.Scripts.Managers
 
         public void DrawArmyGameObjects()
         {
-            if (Game.Current.Players.Count == 0)
-            {
-                RefreshTowerOwnershipVisuals();
-                return;
-            }
-
             foreach (Player player in Game.Current.Players)
             {
                 // Create all the objects if not already present
@@ -182,40 +176,39 @@ namespace Assets.Scripts.Managers
                     var inputHandler = this.inputManager.InputHandler;
                     inputHandler.SetCurrentTile(null);
                 }
-            }
-
-            // Draw only the "top" army for each army stack on the map
-            // All clans must be prepared before drawing each stack once.
-            foreach (Tile tile in World.Current.Map)
-            {
-                int armyId;
-                // Draw visiting armies over stationed armies
-                if (tile.HasVisitingArmies() && this.ArmyDictionary.ContainsKey(tile.VisitingArmies[0].Id))
+                // Draw only the "top" army for each army stack on the map
+                // TODO: Iterate through armies rather than every tile for perf
+                foreach (Tile tile in World.Current.Map)
                 {
-                    armyId = tile.VisitingArmies[0].Id;
-                    this.unityManager.SetArmyCameraTarget(this.ArmyDictionary[armyId].GameObject.transform,
-                        this.ArmyDictionary[armyId].Army.Player);
+                    int armyId;
+                    // Draw visiting armies over stationed armies
+                    if (tile.HasVisitingArmies() && this.ArmyDictionary.ContainsKey(tile.VisitingArmies[0].Id))
+                    {
+                        armyId = tile.VisitingArmies[0].Id;
+                        this.unityManager.SetArmyCameraTarget(this.ArmyDictionary[armyId].GameObject.transform,
+                            this.ArmyDictionary[armyId].Army.Player);
 
-                    // Update the current tile for info panel
-                    //var coords = WorldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
-                    //this.currentTile = World.Current.Map[coords.x, coords.y];
-                }
-                else if (tile.HasArmies() && this.ArmyDictionary.ContainsKey(tile.Armies[0].Id))
-                {
-                    armyId = tile.Armies[0].Id;
-                }
-                else
-                {
-                    // Not a "top" army
-                    continue;
-                }
+                        // Update the current tile for info panel
+                        //var coords = WorldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
+                        //this.currentTile = World.Current.Map[coords.x, coords.y];
+                    }
+                    else if (tile.HasArmies() && this.ArmyDictionary.ContainsKey(tile.Armies[0].Id))
+                    {
+                        armyId = tile.Armies[0].Id;
+                    }
+                    else
+                    {
+                        // Not a "top" army                        
+                        continue;
+                    }
 
-                ArmyGameObject ago = this.ArmyDictionary[armyId];
-                Vector3 vector = this.WorldTilemap.ConvertGameToUnityVector(ago.Army.X, ago.Army.Y);
-                ago.GameObject.transform.position = vector;
-                ago.GameObject.SetActive(true);
-                var flagGO = ago.GameObject.GetComponentInChildren<ArmyFlagSize>();
-                flagGO.UpdateFlagSize();
+                    ArmyGameObject ago = this.ArmyDictionary[armyId];
+                    Vector3 vector = this.WorldTilemap.ConvertGameToUnityVector(ago.Army.X, ago.Army.Y);
+                    ago.GameObject.transform.position = vector;
+                    ago.GameObject.SetActive(true);
+                    var flagGO = ago.GameObject.GetComponentInChildren<ArmyFlagSize>();
+                    flagGO.UpdateFlagSize();
+                }
             }
 
             RefreshTowerOwnershipVisuals();
