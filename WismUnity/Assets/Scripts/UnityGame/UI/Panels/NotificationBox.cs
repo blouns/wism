@@ -13,6 +13,15 @@ namespace Assets.Scripts.UI
         private float timer;
         private float waitTime = DefaultInterval;
         private bool hasNotification;
+        private int version;
+
+        /// <summary>
+        /// Changes whenever a notice is shown or a visible notice ends (timeout, clear or a
+        /// replacement), so a caller holding a version knows its own notice is still the one shown.
+        /// </summary>
+        public int Version => this.version;
+
+        public bool IsShowing(int shownVersion) => this.hasNotification && this.version == shownVersion;
 
         public void Start()
         {
@@ -43,6 +52,7 @@ namespace Assets.Scripts.UI
 
         public void ClearNotification()
         {
+            if (this.hasNotification) this.version++;
             this.hasNotification = false;
             this.notificationText.text = "";
             this.infoPanelGroup.alpha = 1f;
@@ -61,6 +71,7 @@ namespace Assets.Scripts.UI
                 return;
             }
 
+            this.version++;
             this.hasNotification = true;
             this.infoPanelGroup.alpha = 0f;
             this.notificationText.text = message;

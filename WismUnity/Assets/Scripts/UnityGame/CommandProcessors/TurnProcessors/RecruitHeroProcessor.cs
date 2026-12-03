@@ -85,6 +85,8 @@ namespace Assets.Scripts.CommandProcessors
         private ActionState AcceptFreeHero(RecruitHeroCommand recruitCommand)
         {
             this.unityGame.NotifyUser(this.freeHeroMessage, recruitCommand.HeroTile.City.DisplayName);
+            if (this.unityGame.ShouldPresentFor(recruitCommand.Player))
+                Assets.Scripts.UI.HeroCityMarker.Show(recruitCommand.HeroTile.City, recruitCommand);
             recruitCommand.HeroAccepted = true;
 
             return ActionState.Succeeded;
@@ -108,6 +110,7 @@ namespace Assets.Scripts.CommandProcessors
                     var destinationCity = recruitCommand.HeroTile.City;
                     var player = recruitCommand.Player;
 
+                    Assets.Scripts.UI.HeroCityMarker.Show(destinationCity, recruitCommand);
                     this.yesNoBox.Ask(
                         $"A hero in {destinationCity} offers to join you for {recruitCommand.HeroPrice} gp.\n" +
                         $"You have {player.Gold} gp");
@@ -129,6 +132,7 @@ namespace Assets.Scripts.CommandProcessors
             else
             {
                 this.yesNoBox.Clear();
+                Assets.Scripts.UI.HeroCityMarker.Clear(recruitCommand);
                 this.unityGame.InputManager.SetInputMode(InputMode.Game);
                 recruitCommand.HeroAccepted = false;
                 state = ActionState.Failed;

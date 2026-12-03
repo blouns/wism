@@ -14,6 +14,7 @@ namespace Assets.Scripts.Managers
         private Text debugText;
         private string lastMessage;
         private bool debug;
+        private bool logDirty = true;
         private readonly List<string> logLines = new List<string>();
         private readonly StringBuilder logBuilder = new StringBuilder();
 
@@ -24,7 +25,7 @@ namespace Assets.Scripts.Managers
                 this.debugText.gameObject.SetActive(IsDebugOn());
             }
 
-            if (IsDebugOn())
+            if (IsDebugOn() && this.logDirty)
             {
                 ShowLog();
             }
@@ -38,6 +39,7 @@ namespace Assets.Scripts.Managers
                 this.logBuilder.AppendLine(line);
             }
             this.debugText.text = this.logBuilder.ToString();
+            this.logDirty = false;
         }
 
         public void Initialize(IWismLoggerFactory loggerFactory)
@@ -50,11 +52,12 @@ namespace Assets.Scripts.Managers
             this.logger = loggerFactory.CreateLogger();
             this.debugText = UnityUtilities.GameObjectHardFind("DebugText")
                 .GetComponent<Text>();
+            this.logDirty = true;
         }
 
         public void LogInformation(string message, params object[] args)
         {
-            string logMessage = string.Format(message, args);
+            string logMessage = FormatMessage(message, args);
             Debug.Log(logMessage);
             this.logger.LogInformation(logMessage);
 
@@ -63,7 +66,7 @@ namespace Assets.Scripts.Managers
 
         public void LogError(string message, params object[] args)
         {
-            string logMessage = string.Format(message, args);
+            string logMessage = FormatMessage(message, args);
             Debug.LogError(logMessage);
             this.logger.LogError(logMessage);
 
@@ -72,11 +75,21 @@ namespace Assets.Scripts.Managers
 
         public void LogWarning(string message, params object[] args)
         {
-            string logMessage = string.Format(message, args);
+            string logMessage = FormatMessage(message, args);
             Debug.LogWarning(logMessage);
             this.logger.LogWarning(logMessage);
 
             AddLogLine(logMessage);
+        }
+
+        private static string FormatMessage(string message, object[] args)
+        {
+            if (message != null && args != null && args.Length == 0)
+            {
+                return message;
+            }
+
+            return string.Format(message, args);
         }
 
         private void AddLogLine(string logMessage)
@@ -86,16 +99,18 @@ namespace Assets.Scripts.Managers
                 this.logLines.Insert(0, logMessage);
                 if (this.logLines.Count > maxLines)
                 {
-                    this.logLines.RemoveAt(maxLines - 1);
+                    this.logLines.RemoveAt(maxLines);
                 }
 
                 this.lastMessage = logMessage;
+                this.logDirty = true;
             }
         }
 
         public void ToggleDebug()
         {
             this.debug = !this.debug;
+            this.logDirty = true;
 
             if (!this.debug)
             {

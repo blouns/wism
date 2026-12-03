@@ -318,6 +318,7 @@ namespace Assets.Scripts.Managers
         private void OnDestroy()
         {
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement(clearNotification: false);
+            this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();
             this.socketTelemetryPublisher?.Dispose();
             if (this.ownedMinimapTexture != null)
             {
@@ -444,6 +445,7 @@ namespace Assets.Scripts.Managers
         public void Reset()
         {
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement();
+            this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();
             this.GameMenu?.ResetForGame();
             this.CampaignPresentation?.ResetForGame();
             this.CampaignResultText = null;
@@ -629,7 +631,7 @@ namespace Assets.Scripts.Managers
                             break;
                         }
                         GenerateAICommands();
-                        DoTasks();
+                        RunTickCommands();
                         this.CampaignPresentation?.PresentPendingOffer();
                         if (Game.Current.GameState != GameState.GameOver)
                             this.armyManager.CleanupArmies();
@@ -700,6 +702,74 @@ namespace Assets.Scripts.Managers
                     }
                 }
             }
+        }
+
+        // One shared allowance per tick for AI selection bookkeeping, wherever it runs.
+        private const int MaxAiSelectionBookkeepingPerTick = 4;
+
+        /// <summary>
+        /// The tick's commands: the ordinary single DoTasks, plus unobserved AI selection
+        /// bookkeeping before and after it, all within one shared allowance. A bookkeeping
+        /// command that does not succeed (failed, rejected or still in progress) ends the
+        /// tick's command work: no ordinary DoTasks and no trailing drain. A bookkeeping
+        /// command that would exceed the allowance waits for the next tick.
+        /// </summary>
+        private void RunTickCommands()
+        {
+            int allowance = MaxAiSelectionBookkeepingPerTick;
+            if (!DrainAiSelectionBookkeeping(ref allowance)) return;
+            bool ordinaryIsBookkeeping = NextIsAiSelectionBookkeeping();
+            if (ordinaryIsBookkeeping && allowance <= 0) return;
+            DoTasks();
+            if (ordinaryIsBookkeeping) allowance--;
+            DrainAiSelectionBookkeeping(ref allowance);
+        }
+
+        /// <summary>
+        /// Runs front-of-queue unobserved AI selection bookkeeping while the allowance lasts.
+        /// Returns false when a drained command did not succeed, so the caller stops.
+        /// DoTasks itself still runs exactly one command per call.
+        /// </summary>
+        private bool DrainAiSelectionBookkeeping(ref int allowance)
+        {
+            while (allowance > 0 && NextIsAiSelectionBookkeeping())
+            {
+                int next = this.LastCommandId + 1;
+                var command = this.provider.CommandController.GetCommand(next);
+                allowance--;
+                DoTasks();
+                if (this.LastCommandId < next || command.Result != ActionState.Succeeded) return false;
+            }
+
+            return true;
+        }
+
+        private bool NextIsAiSelectionBookkeeping()
+        {
+            if (!Game.IsInitialized()) return false;
+            var state = Game.Current.GameState;
+            if (state != GameState.Ready && state != GameState.SelectedArmy) return false;
+            var player = Game.Current.GetCurrentPlayer();
+            if (player == null || player.IsHuman) return false;
+            if (this.InputManager == null || this.InputManager.InputMode != InputMode.AITurn) return false;
+            if (this.GameMenu != null && this.GameMenu.IsOpen) return false;
+            if (this.CampaignPresentation != null && this.CampaignPresentation.IsOpen) return false;
+            int next = this.LastCommandId + 1;
+            if (!this.provider.CommandController.CommandExists(next)) return false;
+            return IsAiSelectionBookkeeping(this.provider.CommandController.GetCommand(next), player);
+        }
+
+        /// <summary>
+        /// Only while AI movement is not followed (Observe off, or no interactive UI): Select
+        /// and Deselect then have no visual purpose. Observed AI selection keeps its own ticks,
+        /// so the camera and selection reach the army before it moves and stay at its
+        /// destination for a tick afterwards.
+        /// </summary>
+        internal bool IsAiSelectionBookkeeping(ICommandAction command, Player player)
+        {
+            if (!(command is ArmyCommand armyCommand) || armyCommand.Player != player) return false;
+            if (ShouldFollowArmy(player)) return false;
+            return command is DeselectArmyCommand || command is SelectArmyCommand;
         }
 
         private void InitializeSelectedArmyBox()

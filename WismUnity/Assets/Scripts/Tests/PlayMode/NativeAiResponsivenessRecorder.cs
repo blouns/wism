@@ -19,7 +19,11 @@ public sealed class NativeAiResponsivenessRecorder
     public long DroppedRows, IgnoredScopes, FixedTicks, Plans, Commands, EndTurns, StartTurns;
     public string StopReason;
     public double PlanFirst = double.PositiveInfinity, PlanLast;
-    public int PlanScopes;
+    public int PlanScopes, WholePlansThisTick;
+    public long WholePlans;
+    public double WholePlanMs;
+    public string WholePlanClan;
+    public int WholePlanTurn;
     private long loggingCalls;
     private double loggingMs, loggingMaxMs;
     private string planClan;
@@ -60,6 +64,20 @@ public sealed class NativeAiResponsivenessRecorder
     public void Scope(PerformanceSample sample)
     {
         var name = sample.Name ?? "";
+        if (name == "ai-plan-total")
+        {
+            if (!sample.DurationMs.HasValue || double.IsNaN(sample.DurationMs.Value) ||
+                double.IsInfinity(sample.DurationMs.Value) || sample.DurationMs.Value < 0)
+                throw new InvalidOperationException("Invalid whole-plan sample");
+            WholePlansThisTick++; WholePlans++;
+            WholePlanMs = sample.DurationMs.Value;
+            WholePlanClan = Game.Current.GetCurrentPlayer().Clan.ShortName;
+            WholePlanTurn = Game.Current.GetCurrentPlayer().Turn;
+            // Unrounded duration; this is the whole controller scope, not the nested span.
+            if (Row("ai-plan-total", Now, FixedTicks + 1, WholePlans, WholePlanClan, WholePlanTurn, WholePlanMs))
+                Metric("ai-plan-total", WholePlanMs);
+            return;
+        }
         if (name == "logging" && sample.DurationMs.HasValue)
         {
             loggingCalls++;
@@ -109,6 +127,8 @@ public sealed class NativeAiResponsivenessRecorder
                 planClan, planTurn, PlanScopes, Rounded(span), probe.PathQueries, probe.ExpandedNodes, probe.GraphCells))
                 Metric("instrumented-plan-span-lower-bound", span);
         }
+        WholePlansThisTick = 0;
+        WholePlanMs = 0;
         PlanFirst = double.PositiveInfinity;
         PlanLast = 0;
         PlanScopes = 0;
