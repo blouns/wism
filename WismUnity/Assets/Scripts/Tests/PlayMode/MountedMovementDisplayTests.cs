@@ -7,9 +7,8 @@ using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 
-// Private draft. Intended for the existing Unity test assembly, not the core test project.
 // Pure mapping test; it does not drive native input, a scene, or a rendered frame.
-[TestFixture, NonParallelizable]
+[TestFixture]
 public class MountedMovementDisplayTests
 {
     private string previousMod;
