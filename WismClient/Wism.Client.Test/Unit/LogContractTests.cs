@@ -29,8 +29,16 @@ public sealed class LogContractTests
     [TearDown]
     public void TearDown()
     {
-        sink.ThrowOnWrite = sink.ThrowOnFlush = false;
-        scope.Dispose();
+        try
+        {
+            if (sink != null)
+                sink.ThrowOnWrite = sink.ThrowOnFlush = false;
+            scope?.Dispose();
+        }
+        finally
+        {
+            sink?.Dispose();
+        }
     }
 
     [TestCase("{\"phase\":\"ready\",\"n\":2}")]

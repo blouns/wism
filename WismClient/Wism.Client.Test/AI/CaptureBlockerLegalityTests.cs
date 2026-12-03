@@ -4,6 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
+using Wism.Client.AI.Tactical;
 using Wism.Client.Commands.Armies;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
