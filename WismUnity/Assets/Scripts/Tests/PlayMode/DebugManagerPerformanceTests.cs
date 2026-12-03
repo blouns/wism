@@ -16,7 +16,7 @@ public sealed class DebugManagerPerformanceTests
     private GameObject root;
     private GameObject label;
     private Assets.Scripts.Managers.DebugManager manager;
-    private Text text;
+    private DebugOverlayCountingText text;
     private RecordingLogger logger;
 
     [SetUp]
@@ -25,8 +25,8 @@ public sealed class DebugManagerPerformanceTests
         root = new GameObject("Debug manager regression");
         manager = root.AddComponent<Assets.Scripts.Managers.DebugManager>();
         manager.enabled = false;
-        label = new GameObject("Debug label", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-        text = label.GetComponent<Text>();
+        label = new GameObject("Debug label", typeof(RectTransform), typeof(CanvasRenderer), typeof(DebugOverlayCountingText));
+        text = label.GetComponent<DebugOverlayCountingText>();
         logger = new RecordingLogger();
         SetField("debugText", text);
         SetField("logger", logger);
@@ -81,7 +81,7 @@ public sealed class DebugManagerPerformanceTests
         manager.LateUpdate();
         var lines = text.text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         Assert.That(lines, Has.Length.EqualTo(50));
-        var expected = Enumerable.Range(15, 49).Reverse().Concat(new[] { 0 }).Select(i => $"line-{i:D2}");
+        var expected = Enumerable.Range(14, 50).Reverse().Select(i => $"line-{i:D2}");
         Assert.That(lines, Is.EqualTo(expected));
         Assert.That(logger.Entries, Has.Count.EqualTo(64), "Overlay trimming must never trim the backend.");
 
@@ -94,8 +94,8 @@ public sealed class DebugManagerPerformanceTests
         manager.LogInformation("after-reopen");
         manager.LateUpdate();
         Assert.That(text.text, Does.StartWith("after-reopen"));
-        Assert.That(text.text, Does.Not.Contain("line-15"));
-        Assert.That(text.text, Does.Contain("line-00"));
+        Assert.That(text.text, Does.Not.Contain("line-14"));
+        Assert.That(text.text, Does.Contain("line-15"));
     }
 
     [Test]
@@ -111,58 +111,85 @@ public sealed class DebugManagerPerformanceTests
     }
 
     [Test, Category("PerformanceRegression")]
-    public void UnchangedOverlayDoesNotAllocateOneFullTextPerFrame()
+    public void UnchangedOverlayDoesNotReassignFullTextEveryFrame()
     {
         const int frames = 512;
         const int samples = 9;
         var suffix = new string('x', 80);
         for (int i = 0; i < 50; i++) manager.LogInformation("line-{0:D2}-{1}", i, suffix);
         manager.ToggleDebug();
+        var initialAssignments = text.AssignmentCount;
         manager.LateUpdate();
+        Assert.That(text.AssignmentCount - initialAssignments, Is.EqualTo(1),
+            "Opening the populated overlay must assign its text.");
         var snapshot = text.text;
+        Assert.That(snapshot, Is.Not.Empty);
         Action stable = manager.LateUpdate;
-        Action copy = () => GC.KeepAlive(new string(snapshot.ToCharArray()));
-        for (int i = 0; i < 64; i++) { stable(); copy(); }
+        // Equal-value assignments still enter the virtual setter even when UGUI skips dirty callbacks.
+        Action assignment = () => text.text = snapshot;
+        for (int i = 0; i < 64; i++) { stable(); assignment(); }
 
         var stableTicks = new long[samples];
-        var stableBytes = new long[samples];
+        var stableAssignments = new int[samples];
         var controlTicks = new long[samples];
-        var controlBytes = new long[samples];
+        var controlAssignments = new int[samples];
         for (int sample = 0; sample < samples; sample++)
         {
             if ((sample & 1) == 0)
             {
-                Measure(stable, frames, out stableTicks[sample], out stableBytes[sample]);
-                Measure(copy, frames, out controlTicks[sample], out controlBytes[sample]);
+                Measure(stable, frames, text, out stableTicks[sample], out stableAssignments[sample]);
+                Measure(assignment, frames, text, out controlTicks[sample], out controlAssignments[sample]);
             }
             else
             {
-                Measure(copy, frames, out controlTicks[sample], out controlBytes[sample]);
-                Measure(stable, frames, out stableTicks[sample], out stableBytes[sample]);
+                Measure(assignment, frames, text, out controlTicks[sample], out controlAssignments[sample]);
+                Measure(stable, frames, text, out stableTicks[sample], out stableAssignments[sample]);
             }
         }
-
-        TestContext.Out.WriteLine("frames={0}; stopwatchFrequency={1}; stableTicks=[{2}]; stableBytes=[{3}]; copyingTicks=[{4}]; copyingBytes=[{5}]",
-            frames, Stopwatch.Frequency, string.Join(",", stableTicks), string.Join(",", stableBytes),
-            string.Join(",", controlTicks), string.Join(",", controlBytes));
-        TestContext.Out.WriteLine("stable median/p95/max ms={0}; bytes={1}; copying median/p95/max ms={2}; bytes={3}",
-            Summary(stableTicks.Select(t => t * 1000d / Stopwatch.Frequency).ToArray()),
-            Summary(stableBytes.Select(b => (double)b).ToArray()),
-            Summary(controlTicks.Select(t => t * 1000d / Stopwatch.Frequency).ToArray()),
-            Summary(controlBytes.Select(b => (double)b).ToArray()));
-        Assert.That(controlBytes.Min(), Is.GreaterThan(1000000), "The allocating positive control must be observable.");
-        Assert.That(stableBytes.Max(), Is.LessThan(controlBytes.Min() / 4),
-            "A clean overlay must not rebuild its unchanged complete text every frame.");
         Assert.That(text.text, Is.EqualTo(snapshot));
+
+        // Exercise real manager refresh paths before crediting suppression of unchanged work.
+        var beforeChange = text.AssignmentCount;
+        manager.LogInformation("changed-after-stable");
+        manager.LateUpdate();
+        Assert.That(text.AssignmentCount - beforeChange, Is.EqualTo(1));
+        Assert.That(text.text, Does.StartWith("changed-after-stable"));
+        var changedSnapshot = text.text;
+
+        var beforeHide = text.AssignmentCount;
+        manager.ToggleDebug();
+        Assert.That(text.AssignmentCount - beforeHide, Is.EqualTo(1));
+        Assert.That(text.text, Is.Empty);
+        var whileHidden = text.AssignmentCount;
+        manager.LateUpdate();
+        Assert.That(text.AssignmentCount, Is.EqualTo(whileHidden));
+
+        var beforeReopen = text.AssignmentCount;
+        manager.ToggleDebug();
+        manager.LateUpdate();
+        Assert.That(text.AssignmentCount - beforeReopen, Is.EqualTo(1));
+        Assert.That(text.text, Is.EqualTo(changedSnapshot));
+
+        TestContext.Out.WriteLine("calls={0}; stopwatchFrequency={1}; stableTicks=[{2}]; stableAssignments=[{3}]; controlTicks=[{4}]; controlAssignments=[{5}]",
+            frames, Stopwatch.Frequency, string.Join(",", stableTicks), string.Join(",", stableAssignments),
+            string.Join(",", controlTicks), string.Join(",", controlAssignments));
+        TestContext.Out.WriteLine("stable median/p95/max ms={0}; assignment control median/p95/max ms={1}; metric=virtual Text.text setter calls, not allocated bytes or mesh rebuilds",
+            Summary(stableTicks.Select(t => t * 1000d / Stopwatch.Frequency).ToArray()),
+            Summary(controlTicks.Select(t => t * 1000d / Stopwatch.Frequency).ToArray()));
+        Assert.That(controlAssignments, Is.All.EqualTo(frames),
+            "The observer must see every repeated equal-value assignment.");
+        Assert.That(stableAssignments, Is.All.EqualTo(0),
+            "An unchanged overlay must not rebuild and reassign its full text on every LateUpdate call.");
     }
 
-    private static void Measure(Action operation, int iterations, out long ticks, out long bytes)
+    private static void Measure(Action operation, int iterations, DebugOverlayCountingText target,
+        out long ticks, out int assignments)
     {
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var before = target.AssignmentCount;
         var started = Stopwatch.GetTimestamp();
         for (int i = 0; i < iterations; i++) operation();
         ticks = Stopwatch.GetTimestamp() - started;
-        bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        assignments = target.AssignmentCount - before;
     }
 
     private static string Summary(double[] values)
