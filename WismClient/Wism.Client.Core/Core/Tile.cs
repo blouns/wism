@@ -314,7 +314,7 @@ namespace Wism.Client.Core
                 throw new ArgumentNullException(nameof(armies));
             }
 
-            if (armies.Any(army => army.MovesRemaining <= 0))
+            if (armies.Any(army => army.MovesRemaining < Math.Max(2, army.GetEffectiveMovementCost(this))))
             {
                 return false;
             }
@@ -324,8 +324,7 @@ namespace Wism.Client.Core
             var hasEnemyDefenders = defenders.Any(army => army.Clan != attackerClan);
             var canEnterEmptyEnemyCity = this.HasCity() &&
                                          this.City.Clan != attackerClan &&
-                                         defenders.Count == 0 &&
-                                         armies.TrueForAll(a => a.MovesRemaining > a.GetEffectiveMovementCost(this));
+                                         defenders.Count == 0;
 
             return hasEnemyDefenders || canEnterEmptyEnemyCity;
         }
