@@ -304,7 +304,9 @@ namespace Wism.Client.Core
         /// <returns></returns>
         public bool HasRoom(int newArmyCount)
         {
-            return this.GetAllArmies().Count + newArmyCount <= Army.MaxArmies;
+            var visiting = this.HasVisitingArmies() ? this.VisitingArmies.Count : 0;
+            var stationed = this.HasArmies() ? this.Armies.Count : 0;
+            return visiting + stationed + newArmyCount <= Army.MaxArmies;
         }
 
         public bool CanAttackHere(List<Army> armies)

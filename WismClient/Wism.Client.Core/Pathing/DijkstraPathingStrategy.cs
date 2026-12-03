@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using Wism.Client.Core;
+using Wism.Client.Core.Armies;
+using Wism.Client.Core.Armies.MovementStrategies;
+using Wism.Client.Core.Armies.TerrainTraversalStrategies;
 using Wism.Client.MapObjects;
 
 namespace Wism.Client.Pathing
@@ -95,7 +98,7 @@ namespace Wism.Client.Pathing
                 PrepareNeighbors(graph, currentNode);
                 foreach (var neighbor in currentNode.Neighbors)
                 {
-                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbor, armiesToMove);
+                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbor, armiesToMove, graph);
                 }
             }
             }
@@ -105,6 +108,7 @@ namespace Wism.Client.Pathing
         {
             public int ArrayX { get; set; }
             public int ArrayY { get; set; }
+            public int? MovementCost { get; set; }
         }
 
         private sealed class LazyGraph
@@ -116,6 +120,7 @@ namespace Wism.Client.Pathing
             private readonly Predicate<Tile> admitTile;
             private readonly PathNode[,] nodes;
             private readonly bool[,] evaluated;
+            private bool memoizeMovementCost;
             public int Width => this.map.GetLength(0);
             public int Height => this.map.GetLength(1);
 
@@ -128,6 +133,53 @@ namespace Wism.Client.Pathing
                 this.admitTile = admitTile;
                 this.nodes = new PathNode[map.GetLength(0), map.GetLength(1)];
                 this.evaluated = new bool[map.GetLength(0), map.GetLength(1)];
+                this.memoizeMovementCost = admitTile == null && HasBuiltInCosts(armies);
+            }
+
+            // Custom callbacks may change costs mid-search. Never memoize those routes.
+            private static bool HasBuiltInCosts(List<Army> armies)
+            {
+                var game = Game.CurrentOrNull;
+                var movement = game?.MovementCoordinator;
+                if (movement == null || movement.GetType() != typeof(MovementStrategyCoordinator)) return false;
+                var strategies = movement.Strategies;
+                if (strategies.Count != 3 ||
+                    strategies[0]?.GetType() != typeof(NavalMovementStrategy) ||
+                    strategies[1]?.GetType() != typeof(HeroFlightMovementStrategy) ||
+                    strategies[2]?.GetType() != typeof(StandardMovementStrategy)) return false;
+
+                var traversal = game.TraversalStrategy as CompositeTraversalStrategy;
+                if (traversal == null || traversal.GetType() != typeof(CompositeTraversalStrategy)) return false;
+                var traversals = traversal.Strategies;
+                if (traversals == null || traversals.Count != 3 ||
+                    traversals[0]?.GetType() != typeof(StandardTraversalStrategy) ||
+                    traversals[1]?.GetType() != typeof(HeroFlightTraversalStrategy) ||
+                    traversals[2]?.GetType() != typeof(NavalTraversalStrategy)) return false;
+                return HasBuiltInArmies(armies);
+            }
+
+            private static bool HasBuiltInArmies(List<Army> armies)
+            {
+                if (armies == null) return true;
+                foreach (var army in armies)
+                    if (army == null || (army.GetType() != typeof(Army) && army.GetType() != typeof(Hero)))
+                        return false;
+                return true;
+            }
+
+            public float GetDistance(PathNode current, PathNode neighbor, List<Army> armiesToMove)
+            {
+                if (!this.memoizeMovementCost) return current.GetDistanceTo(neighbor, armiesToMove);
+
+                // Keep PathNode's float conversion, fractional diagonal bias and addition order.
+                double a = neighbor.Value.X - current.Value.X;
+                double b = neighbor.Value.Y - current.Value.Y;
+                var euclidean = Convert.ToSingle(Math.Sqrt(a * a + b * b));
+                var diagonalBias = euclidean - (float)Math.Floor(euclidean);
+                var indexed = (IndexedPathNode)neighbor;
+                if (!indexed.MovementCost.HasValue)
+                    indexed.MovementCost = PathNode.GetMovementCost(neighbor.Value, armiesToMove);
+                return diagonalBias + indexed.MovementCost.Value;
             }
 
             public PathNode this[int x, int y]
@@ -137,6 +189,11 @@ namespace Wism.Client.Pathing
                     if (this.evaluated[x, y]) return this.nodes[x, y];
                     this.evaluated[x, y] = true;
                     var tile = this.map[x, y];
+                    // Naval traversal can inspect resident armies' virtual CanFloat property.
+                    // Disable before invoking it; no full-world scan or cross-query state.
+                    if (this.memoizeMovementCost && tile != null &&
+                        (!HasBuiltInArmies(tile.Armies) || !HasBuiltInArmies(tile.VisitingArmies)))
+                        this.memoizeMovementCost = false;
                     if (this.admitTile != null && !this.admitTile(tile)) return null;
                     if (!this.ignoreClan &&
                         ((tile.HasArmies() && tile.Armies.Exists(army => army.Clan != this.armies[0].Clan)) ||
@@ -242,14 +299,15 @@ namespace Wism.Client.Pathing
             HashSet<PathNode> visited,
             PathNode currentNode,
             PathNode neighborNode,
-            List<Army> armiesToMove)
+            List<Army> armiesToMove,
+            LazyGraph graph)
         {
             if (neighborNode == null || visited.Contains(neighborNode))
             {
                 return;
             }
 
-            var altDistance = currentNode.Distance + currentNode.GetDistanceTo(neighborNode, armiesToMove);
+            var altDistance = currentNode.Distance + graph.GetDistance(currentNode, neighborNode, armiesToMove);
             if (altDistance < neighborNode.Distance)
             {
                 neighborNode.Distance = altDistance;
