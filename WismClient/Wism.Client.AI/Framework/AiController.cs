@@ -27,6 +27,8 @@ namespace Wism.Client.AI.Framework
         private readonly GarrisonPolicy garrisonPolicy;
         private readonly Dictionary<string, int> commandSignatureCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, int> blockedBidCounts = new Dictionary<string, int>();
+        private readonly Dictionary<string, CaptureDeparture> captureDepartures = new Dictionary<string, CaptureDeparture>();
+        private Game commandSignatureGame;
         private List<AiDecisionTrace> lastDecisionTraces = new List<AiDecisionTrace>();
         private string commandSignatureTurnContext;
 
@@ -203,6 +205,7 @@ namespace Wism.Client.AI.Framework
                 UpdateBlockedBidMemory(bid, trace);
                 if (generated.Count > 0)
                 {
+                    RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
                     ReserveArmies(bid, reservedArmyIds);
                 }
@@ -232,10 +235,130 @@ namespace Wism.Client.AI.Framework
                     BlockedCount = GetBlockedBidCount(bid)
                 });
 
-            return ordered
+            var recoveryOrder = ordered
                 .OrderBy(item => item.BlockedCount > 0 ? 1 : 0)
                 .ThenBy(item => item.Index)
                 .Select(item => item.Bid);
+            return PreferCaptureContinuation(recoveryOrder, bids);
+        }
+
+        private IEnumerable<IBid> PreferCaptureContinuation(IEnumerable<IBid> ordered, List<IBid> bids)
+        {
+            var emitted = new HashSet<IBid>();
+            foreach (var bid in ordered)
+            {
+                var continuation = FindCaptureContinuation(bid, bids);
+                if (continuation != null && emitted.Add(continuation))
+                {
+                    // Try the existing, freshly generated Capture bid first. It still
+                    // passes normal command generation, suppression and reservation.
+                    // If it cannot act, the original Rally bid remains next in line.
+                    yield return continuation;
+                }
+
+                if (emitted.Add(bid))
+                {
+                    yield return bid;
+                }
+            }
+        }
+
+        private IBid FindCaptureContinuation(IBid bid, List<IBid> bids)
+        {
+            if (!(bid?.Module is RallyModule) || !(bid is IStrategicBidMetadata rally) ||
+                bid.Armies == null || bid.Armies.Count == 0)
+            {
+                return null;
+            }
+
+            var key = DescribeArmyIds(bid.Armies);
+            if (!captureDepartures.TryGetValue(key, out var departure) ||
+                departure.Move.Result == Wism.Client.Controllers.ActionState.NotStarted ||
+                rally.TargetX != departure.Origin.X || rally.TargetY != departure.Origin.Y ||
+                departure.Origin == departure.Destination ||
+                departure.TargetCity.Player != departure.TargetOwner ||
+                bid.Armies.Any(army => army == null || army.IsDead ||
+                    army.Player != departure.Player || army.Tile != departure.Destination ||
+                    army.MovesRemaining >= departure.StartMoves[army.Id]) ||
+                DescribeArmyIds(departure.Origin.GetAllArmies()
+                    .Where(army => !army.IsDead && army.Player == departure.Player).ToList()) != departure.ReceiverIds)
+            {
+                return null;
+            }
+
+            // A newly legal target or changed moving group does not inherit the
+            // previous approach. Current Capture bidding has already rechecked
+            // target ownership, combat odds, route and available mobile assets.
+            return bids.FirstOrDefault(candidate => candidate.Module is CaptureModule &&
+                DescribeArmyIds(candidate.Armies) == key &&
+                candidate is IStrategicBidMetadata target &&
+                target.TargetCityShortName == departure.TargetCity.ShortName);
+        }
+
+        private void RememberCaptureDeparture(IBid bid, List<ICommandAction> commands)
+        {
+            // A different issued task retires the old observation conservatively.
+            // Only execution of the new move can qualify its replacement.
+            var issuedArmyIds = new HashSet<int>((bid?.Armies ?? new List<Army>())
+                .Where(army => army != null).Select(army => army.Id));
+            foreach (var oldKey in captureDepartures.Where(pair =>
+                pair.Value.StartMoves.Keys.Any(issuedArmyIds.Contains)).Select(pair => pair.Key).ToList())
+            {
+                captureDepartures.Remove(oldKey);
+            }
+
+            if (!(bid?.Module is CaptureModule) || !(bid is IStrategicBidMetadata metadata) ||
+                string.IsNullOrEmpty(metadata.TargetCityShortName))
+            {
+                return;
+            }
+
+            var moves = commands.OfType<MoveOnceCommand>().ToList();
+            if (moves.Count != 1 || moves[0].Armies == null || moves[0].Armies.Count == 0 ||
+                DescribeArmyIds(moves[0].Armies) != DescribeArmyIds(bid.Armies))
+            {
+                return;
+            }
+
+            var move = moves[0];
+            var origin = move.Armies[0].Tile;
+            var player = move.Armies[0].Player;
+            var target = World.Current.GetCities().FirstOrDefault(city =>
+                city.ShortName == metadata.TargetCityShortName);
+            if (target == null || origin == null || move.Path == null || move.Path.Count < 2 ||
+                move.Path[0] != origin || move.Path[1] == null || move.Armies.Any(army =>
+                army == null || army.IsDead || army.Tile != origin || army.Player != player))
+            {
+                return;
+            }
+
+            var ids = new HashSet<int>(move.Armies.Select(army => army.Id));
+            captureDepartures[DescribeArmyIds(move.Armies)] = new CaptureDeparture
+            {
+                Move = move,
+                Origin = origin,
+                // Copy the actual next tile before execution mutates Path.
+                // X/Y can name a distant final target, not this departure step.
+                Destination = move.Path[1],
+                TargetCity = target,
+                TargetOwner = target.Player,
+                Player = player,
+                StartMoves = move.Armies.ToDictionary(army => army.Id, army => army.MovesRemaining),
+                ReceiverIds = DescribeArmyIds(origin.GetAllArmies()
+                    .Where(army => !army.IsDead && army.Player == player && !ids.Contains(army.Id)).ToList())
+            };
+        }
+
+        private sealed class CaptureDeparture
+        {
+            public MoveOnceCommand Move;
+            public Tile Origin;
+            public Tile Destination;
+            public City TargetCity;
+            public Player TargetOwner;
+            public Player Player;
+            public Dictionary<int, int> StartMoves;
+            public string ReceiverIds;
         }
 
         private void Measure(string name, Action action, string secondaryName = null)
@@ -491,13 +614,16 @@ namespace Wism.Client.AI.Framework
         private void EnsureTurnContext()
         {
             var turnContext = CreateTurnContextKey();
-            if (string.Equals(commandSignatureTurnContext, turnContext, StringComparison.Ordinal))
+            if (ReferenceEquals(commandSignatureGame, Game.Current) &&
+                string.Equals(commandSignatureTurnContext, turnContext, StringComparison.Ordinal))
             {
                 return;
             }
 
             commandSignatureCounts.Clear();
             blockedBidCounts.Clear();
+            captureDepartures.Clear();
+            commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;
         }
 
