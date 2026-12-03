@@ -235,7 +235,7 @@ public sealed partial class GameSetupPointerMatrixTests
     {
         using (var buffer = new MemoryStream())
         {
-            using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, true))
+            using (var gzip = new GZipStream(buffer, System.IO.Compression.CompressionLevel.Fastest, true))
             {
                 var bytes = Encoding.UTF8.GetBytes(state.ToString(Formatting.None));
                 gzip.Write(bytes, 0, bytes.Length);
