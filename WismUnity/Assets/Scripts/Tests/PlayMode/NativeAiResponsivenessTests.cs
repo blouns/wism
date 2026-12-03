@@ -365,7 +365,8 @@ public sealed partial class GameSetupPointerMatrixTests
         typeof(Wism.Companion.Shared.Events.CommandExecutedEvent).Assembly, typeof(JObject).Assembly,
         typeof(GameSetupPointerMatrixTests).Assembly, typeof(InputSystem).Assembly }.Distinct()
         .OrderBy(assembly => assembly.FullName, StringComparer.Ordinal).Select(assembly => new {
-            assembly.FullName, assembly.Location, Sha256 = NativeAiFileHash(assembly.Location) }));
+            assembly.FullName, Location = assembly.GetLoadedAssemblyPath(),
+            Sha256 = NativeAiFileHash(assembly.GetLoadedAssemblyPath()) }));
     private static string NativeAiDataIdentity()
     {
         var root = Path.Combine(Application.dataPath, "Plugins/WismClient/Mods");

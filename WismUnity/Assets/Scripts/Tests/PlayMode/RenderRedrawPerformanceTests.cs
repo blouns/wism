@@ -131,7 +131,8 @@ public sealed partial class GameSetupPointerMatrixTests
                 typeof(Wism.Client.AI.CommandProviders.AdaptaCommandProvider).Assembly,
                 typeof(Wism.Companion.Shared.Events.CommandExecutedEvent).Assembly, typeof(JObject).Assembly,
                 typeof(GameSetupPointerMatrixTests).Assembly }.Distinct().Select(assembly => new {
-                    assembly.FullName, assembly.Location, Sha256 = WitnessFileHash(assembly.Location) }));
+                    assembly.FullName, Location = assembly.GetLoadedAssemblyPath(),
+                    Sha256 = WitnessFileHash(assembly.GetLoadedAssemblyPath()) }));
 
             for (int i = 0; i < 12; i++)
             {
