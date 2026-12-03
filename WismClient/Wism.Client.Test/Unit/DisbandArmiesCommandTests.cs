@@ -318,14 +318,27 @@ public class DisbandArmiesCommandTests
         var first = this.Conscript();
         var secondTile = World.Current.Map[3, 3];
         var second = this.Conscript(secondTile);
-        Game.Current.SelectNextArmy();
+        Assert.That(Game.Current.SelectNextArmy(), Is.True);
         var selected = Game.Current.GetSelectedArmies().Single();
         var queued = selected == first ? second : first;
+        var queuedTile = queued.Tile;
         Assert.That(this.Command(new List<Army> { queued }).Execute(), Is.EqualTo(ActionState.Succeeded));
         Game.Current.DeselectArmies();
-        Assert.That(Game.Current.SelectNextArmy(), Is.False, "The queued empty tile is skipped.");
-        Assert.That(Game.Current.SelectNextArmy(), Is.True);
-        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(new[] { selected }));
+        Assert.That(selected.MovesRemaining, Is.GreaterThan(0));
+        Assert.That(selected.IsDead || selected.IsDefending, Is.False);
+        Assert.That(Game.Current.SelectNextArmy(), Is.True, "Skip the stale tile and find the survivor in one action.");
+        Assert.That(Game.Current.GetSelectedArmies(), Has.Count.EqualTo(1));
+        Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(selected));
+        Assert.That(queued.IsDead, Is.True);
+        Assert.That(this.player.GetArmies(), Is.EquivalentTo(new[] { selected }));
+        Assert.That(queuedTile.GetAllArmies(), Is.Empty);
+
+        selected.MovesRemaining = 0;
+        Game.Current.DeselectArmies();
+        Assert.That(Game.Current.SelectNextArmy(), Is.False);
+        Assert.That(Game.Current.SelectNextArmy(), Is.False);
+        Assert.That(Game.Current.GetSelectedArmies(), Is.Null);
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready));
     }
 
     [TestCase(false)]
