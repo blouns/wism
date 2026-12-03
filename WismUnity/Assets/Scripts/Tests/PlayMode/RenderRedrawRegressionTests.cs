@@ -215,11 +215,23 @@ public sealed partial class ArmyUiInputTests
 
     private void AssertRenderedArmies(ArmyManager renderer)
     {
+        var players = Game.Current.Players;
+        var live = players.SelectMany(player => player.GetArmies()).ToArray();
+        var liveIds = new HashSet<int>(live.Select(army => army.Id));
         var visible = new HashSet<int>();
         foreach (Wism.Client.Core.Tile tile in World.Current.Map)
         {
             var top = tile.HasVisitingArmies() ? tile.VisitingArmies[0] : tile.HasArmies() ? tile.Armies[0] : null;
             if (top == null) continue;
+            if (!liveIds.Contains(top.Id))
+            {
+                Assert.That(top.Clan.ShortName, Is.EqualTo("Neutral"),
+                    $"Non-roster top army {top.Id} must be an explicit neutral guard.");
+                Assert.That(players.Contains(top.Player), Is.False,
+                    "A turn-player army missing from its roster is not exempt.");
+                Assert.That(renderer.ArmyDictionary.ContainsKey(top.Id), Is.False);
+                continue;
+            }
             visible.Add(top.Id);
             var view = renderer.ArmyDictionary[top.Id];
             Assert.That(view.Army, Is.SameAs(top));
@@ -230,7 +242,6 @@ public sealed partial class ArmyUiInputTests
             var expected = unity.GetComponent<FlagManager>().FindGameObjectKind(top.Clan, tile.GetAllArmies().Count);
             Assert.That(flag.GetComponent<SpriteRenderer>().sprite, Is.SameAs(expected.GetComponent<SpriteRenderer>().sprite));
         }
-        var live = Game.Current.Players.SelectMany(player => player.GetArmies()).ToArray();
         Assert.That(renderer.ArmyDictionary.Keys, Is.EquivalentTo(live.Select(army => army.Id)));
         foreach (var army in live)
             Assert.That(renderer.ArmyDictionary[army.Id].GameObject.activeSelf, Is.EqualTo(visible.Contains(army.Id)),
