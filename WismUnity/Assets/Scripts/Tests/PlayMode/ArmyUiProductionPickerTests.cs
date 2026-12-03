@@ -285,7 +285,7 @@ public sealed partial class ArmyUiInputTests
                 yield return null;
                 Assert.That(picker.transform.Find("ClassicProductionPicker/CurrentArmyKind").gameObject.activeSelf, Is.True);
                 Assert.That(picker.transform.Find("ClassicProductionPicker/TurnsRemainingText").GetComponent<Text>().text,
-                    Is.EqualTo(source.Barracks.ArmyInTraining.TurnsToProduce + "t"));
+                    Is.EqualTo(source.Barracks.ArmyInTraining.TurnsToProduce + "t - Loc"), "A vectored production shows the Loc indicator.");
                 Assert.That(hero.Tile, Is.SameAs(armyTile));
                 Assert.That(hero.MovesRemaining, Is.EqualTo(armyMoves));
                 picker.OnExitClick();

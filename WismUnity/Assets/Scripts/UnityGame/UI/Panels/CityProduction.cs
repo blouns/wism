@@ -41,6 +41,7 @@ namespace Assets.Scripts.UI
         private bool selectingDestination;
         private Text cityText;
         private Text statusText;
+        private Text transitText;
         private RectTransform managementSummary;
         private RectTransform pickerContent;
         private float pickerHeight;
@@ -388,6 +389,7 @@ namespace Assets.Scripts.UI
 
         public void LateUpdate()
         {
+            if (!RevalidateReport()) return;
             if (this.productionCity != null && !this.selectingDestination &&
                 this.unityManager.ProductionMode == ProductionMode.CitySelected &&
                 this.productionCity.Barracks.ArmyInTraining != this.displayedTraining)
@@ -873,6 +875,16 @@ namespace Assets.Scripts.UI
                 10);
             next.onClick.AddListener(OnNextCityClick);
 
+            // Units already travelling, kept apart from the city's current production line.
+            var transitRow = WismUiFactory.CreateRow(panel, "ProductionTransitRow");
+            ConfigureManagementRow(transitRow);
+            transitRow.GetComponent<LayoutElement>().minHeight = TransitRowHeight;
+            transitRow.GetComponent<LayoutElement>().preferredHeight = TransitRowHeight;
+            this.transitText = CreateManagementText(transitRow, "ProductionTransitText", flexible: true);
+            this.transitText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            this.transitText.resizeTextForBestFit = true;
+            this.transitText.resizeTextMinSize = 10;
+
             this.routeHeader = WismUiFactory.CreateRow(panel, "ProductionRouteHeader");
             ConfigureManagementRow(this.routeHeader);
             this.routeHeader.GetComponent<LayoutElement>().minHeight = 24;
@@ -1065,13 +1077,18 @@ namespace Assets.Scripts.UI
             var selected = this.viewModel.SelectedCity;
             this.cityText.text = $"{selected.CityName}: {(selected.IsIdle ? "Idle" : selected.CurrentArmyName)}";
 
+            RefreshTransit(selected);
             RefreshJumpControls(selected);
             SetStatus(this.selectingDestination ? "Choose a destination city." : BuildStatusText(selected));
         }
 
         private void SelectManagementCity(City city)
         {
-            if (city == null)
+            // Only cities listed in this report are navigable; a vector that now points at a
+            // city the player no longer owns must not open that city in the owned report.
+            RevalidateReport();
+            if (city == null || this.panelMode != ProductionPanelMode.Management ||
+                !this.gameObject.activeSelf || !IsReportCity(city))
             {
                 return;
             }
@@ -1097,7 +1114,9 @@ namespace Assets.Scripts.UI
             this.jumpRow.sizeDelta = new Vector2(0, height);
             var viewportSize = this.routeViewport.GetComponent<LayoutElement>();
             viewportSize.minHeight = viewportSize.preferredHeight = Mathf.Min(240, height);
-            this.managementSummary.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, hasRoutes ? 76 + Mathf.Min(240, height) : 44);
+            float transit = this.transitText != null && this.transitText.transform.parent.gameObject.activeSelf ? TransitRowHeight + 4 : 0;
+            this.managementSummary.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
+                (hasRoutes ? 76 + Mathf.Min(240, height) : 44) + transit);
             this.routeViewport.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
         }
 
@@ -1111,6 +1130,8 @@ namespace Assets.Scripts.UI
             var button = CreateManagementButton(row, name, (incoming ? "From " : "To ") + destination.DisplayName,
                 "owned-production.route", "production.management.route", WismUiControlRole.Navigation, 20);
             button.onClick.AddListener(() => SelectManagementCity(destination));
+            // Enabled only when the arrow leads to another city in this report.
+            button.interactable = destination != this.productionCity && IsReportCity(destination);
             var buttonLayout = button.GetComponent<LayoutElement>();
             buttonLayout.minWidth = 80; buttonLayout.preferredWidth = 180; buttonLayout.flexibleWidth = 1;
             var training = route.Training == null ? "Idle" : $"{route.Training.ArmyDisplayName}\n{route.Training.TurnsRemaining}t";
@@ -1131,6 +1152,142 @@ namespace Assets.Scripts.UI
             var layout = text.GetComponent<LayoutElement>();
             layout.minWidth = 80; layout.preferredWidth = 180; layout.flexibleWidth = 1;
             return text;
+        }
+
+        const float TransitRowHeight = 24f;
+
+        // A navigable report city is in the cached report AND still live: the report's owner
+        // is the current player, owns the city now, and the city still stands on its tile.
+        private bool IsReportCity(City city)
+        {
+            if (city == null || this.viewModel == null || this.viewModel.Cities == null) return false;
+            bool cached = false;
+            for (int i = 0; i < this.viewModel.Cities.Count && !cached; i++)
+                cached = this.viewModel.Cities[i].City == city;
+            return cached && IsLiveReportCity(city);
+        }
+
+        private bool IsLiveReportCity(City city)
+        {
+            var owner = this.managementPlayer;
+            return city != null && owner != null && Game.IsInitialized() &&
+                Game.Current.GetCurrentPlayer() == owner && city.Player == owner &&
+                city.Tile != null && city.Tile.City == city && owner.GetCities().Contains(city);
+        }
+
+        // UI-only close for when no game is loaded: the normal exit and CancelDestination touch
+        // Game.Current through the production-mode setters, so they cannot run here.
+        private void CloseWithoutGame()
+        {
+            CloseArmyOverview();
+            ClearDestinationOverlay();
+            ClearVectorPresentation();
+            if (this.selectingDestination)
+            {
+                this.selectingDestination = false;
+                if (this.locButton != null) this.locButton.GetComponentInChildren<Text>().text = "Loc";
+            }
+
+            this.armySelectedIndex = -1;
+            if (this.unityManager != null) this.unityManager.ProductionMode = ProductionMode.None;
+            this.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Checks the cached report against live state. Returns true when the report is current
+        /// (or not a report). A changed owner or a report with no live city closes the panel; a
+        /// changed roster or a lost selected city rebuilds the report. Returns false in both cases.
+        /// </summary>
+        private bool RevalidateReport()
+        {
+            if (this.panelMode != ProductionPanelMode.Management || this.viewModel == null ||
+                this.viewModel.Cities == null || !this.gameObject.activeSelf)
+            {
+                return true;
+            }
+
+            if (!Game.IsInitialized())
+            {
+                CloseWithoutGame();
+                return false;
+            }
+
+            var owner = this.managementPlayer;
+            if (owner == null || Game.Current.GetCurrentPlayer() != owner)
+            {
+                OnExitClick();
+                return false;
+            }
+
+            var live = owner.GetCities();
+            bool stale = live.Count != this.viewModel.Cities.Count || !IsLiveReportCity(this.productionCity);
+            for (int i = 0; i < live.Count && !stale; i++)
+                stale = !ReferenceEquals(live[i], this.viewModel.Cities[i].City);
+            if (!stale) return true;
+
+            var standing = live.Where(city => city.Tile != null && city.Tile.City == city).ToList();
+            if (standing.Count == 0)
+            {
+                OnExitClick();
+                return false;
+            }
+
+            if (!standing.Contains(this.productionCity))
+            {
+                this.productionCity = standing.Contains(owner.Capitol) ? owner.Capitol : standing[0];
+                this.armySelectedIndex = -1;
+            }
+
+            InitializeProduction();
+            return false;
+        }
+
+        /// <summary>
+        /// Minimap city navigation for the production report. Ignored outside management
+        /// mode, while a vector destination is being chosen, and for cities not in the report.
+        /// Navigation only changes which city the report shows.
+        /// </summary>
+        public bool NavigateReportTo(City city)
+        {
+            if (!RevalidateReport() && !this.gameObject.activeSelf) return false;
+            if (!this.gameObject.activeInHierarchy || this.panelMode != ProductionPanelMode.Management ||
+                this.selectingDestination || IsArmyOverviewOpen || city == null || city == this.productionCity ||
+                !IsReportCity(city))
+            {
+                return false;
+            }
+
+            SelectManagementCity(city);
+            return true;
+        }
+
+        // Arriving units come from other cities' delivery queues; departing units are this
+        // city's queued deliveries to another city. Training is not in transit.
+        private void RefreshTransit(ProductionCityViewModel selected)
+        {
+            if (this.transitText == null) return;
+            // Deliveries returning home (rerouted after their destination was lost, or waiting
+            // at home) count once as arriving; other cities' deliveries here come from routes.
+            var arriving = selected.IncomingSources.SelectMany(route => route.Deliveries)
+                .Concat(selected.OutgoingDeliveries.Where(delivery =>
+                    delivery.DestinationCity == null || delivery.DestinationCity == selected.City))
+                .ToArray();
+            var departing = selected.OutgoingDeliveries
+                .Where(delivery => delivery.DestinationCity != null && delivery.DestinationCity != selected.City).ToArray();
+            bool any = arriving.Length > 0 || departing.Length > 0;
+            this.transitText.transform.parent.gameObject.SetActive(any);
+            this.transitText.text = any
+                ? $"In transit: {DescribeTransit(arriving)} arriving / {DescribeTransit(departing)} departing"
+                : string.Empty;
+        }
+
+        private static string DescribeTransit(ProductionDeliveryViewModel[] deliveries)
+        {
+            if (deliveries.Length == 0) return "none";
+            return string.Join(", ", deliveries
+                .GroupBy(delivery => delivery.ArmyDisplayName ?? string.Empty)
+                .OrderBy(group => group.Key, StringComparer.Ordinal)
+                .Select(group => group.Count() == 1 ? group.Key : group.Key + " x" + group.Count()));
         }
 
         private static string TransitText(ProductionRouteViewModel route, int bucket)

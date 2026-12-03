@@ -16,6 +16,7 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator MountedDisplay_NativeFlightMoveAndReselectionShowRemainingCarrierBudget()
     {
+        var originalTile = hero.Tile;
         var carrier = Game.Current.GetCurrentPlayer().ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
         Assert.That(carrier.Tile, Is.SameAs(hero.Tile));
         hero.MovesRemaining = 0;
@@ -49,6 +50,71 @@ public sealed partial class ArmyUiInputTests
         yield return MountedDisplayShows("1");
         Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
         Assert.That(hero.MovesRemaining, Is.Zero);
+
+        // Spend the last point through the native queue; never refill after fixture setup.
+        Assert.That(carrier.CanFly, Is.True);
+        Assert.That(target.IsNeighbor(originalTile), Is.True);
+        Assert.That(originalTile.CanTraverseHere(stack), Is.True);
+        Assert.That(carrier.GetEffectiveMovementCost(originalTile), Is.EqualTo(1));
+        var commands = manager.ControllerProvider.CommandController;
+        var beforeReturnId = commands.GetLastCommand().Id;
+        manager.MoveSelectedArmies(originalTile.X, originalTile.Y);
+        var returnMove = commands.GetLastCommand() as Wism.Client.Commands.Armies.MoveOnceCommand;
+        Assert.That(returnMove, Is.Not.Null);
+        Assert.That(returnMove.Id, Is.GreaterThan(beforeReturnId));
+        Assert.That(returnMove.X, Is.EqualTo(originalTile.X));
+        Assert.That(returnMove.Y, Is.EqualTo(originalTile.Y));
+        Assert.That(returnMove.Armies, Is.EquivalentTo(stack));
+        yield return MountedDisplayCommandSucceeded();
+        Assert.That(returnMove.Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Succeeded));
+        Assert.That(hero.Tile, Is.SameAs(originalTile));
+        Assert.That(carrier.Tile, Is.SameAs(originalTile));
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(carrier.MovesRemaining, Is.Zero);
+
+        manager.SelectArmies(stack);
+        yield return MountedDisplayCommandSucceeded();
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(carrier.MovesRemaining, Is.Zero);
+        yield return MountedDisplayShows("0");
+
+        Assert.That(originalTile.IsNeighbor(target), Is.True);
+        Assert.That(target.Terrain.ShortName, Is.EqualTo("Grass"));
+        Assert.That(target.HasCity() || target.HasLocation(), Is.False);
+        Assert.That(target.GetAllArmies(), Is.Empty);
+        Assert.That(target.CanTraverseHere(stack), Is.True, "The remaining rejection must not be illegal terrain.");
+        var beforeRejectedId = commands.GetLastCommand().Id;
+        manager.MoveSelectedArmies(target.X, target.Y);
+        var rejectedMove = commands.GetLastCommand() as Wism.Client.Commands.Armies.MoveOnceCommand;
+        Assert.That(rejectedMove, Is.Not.Null);
+        Assert.That(rejectedMove.Id, Is.GreaterThan(beforeRejectedId));
+        Assert.That(rejectedMove.X, Is.EqualTo(target.X));
+        Assert.That(rejectedMove.Y, Is.EqualTo(target.Y));
+        Assert.That(rejectedMove.Armies, Is.EquivalentTo(stack));
+        yield return WaitFor(() => rejectedMove.Result != Wism.Client.Controllers.ActionState.NotStarted &&
+                                  rejectedMove.Result != Wism.Client.Controllers.ActionState.InProgress);
+        Assert.That(rejectedMove.Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Failed));
+        yield return WaitFor(() => unity.LastCommandId == rejectedMove.Id &&
+            commands.GetLastCommand().Id == rejectedMove.Id && input.InputMode == InputMode.Game &&
+            input.CanAcceptGameplayInput && unity.ExecutionMode == Assets.Scripts.Managers.ExecutionMode.Running);
+        Assert.That(hero.Tile, Is.SameAs(originalTile));
+        Assert.That(carrier.Tile, Is.SameAs(originalTile));
+        Assert.That(target.GetAllArmies(), Is.Empty);
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(carrier.MovesRemaining, Is.Zero);
+        Assert.That(Game.Current.ArmiesSelected(), Is.False, "Exhausted native move deselects through QuitSelectedArmies.");
+        manager.SelectArmies(stack);
+        var reselect = commands.GetLastCommand();
+        Assert.That(reselect.Id, Is.GreaterThan(rejectedMove.Id));
+        yield return MountedDisplayCommandSucceeded();
+        yield return WaitFor(() => unity.LastCommandId == reselect.Id &&
+            commands.GetLastCommand().Id == reselect.Id && input.InputMode == InputMode.Game &&
+            input.CanAcceptGameplayInput && unity.ExecutionMode == Assets.Scripts.Managers.ExecutionMode.Running);
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
+        Assert.That(hero.MovesRemaining, Is.Zero);
+        Assert.That(carrier.MovesRemaining, Is.Zero);
+        yield return MountedDisplayShows("0");
     }
 
     [UnityTest]

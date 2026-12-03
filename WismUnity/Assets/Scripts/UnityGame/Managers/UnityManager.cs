@@ -979,6 +979,14 @@ namespace Assets.Scripts.Managers
                             .SelectDestination(city);
         }
 
+        /// <summary>Shows <paramref name="city"/> in the open production report, if allowed.</summary>
+        internal bool TryNavigateProductionReport(City city)
+        {
+            if (this.productionPanel == null || !this.productionPanel.activeInHierarchy) return false;
+            var panel = this.productionPanel.GetComponent<CityProduction>();
+            return panel != null && panel.NavigateReportTo(city);
+        }
+
         internal void CancelProductionDestination()
         {
             this.productionPanel.GetComponent<CityProduction>().CancelDestination();

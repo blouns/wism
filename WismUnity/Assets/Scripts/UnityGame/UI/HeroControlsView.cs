@@ -16,6 +16,10 @@ namespace Assets.Scripts.UI
         private Font font;
         private Text heading;
         private Text details;
+        private Text near;
+        private Text companions;
+        private RawImage heroMap;
+        private MinimapArmyOverlay heroMarker;
         private Text empty;
         private RectTransform heroContent;
         private RectTransform itemContent;
@@ -49,10 +53,15 @@ namespace Assets.Scripts.UI
                 new Vector2(-128, -58), new Vector2(-16, -14));
             details = Label(transform, "HeroDetails", "", 18);
             Bounds(details.rectTransform, new Vector2(0, 1), Vector2.one, new Vector2(20, -102), new Vector2(-20, -62));
+            near = Label(transform, "HeroNear", "", 18);
+            Bounds(near.rectTransform, new Vector2(0, 1), Vector2.one, new Vector2(20, -134), new Vector2(-20, -106));
+            companions = Label(transform, "HeroCompanions", "", 18);
+            Bounds(companions.rectTransform, new Vector2(0, 1), Vector2.one, new Vector2(20, -166), new Vector2(-20, -138));
             heroScroll = List(transform, "HeroRoster", new Vector2(0, 0), new Vector2(.40f, 1),
-                new Vector2(20, 84), new Vector2(-12, -110), out heroContent);
-            itemScroll = List(transform, "HeroInventory", new Vector2(.40f, 0), Vector2.one,
-                new Vector2(8, 84), new Vector2(-20, -110), out itemContent);
+                new Vector2(20, 84), new Vector2(-12, -174), out heroContent);
+            itemScroll = List(transform, "HeroInventory", new Vector2(.40f, 0), new Vector2(.68f, 1),
+                new Vector2(8, 84), new Vector2(-8, -174), out itemContent);
+            BuildHeroMap();
             empty = Label(heroScroll.viewport, "NoHeroes", "No living heroes", 20);
             Bounds(empty.rectTransform, Vector2.zero, Vector2.one, new Vector2(12, 12), new Vector2(-12, -12));
             empty.alignment = TextAnchor.MiddleCenter;
@@ -110,6 +119,9 @@ namespace Assets.Scripts.UI
                 heroButtons[i].image.color = heroes[i] == hero ? new Color32(210, 198, 126, 255) : new Color32(158, 158, 158, 255);
             Clear(itemContent);
             details.text = hero == null ? player.Clan.DisplayName : $"{hero.DisplayName}  ({hero.Tile.X}, {hero.Tile.Y})";
+            near.text = hero == null ? string.Empty : NearText(hero);
+            companions.text = hero == null ? string.Empty : CompanionsText(hero);
+            ShowHeroOnMap(hero);
             var items = hero?.Items;
             int count = items?.Count ?? 0;
             for (int i = 0; i < Math.Max(1, count); i++)
@@ -123,6 +135,105 @@ namespace Assets.Scripts.UI
             itemContent.sizeDelta = new Vector2(0, Math.Max(1, count) * 76);
             itemScroll.verticalNormalizedPosition = 1;
             go.interactable = finding && hero != null && IsCurrentHero(hero);
+        }
+
+        // A small copy of the main minimap that marks only the selected hero. It shares the
+        // main minimap's texture and camera read-only, like the strategic reports do, so the
+        // HUD minimap and its overlays are never rebound or recoloured by this panel.
+        private void BuildHeroMap()
+        {
+            var area = new GameObject("HeroMapArea", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            area.SetParent(transform, false);
+            Bounds(area, new Vector2(.68f, 0), Vector2.one, new Vector2(0, 84), new Vector2(-20, -174));
+            var backing = area.GetComponent<Image>();
+            backing.color = new Color32(117, 117, 117, 255);
+            backing.raycastTarget = false;
+            var mapRect = new GameObject("HeroMap", typeof(RectTransform)).GetComponent<RectTransform>();
+            mapRect.SetParent(area, false);
+            Bounds(mapRect, Vector2.zero, Vector2.one, new Vector2(4, 4), new Vector2(-4, -4));
+            heroMap = mapRect.gameObject.AddComponent<RawImage>();
+            heroMap.raycastTarget = false;
+            mapRect.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            var markerRect = new GameObject("HeroLocationMarker", typeof(RectTransform)).GetComponent<RectTransform>();
+            markerRect.SetParent(mapRect, false);
+            Bounds(markerRect, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            heroMarker = markerRect.gameObject.AddComponent<MinimapArmyOverlay>();
+            heroMarker.raycastTarget = false;
+        }
+
+        private void ShowHeroOnMap(Hero hero)
+        {
+            if (heroMap == null || heroMarker == null) return;
+            var minimap = UnityUtilities.GameObjectHardFind("Minimap");
+            var source = minimap == null ? null : minimap.GetComponent<RawImage>();
+            heroMap.texture = source == null ? null : source.texture;
+            var fitter = heroMap.GetComponent<AspectRatioFitter>();
+            var map = World.Current.Map;
+            if (fitter != null && map.GetLength(1) > 0) fitter.aspectRatio = (float)map.GetLength(0) / map.GetLength(1);
+            var cameraObject = GameObject.FindGameObjectWithTag("MinimapCamera");
+            var camera = cameraObject == null ? null : cameraObject.GetComponent<Camera>();
+            if (camera == null || manager == null || hero == null)
+            {
+                heroMarker.Bind(manager, camera, _ => false);
+                return;
+            }
+            heroMarker.Bind(manager, camera, army => army == hero);
+        }
+
+        /// <summary>
+        /// "In" the city or "At" the location the hero stands on, otherwise "Near" the closest
+        /// city or location by tile distance (ties by name). Read-only over the world lists.
+        /// </summary>
+        private static string NearText(Hero hero)
+        {
+            var tile = hero.Tile;
+            if (tile.City != null) return "In " + tile.City.DisplayName;
+            if (tile.Location != null) return "At " + tile.Location.DisplayName;
+            string best = null;
+            long bestDistance = long.MaxValue;
+            void Consider(string name, Tile place)
+            {
+                if (place == null || string.IsNullOrEmpty(name)) return;
+                long dx = place.X - tile.X, dy = place.Y - tile.Y;
+                long distance = dx * dx + dy * dy;
+                if (distance < bestDistance || (distance == bestDistance && string.CompareOrdinal(name, best) < 0))
+                {
+                    best = name;
+                    bestDistance = distance;
+                }
+            }
+            foreach (var city in World.Current.GetCities())
+            {
+                if (city?.Tile == null) continue;
+                foreach (var cityTile in CityTiles(city)) Consider(city.DisplayName, cityTile);
+            }
+            foreach (var location in World.Current.GetLocations())
+                if (location != null) Consider(location.DisplayName, location.Tile);
+            return best == null ? "Near: unknown" : "Near " + best;
+        }
+
+        private static IEnumerable<Tile> CityTiles(City city)
+        {
+            Tile[] tiles;
+            try { tiles = city.GetTiles(); }
+            catch (Exception) { tiles = new[] { city.Tile }; }
+            return tiles.Where(tile => tile != null);
+        }
+
+        /// <summary>The other armies in the hero's own stack, grouped by type.</summary>
+        private static string CompanionsText(Hero hero)
+        {
+            var tile = hero.Tile;
+            var stack = tile.Armies != null && tile.Armies.Contains(hero) ? tile.Armies
+                : tile.VisitingArmies != null && tile.VisitingArmies.Contains(hero) ? tile.VisitingArmies
+                : tile.Armies;
+            var others = (stack ?? new List<Army>())
+                .Where(army => army != null && army != hero && !army.IsDead && army.Player == hero.Player)
+                .GroupBy(army => army.DisplayName ?? string.Empty)
+                .OrderBy(group => group.Key, StringComparer.Ordinal)
+                .Select(group => group.Count() == 1 ? group.Key : $"{group.Key} x{group.Count()}")
+                .ToList();
+            return others.Count == 0 ? "Companions: none" : "Companions: " + string.Join(", ", others);
         }
 
         private void Navigate()

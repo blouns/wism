@@ -15,6 +15,7 @@ namespace Assets.Scripts.Telemetry
         private int durationSeconds = 7200;
         private double started, deadline, nextProgress;
         private bool initialProgressLogged;
+        private readonly AutoplayFrameGapSummary frameGaps = new AutoplayFrameGapSummary();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -89,6 +90,7 @@ namespace Assets.Scripts.Telemetry
         {
             if (deadline <= 0) return;
             var now = Time.realtimeSinceStartupAsDouble;
+            frameGaps.ObserveElapsed(now - started);
             if (!initialProgressLogged && Game.IsInitialized() && World.Current.Name == "Illuria")
             {
                 LogProgress("initial", now);
@@ -117,7 +119,8 @@ namespace Assets.Scripts.Telemetry
                 player.Clan.ShortName + ":" + player.Turn.ToString(CultureInfo.InvariantCulture))) : "none";
             Debug.Log("Autonomous playtest progress: phase=" + phase +
                 " elapsedSeconds=" + (now - started).ToString("F3", CultureInfo.InvariantCulture) +
-                " state=" + state + " turns=" + turns);
+                " state=" + state + " turns=" + turns +
+                (phase == "minute" || phase == "final" ? frameGaps.ToLogSuffix() : string.Empty));
         }
     }
 }
