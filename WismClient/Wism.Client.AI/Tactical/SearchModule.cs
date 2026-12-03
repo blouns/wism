@@ -81,7 +81,9 @@ namespace Wism.Client.AI.Tactical
             }
 
             var stacks = player.GetArmies()
-                .Where(army => army.MovesRemaining > 0)
+                .Where(army => army != null && !army.IsDead && army.Tile != null)
+                .Where(army => army.MovesRemaining > 0 ||
+                    (army is Hero && army.Tile.HasItems()))
                 .GroupBy(army => (army.Tile.X, army.Tile.Y));
 
             foreach (var group in stacks)
@@ -96,7 +98,7 @@ namespace Wism.Client.AI.Tactical
                 if (pickupHero != null)
                 {
                     bids.Add(new StrategicBid(
-                        stack,
+                        new List<Army> { pickupHero },
                         this,
                         CurrentLocationSearchUtility + 3.0,
                         "Search",
@@ -141,7 +143,8 @@ namespace Wism.Client.AI.Tactical
 
             foreach (var group in stacks)
             {
-                var stack = this.garrisonPolicy.GetMobileArmies(group.ToList());
+                var stack = this.garrisonPolicy.GetMobileArmies(
+                    group.Where(army => army.MovesRemaining > 0).ToList());
                 if (stack.Count == 0)
                 {
                     continue;
@@ -442,7 +445,7 @@ namespace Wism.Client.AI.Tactical
 
             return armies
                 .OfType<Hero>()
-                .Where(hero => hero.MovesRemaining > 0)
+                .Where(hero => !hero.IsDead)
                 .Where(hero => hero.Tile != null && hero.Tile.HasItems())
                 .OrderBy(hero => hero.ShortName)
                 .FirstOrDefault();
