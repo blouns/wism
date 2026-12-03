@@ -193,7 +193,9 @@ public sealed partial class GameSetupPointerMatrixTests
             long callbackTime = 0;
             buttonObject.GetComponent<Button>().onClick.AddListener(() => {
                 callbacks++; callbackFrame = Time.frameCount; callbackTime = Stopwatch.GetTimestamp(); });
+            yield return null;
             Canvas.ForceUpdateCanvases();
+            Assert.That(buttonObject.GetComponent<Image>().depth, Is.GreaterThanOrEqualTo(0));
             var point = Point(rect);
             var hits = new List<RaycastResult>();
             Assert.That(EventSystem.current, Is.Not.Null);

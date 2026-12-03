@@ -184,7 +184,9 @@ public sealed partial class GameSetupPointerMatrixTests
                 callbacks++;
                 pending = 0;
             });
+            yield return null;
             Canvas.ForceUpdateCanvases();
+            Assert.That(buttonObject.GetComponent<Image>().depth, Is.GreaterThanOrEqualTo(0));
             Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.position);
             Assert.That(EventSystem.current, Is.Not.Null);
             var hits = new List<RaycastResult>();
