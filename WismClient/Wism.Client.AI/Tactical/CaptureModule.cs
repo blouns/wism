@@ -262,6 +262,12 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             var blocker = FindEnemyBlockerOnRoute(armies, attackPosition, out var routeToAttackPosition);
             if (blocker != null)
             {
+                if (!blocker.CanAttackHere(armies))
+                {
+                    LastBlockingReason = BlockedReasonCategories.InsufficientMoves;
+                    return commands;
+                }
+
                 var estimate = this.combatEstimator.EstimateAttack(armies, blocker);
                 if (estimate.WinProbability >= AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability)
                 {
@@ -506,7 +512,8 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         var blocker = FindEnemyBlockerOnRoute(armies, attackPosition, out var routeToAttackPosition);
         if (blocker != null)
         {
-            return this.combatEstimator.EstimateAttack(armies, blocker).WinProbability >=
+            return blocker.CanAttackHere(armies) &&
+                   this.combatEstimator.EstimateAttack(armies, blocker).WinProbability >=
                    AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability;
         }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Wism.Client.AI.CommandProviders;
 using Wism.Client.AI.Framework;
@@ -14,6 +15,7 @@ using Wism.Client.Commands.Players;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.Core.Boons;
+using Wism.Client.Data;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -36,6 +38,8 @@ public class CaptureRallyFullTurnTests
     private readonly List<Step> steps = new();
     private readonly List<Command> completed = new();
     private readonly Dictionary<int, string> moveModules = new();
+    private readonly HashSet<ReviewProductionCommand> verifiedEmptyReviews = new();
+    private readonly List<int> verifiedEmptyRenewals = new();
     private bool reinforced;
     private bool observedSearchExhaustion;
     private int heroMovesBeforeEnd, escortMovesBeforeEnd;
@@ -47,6 +51,7 @@ public class CaptureRallyFullTurnTests
         previousDirectory = Environment.CurrentDirectory;
         Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
         steps.Clear(); completed.Clear(); moveModules.Clear(); reinforced = false;
+        verifiedEmptyReviews.Clear(); verifiedEmptyRenewals.Clear();
         observedSearchExhaustion = false; heroMovesBeforeEnd = escortMovesBeforeEnd = -1;
     }
 
@@ -200,6 +205,7 @@ public class CaptureRallyFullTurnTests
             }
             var before = escort.Tile;
             var oldMoves = escort.MovesRemaining;
+            var emptyProductionBefore = EmptyProductionState(command);
             var result = command.Execute();
             if (command is MoveOnceCommand && escort.Tile != before)
             {
@@ -213,7 +219,9 @@ public class CaptureRallyFullTurnTests
                 failedMove.Armies.Count == 1 && failedMove.Armies[0] == escort && escort.Tile == before &&
                 failedMove.Path != null && failedMove.Path.Count > 1 && failedMove.Path[1] != null &&
                 escort.MovesRemaining < escort.GetEffectiveMovementCost(failedMove.Path[1]);
-            Assert.That(result == ActionState.Succeeded || exhaustedEscortRoute, Is.True,
+            var emptyProductionNoOp = result == ActionState.Failed &&
+                VerifyEmptyProductionFailure(command, emptyProductionBefore);
+            Assert.That(result == ActionState.Succeeded || exhaustedEscortRoute || emptyProductionNoOp, Is.True,
                 $"Unexpected core command failure: {command.GetType().Name} id={command.Id}");
             completed.Add(command); lastId = command.Id;
             if (command is SearchRuinsCommand search && search.Armies.Contains(explorer))
@@ -255,6 +263,52 @@ public class CaptureRallyFullTurnTests
         a.Module == nameof(CaptureModule) && b.Module == nameof(RallyModule) &&
         a.FromX == b.ToX && a.FromY == b.ToY && a.ToX == b.FromX && a.ToY == b.FromY).Count(match => match);
 
+    private JObject EmptyProductionState(Command command)
+    {
+        if (!(command is ReviewProductionCommand) && !(command is RenewProductionCommand)) return null;
+        if (command.Player != player || Game.Current.GetCurrentPlayer() != player) return null;
+        var any = controllers.CityController.TryGetProducedArmies(player, out var produced, out var delivered);
+        Assert.That(produced, Is.Not.Null);
+        Assert.That(delivered, Is.Not.Null);
+        if (any || produced.Count != 0 || delivered.Count != 0) return null;
+        var state = JObject.FromObject(GamePersistance.SnapshotGame(Game.Current));
+        state.Remove("Timestamp");
+        return state;
+    }
+
+    private bool VerifyEmptyProductionFailure(Command command, JObject before)
+    {
+        if (before == null) return false;
+        var review = command as ReviewProductionCommand;
+        var renew = command as RenewProductionCommand;
+        if (review != null)
+        {
+            // This command assigns its result lists only when TryGetProducedArmies returns true.
+            if (review.ArmiesProducedResult != null || review.ArmiesDeliveredResult != null) return false;
+        }
+        else if (renew != null)
+        {
+            if (!verifiedEmptyReviews.Contains(renew.ReviewProductionCommand) ||
+                renew.ReviewProductionCommand.Player != player ||
+                renew.ReviewProductionCommand.Result != ActionState.Failed ||
+                (renew.ArmiesToRenew != null && renew.ArmiesToRenew.Count != 0)) return false;
+        }
+        else return false;
+        var after = EmptyProductionState(command);
+        if (after == null) return false;
+        Assert.That(JToken.DeepEquals(before, after), Is.True,
+            "An empty production review/linked renewal may fail only with unchanged full state and RNG");
+        if (review != null) verifiedEmptyReviews.Add(review);
+        else verifiedEmptyRenewals.Add(command.Id);
+        TestContext.Progress.WriteLine("EMPTY_PRODUCTION_NO_COMPLETION " + JsonConvert.SerializeObject(new {
+            command.Id, Command = command.GetType().Name, Result = command.Result.ToString(),
+            LinkedReviewId = renew?.ReviewProductionCommand.Id,
+            ProducedBefore = 0, DeliveredBefore = 0, ProducedAfter = 0, DeliveredAfter = 0,
+            FullSnapshotUnchangedExcludingTimestamp = true
+        }));
+        return true;
+    }
+
     private void AssertSearchAndDefense()
     {
         Assert.That(completed.OfType<SearchRuinsCommand>().Count(c => c.Armies.Contains(explorer) &&
@@ -275,6 +329,8 @@ public class CaptureRallyFullTurnTests
             HeroMovesAfterEnd = explorer.MovesRemaining, EscortMovesAfterEnd = escort.MovesRemaining,
             EndTurns = completed.OfType<EndTurnCommand>().Count(), Reinforced = reinforced,
             FailedMovesAtExhaustion = completed.OfType<MoveOnceCommand>().Count(c => c.Result == ActionState.Failed),
+            VerifiedEmptyReviewIds = verifiedEmptyReviews.Select(c => c.Id).OrderBy(id => id).ToArray(),
+            VerifiedEmptyRenewalIds = verifiedEmptyRenewals.ToArray(),
             Scope = "Constructed retained core provider; actual search and terminal turn; not native parity" }));
 
     private sealed class Step
