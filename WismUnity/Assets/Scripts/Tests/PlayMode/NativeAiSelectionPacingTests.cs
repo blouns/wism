@@ -21,21 +21,21 @@ using Wism.Client.Modules.Infos;
 // "tick" is one native FixedUpdate call: no private timer field is read. This proves tick
 // counts and ordering only; it does not measure scheduled animation duration or exercise the
 // human LateUpdate path. Baseline-compatible: only APIs present before the change.
-// Baseline symptoms: UnobservedMoveSpendsOneTick and SharedAllowanceBoundsBookkeeping.
+// Baseline symptoms: UnobservedMoveSpendsTwoTicks and SharedAllowanceBoundsBookkeeping.
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
-    public IEnumerator AiPacing_UnobservedMoveSpendsOneTick()
-        => RunAiMovePacing(observe: false, human: false, expectedTicks: 1);
+    public IEnumerator AiPacing_UnobservedMoveSpendsTwoTicks()
+        => RunAiMovePacing(observe: false, human: false, expectedTicks: 2);
 
     // Controls: these hold before and after the change.
     [UnityTest]
-    public IEnumerator AiPacing_ObservedMoveKeepsThreeTicks()
-        => RunAiMovePacing(observe: true, human: false, expectedTicks: 3);
+    public IEnumerator AiPacing_ObservedMoveKeepsFourTicks()
+        => RunAiMovePacing(observe: true, human: false, expectedTicks: 4);
 
     [UnityTest]
     public IEnumerator AiPacing_HumanQueueKeepsOneCommandPerTick()
-        => RunAiMovePacing(observe: true, human: true, expectedTicks: 3);
+        => RunAiMovePacing(observe: true, human: true, expectedTicks: 4);
 
     [UnityTest]
     public IEnumerator AiPacing_ObservedSelectionStaysThroughTheMove()
@@ -51,8 +51,8 @@ public sealed partial class ArmyUiInputTests
             Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }), "The selection is drawn before the move.");
             yield return null;
             unity.FixedUpdate();
-            Assert.That(run.Move.Result, Is.EqualTo(ActionState.Succeeded), "The move runs in the next tick.");
-            Assert.That(run.Army.Tile, Is.SameAs(run.Target));
+            AssertMoveArrivalPending(run);
+            var movesAfterStep = run.Army.MovesRemaining;
             Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.NotStarted), "Observed deselect keeps its own tick.");
             Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }), "Selected at the destination.");
             // Draw the destination as the scene's ArmyManager does; the followed camera targets the moved army.
@@ -67,7 +67,14 @@ public sealed partial class ArmyUiInputTests
                 "The camera target is at the destination before the deselect tick.");
             Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }));
             unity.FixedUpdate();
-            Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.Succeeded), "Deselect runs in its own third tick.");
+            Assert.That(run.Move.Result, Is.EqualTo(ActionState.Succeeded), "The third tick acknowledges arrival.");
+            Assert.That(unity.LastCommandId, Is.EqualTo(run.Move.Id));
+            Assert.That(run.Army.MovesRemaining, Is.EqualTo(movesAfterStep), "Acknowledging arrival spends no moves.");
+            Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.NotStarted));
+            Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }));
+            yield return null;
+            unity.FixedUpdate();
+            Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.Succeeded), "Deselect keeps its own fourth tick.");
             AssertMoveEffects(run);
         }
         finally { RestorePacing(run); }
@@ -82,14 +89,27 @@ public sealed partial class ArmyUiInputTests
         {
             var doTasks = typeof(UnityManager).GetMethod("DoTasks", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(doTasks, Is.Not.Null, "Fixture: the manual step drives UnityManager.DoTasks.");
-            foreach (var command in new Command[] { run.Select, run.Move, run.Deselect })
-            {
-                int before = unity.LastCommandId;
-                doTasks.Invoke(unity, null);
-                Assert.That(unity.LastCommandId, Is.EqualTo(before + 1), "A manual step runs exactly one command.");
-                Assert.That(command.Result, Is.EqualTo(ActionState.Succeeded));
-                yield return null;
-            }
+            doTasks.Invoke(unity, null);
+            Assert.That(unity.LastCommandId, Is.EqualTo(run.Select.Id));
+            Assert.That(run.Select.Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(run.Move.Result, Is.EqualTo(ActionState.NotStarted));
+            Assert.That(run.Army.Tile, Is.SameAs(run.Origin));
+            yield return null;
+            doTasks.Invoke(unity, null);
+            AssertMoveArrivalPending(run);
+            var movesAfterStep = run.Army.MovesRemaining;
+            yield return null;
+            doTasks.Invoke(unity, null);
+            Assert.That(unity.LastCommandId, Is.EqualTo(run.Move.Id), "Only the pending move completes.");
+            Assert.That(run.Move.Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(run.Army.MovesRemaining, Is.EqualTo(movesAfterStep));
+            Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.NotStarted));
+            Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }));
+            yield return null;
+            doTasks.Invoke(unity, null);
+            Assert.That(unity.LastCommandId, Is.EqualTo(run.Deselect.Id));
+            Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.Succeeded));
+            yield return null;
             AssertMoveEffects(run);
         }
         finally { RestorePacing(run); }
@@ -293,17 +313,34 @@ public sealed partial class ArmyUiInputTests
         try
         {
             int ticks = 0;
+            int arrivalPendingTicks = 0;
+            var movesAfterStep = run.Army.MovesRemaining;
             while (unity.LastCommandId < run.Deselect.Id)
             {
                 Assert.That(++ticks, Is.LessThanOrEqualTo(6), "Native queue did not finish.");
                 int before = unity.LastCommandId;
                 unity.FixedUpdate();
-                Assert.That(unity.LastCommandId, Is.GreaterThan(before), "Every tick advances the queue.");
-                if (run.Move.Result == ActionState.NotStarted)
-                    Assert.That(run.Army.Tile, Is.SameAs(run.Origin));
+                if (run.Move.Result == ActionState.InProgress)
+                {
+                    Assert.That(++arrivalPendingTicks, Is.EqualTo(1), "An adjacent move has exactly one pending-arrival tick.");
+                    AssertMoveArrivalPending(run);
+                    movesAfterStep = run.Army.MovesRemaining;
+                }
+                else
+                {
+                    Assert.That(unity.LastCommandId, Is.GreaterThan(before), "Only the pending arrival may leave the queue ID unchanged.");
+                    if (run.Move.Result == ActionState.NotStarted)
+                        Assert.That(run.Army.Tile, Is.SameAs(run.Origin));
+                    else
+                    {
+                        Assert.That(run.Move.Result, Is.EqualTo(ActionState.Succeeded));
+                        Assert.That(run.Army.MovesRemaining, Is.EqualTo(movesAfterStep), "Completion and deselection spend no additional moves.");
+                    }
+                }
                 yield return null;
             }
             // Effects first, so a baseline symptom failure still records the real outcome.
+            Assert.That(arrivalPendingTicks, Is.EqualTo(1));
             AssertMoveEffects(run);
             Assert.That(ticks, Is.EqualTo(expectedTicks),
                 "Ticks for Select, MoveOnce, Deselect (" + (human ? "human" : observe ? "observed AI" : "unobserved AI") + ").");
@@ -365,6 +402,19 @@ public sealed partial class ArmyUiInputTests
                 return next;
         }
         return null;
+    }
+
+    private void AssertMoveArrivalPending(PacingRun run)
+    {
+        Assert.That(run.Select.Result, Is.EqualTo(ActionState.Succeeded));
+        Assert.That(run.Move.Result, Is.EqualTo(ActionState.InProgress));
+        Assert.That(unity.LastCommandId, Is.EqualTo(run.Select.Id), "The movement command still owns the queue head.");
+        Assert.That(run.Army.Tile, Is.SameAs(run.Target), "The physical step has already happened.");
+        Assert.That(run.Army.MovesRemaining, Is.GreaterThan(0).And.LessThan(8));
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { run.Army }));
+        Assert.That(run.Deselect.Result, Is.EqualTo(ActionState.NotStarted), "No later command passes the pending move.");
+        Assert.That(manager.ControllerProvider.CommandController.GetLastCommand().Id, Is.EqualTo(run.Deselect.Id));
+        Assert.That(JToken.DeepEquals(JObject.FromObject(Game.Current.Snapshot())["Random"], run.Random), Is.True);
     }
 
     private void AssertMoveEffects(PacingRun run)
