@@ -34,7 +34,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var args = Environment.GetCommandLineArgs();
         string output = NativeAiOutput(args);
         foreach (var name in new[] { "lean-summary.json", "lean-commands.jsonl", "lean-plans.jsonl",
-            "lean-initial.json.gz", "lean-final.json.gz" })
+            "lean-initial.json.gz", "lean-final.json.gz", "lean-ui-input.json" })
             Assert.That(File.Exists(Path.Combine(output, name)), Is.False, "Fresh admitted lean output only");
         Assert.That(args.Contains("-wism-profile") || args.Contains("-wism-autoplay"), Is.False);
         Assert.That(PlaytestPerformance.Instance, Is.Null);
@@ -46,6 +46,7 @@ public sealed partial class GameSetupPointerMatrixTests
         NativeAiResponsivenessClock clock = null;
         GameObject observerObject = null;
         LeanNativeWork data = null;
+        NativeAiUiAckProbe inputProbe = null;
         bool stopped = false;
         string stopReason = null;
         JObject initial = null, final = null;
@@ -55,7 +56,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var report = new JObject { ["Schema"] = 1, ["Mode"] = "LeanBoundaryAndCommandIdentityOnly",
             ["Status"] = "Incomplete", ["RequestedCompletedEndTurns"] = 3,
             ["WorkLimitMsIncludingSetup"] = 300000,
-            ["InputMetric"] = "None; native UI/render remain active, no physical-input latency claim",
+            ["InputMetric"] = "Scheduled scripted UI deadline to real EventSystem acknowledgment; censored verdict in lean-ui-input.json",
             ["DeepTraceEquivalenceAvailable"] = false, ["NoWarmupDiscarded"] = true };
         try
         {
@@ -143,8 +144,9 @@ public sealed partial class GameSetupPointerMatrixTests
             report["InitialFullOrderedStateAndRngSha256"] = NativeAiHash(initial.ToString(Formatting.None));
             data = new LeanNativeWork(unity);
             data.Install();
+            inputProbe = NativeAiUiAckProbe.ForScene(mouse, unity);
             Assert.That(JToken.DeepEquals(initial, NativeAiWorkState(unity)), Is.True, "Setup observer must not alter state/RNG");
-            var probe = new PerformanceProbe(data.Sample);
+            var probe = new PerformanceProbe(data.Sample, name => { if (name == "ai-plan-total") { data.PlanStartQueries = PerformanceProbe.Current.PathQueries; data.PlanStartNodes = PerformanceProbe.Current.ExpandedNodes; } });
             PerformanceProbe.Current = probe;
             report["SetupIncludingSceneAndInitialIdentityMs"] = entire.Elapsed.TotalMilliseconds;
 
@@ -152,6 +154,7 @@ public sealed partial class GameSetupPointerMatrixTests
                 if (stopped) return;
                 stopped = true; unity.enabled = false; clock.Observe = null;
                 data.Stop();
+                inputProbe.Stop();
                 if (PerformanceProbe.Current == probe) PerformanceProbe.Current = priorProbe;
                 // Exact final boundary snapshot, OUTSIDE all measured work/observer clocks.
                 var snapshotTimer = Stopwatch.StartNew();
@@ -170,13 +173,15 @@ public sealed partial class GameSetupPointerMatrixTests
                 else if (data.Complete) stopReason = "FixedWorkComplete";
                 if (stopReason != null) stop();
             };
-            data.Start(); unity.enabled = true; Time.fixedDeltaTime = .02f; Time.timeScale = 1;
+            data.Start(); inputProbe.Start(); unity.enabled = true; Time.fixedDeltaTime = .02f; Time.timeScale = 1;
             while (!stopped && clock.Error == null)
             {
                 yield return null;
                 if (stopped) break;
                 if (clock.Error != null) { stopReason = "ObserverFailure"; stop(); break; }
                 data.Frame();
+                inputProbe.Frame();
+                if (inputProbe.Error != null) { stopReason = "InputProbeFailure"; stop(); }
                 if (entire.Elapsed.TotalMilliseconds >= 300000) { stopReason = "WallTimeoutCensored"; stop(); }
             }
             if (!stopped) { stopReason = "ObserverFailure"; stop(); }
@@ -184,6 +189,7 @@ public sealed partial class GameSetupPointerMatrixTests
             Assert.That(stopReason, Is.EqualTo("FixedWorkComplete"));
             Assert.That(data.Complete && data.EndTurns == 3 && data.Active == null, Is.True);
             Assert.That(data.Plans.Count, Is.GreaterThan(0));
+            Assert.That(inputProbe.Error, Is.Null);
             Assert.That((int)clientField.GetValue(publisher), Is.Zero, "No client even if later disconnected");
             Assert.That((bool)disposedField.GetValue(publisher), Is.False);
             Assert.That((bool)listeningField.GetValue(publisher), Is.True);
@@ -201,12 +207,29 @@ public sealed partial class GameSetupPointerMatrixTests
             if (unity != null) unity.enabled = false;
             if (clock != null) clock.Observe = null;
             data?.Stop();
+            inputProbe?.Stop();
             try { data?.Restore(); }
             finally
             {
                 PerformanceProbe.Current = priorProbe;
                 Time.timeScale = priorScale; Time.fixedDeltaTime = priorFixed;
                 if (observerObject != null) Object.DestroyImmediate(observerObject);
+                inputProbe?.Dispose();
+            }
+            if (inputProbe != null)
+            {
+                var inputReport = inputProbe.Report();
+                NativeAiWriteNew(Path.Combine(output, "lean-ui-input.json"),
+                    Encoding.UTF8.GetBytes(inputReport.ToString(Formatting.None)));
+                // Acceptance uses only the censored verdict; never a completed-only p95.
+                report["ScriptedInputVerdict"] = inputReport["Verdict"];
+                report["ScriptedInputVerdictReason"] = inputReport["VerdictReason"];
+                report["ScriptedInputDue"] = inputReport["Due"];
+                report["ScriptedInputAcknowledged"] = inputReport["Acknowledged"];
+                report["ScriptedInputPendingQueued"] = inputReport["PendingQueued"];
+                report["ScriptedInputNeverQueued"] = inputReport["NeverQueued"];
+                report["ScriptedInputCensoredDeadlineP95Ms"] = inputReport["CensoredDeadlineP95Ms"];
+                report["ScriptedInputObservedModeFrames"] = inputReport["ObservedModeFrames"];
             }
             report["StopReason"] = stopReason ?? "SetupOrObserverFailure";
             report["FinalSnapshotMsExcludedFromWork"] = boundarySnapshotMs;
@@ -248,11 +271,13 @@ public sealed partial class GameSetupPointerMatrixTests
     private sealed class LeanNativeWork
     {
         private readonly UnityManager unity;
+        private readonly NativeLeanTerminalLedger terminalLedger;
         private readonly FieldInfo processors;
         private List<ICommandProcessor> original, wrapped;
         private readonly Stopwatch work = new Stopwatch();
         private readonly List<JObject> commands = new List<JObject>();
         public readonly List<JObject> Plans = new List<JObject>();
+        public long PlanStartQueries, PlanStartNodes;
         private readonly Dictionary<Type, string> typeNames = new Dictionary<Type, string>();
         private long observerTicks, attempts, frames, over250;
         private double priorFrameMs, maxFrameMs, partialFrameMs;
@@ -270,6 +295,7 @@ public sealed partial class GameSetupPointerMatrixTests
         public LeanNativeWork(UnityManager unity)
         {
             this.unity = unity; lastId = unity.LastCommandId;
+            terminalLedger = new NativeLeanTerminalLedger(lastId);
             processors = typeof(UnityManager).GetField("commandProcessors", BindingFlags.Instance | BindingFlags.NonPublic);
             if (processors == null) throw new InvalidOperationException("Native processor API changed");
         }
@@ -318,6 +344,7 @@ public sealed partial class GameSetupPointerMatrixTests
                 var player = Game.Current.GetCurrentPlayer();
                 var row = new JObject { ["Ordinal"] = Plans.Count + 1, ["BeforeCommandId"] = unity.LastCommandId,
                     ["Clan"] = player.Clan.ShortName, ["Turn"] = player.Turn, ["WholePlanDurationMs"] = sample.DurationMs.Value };
+                row["PathQueries"] = PerformanceProbe.Current.PathQueries - PlanStartQueries; row["ExpandedNodes"] = PerformanceProbe.Current.ExpandedNodes - PlanStartNodes;
                 planBytes += Encoding.UTF8.GetByteCount(row.ToString(Formatting.None)) + 1;
                 if (planBytes > 128 * 1024) throw new IOException("LeanPlanQuotaCensored");
                 Plans.Add(row);
@@ -337,6 +364,7 @@ public sealed partial class GameSetupPointerMatrixTests
             {
                 if (halted) throw new InvalidOperationException("Native command after frozen boundary");
                 if (Active != null && !ReferenceEquals(Active, command)) throw new InvalidOperationException("Overlapping native commands");
+                terminalLedger.Begin(command.Id);
                 if (Active == null)
                 {
                     Active = command; actorTurn = command.Player?.Turn ?? -1;
@@ -351,8 +379,7 @@ public sealed partial class GameSetupPointerMatrixTests
             long start = Stopwatch.GetTimestamp();
             try
             {
-                if (result == ActionState.InProgress || result == ActionState.NotStarted) return;
-                if (result != ActionState.Succeeded && result != ActionState.Failed) throw new InvalidOperationException("Unknown native result");
+                if (!terminalLedger.ObserveResult(command.Id, result)) return;
                 var row = new JObject { ["Ordinal"] = commands.Count + 1, ["CommandId"] = command.Id,
                     ["Type"] = TypeName(command), ["Clan"] = command.Player?.Clan.ShortName, ["ActorTurnBefore"] = actorTurn,
                     ["NativeResult"] = result.ToString(), ["CoreResult"] = command.Result.ToString() };
@@ -365,7 +392,11 @@ public sealed partial class GameSetupPointerMatrixTests
                     else if (command.Result != ActionState.Succeeded || command.Player == null || command.Player.Turn != actorTurn + 1 ||
                         Game.Current.Players.IndexOf(Game.Current.GetCurrentPlayer()) == actorIndex || Game.Current.GameState != GameState.StartingTurn)
                         throw new InvalidOperationException("EndTurn transition mismatch");
-                    else EndTurns++;
+                    else
+                    {
+                        EndTurns++;
+                        if (EndTurns == 3) terminalLedger.Seal();
+                    }
                 }
                 lastTerminal = command; lastResult = result; Active = null;
             }
@@ -381,12 +412,10 @@ public sealed partial class GameSetupPointerMatrixTests
                 if (planningSubscopeThisTick && totalsThisTick != 1) throw new InvalidOperationException("Missing whole-plan total");
                 totalsThisTick = 0;
                 planningSubscopeThisTick = false;
-                if (unity.LastCommandId != lastId)
-                {
-                    if (unity.LastCommandId != lastId + 1 || lastTerminal == null || lastTerminal.Id != unity.LastCommandId || Active != null)
-                        throw new InvalidOperationException("Unobserved/nonterminal native command advance");
-                    lastId = unity.LastCommandId;
-                }
+                terminalLedger.ValidateWatermark(unity.LastCommandId, Active?.Id);
+                if (commands.Count != terminalLedger.TerminalCount)
+                    throw new InvalidOperationException("Terminal ledger/row count mismatch");
+                lastId = unity.LastCommandId;
                 if (EndTurns != 3) return;
                 if (!(lastTerminal is EndTurnCommand) || lastResult != ActionState.Succeeded || Active != null || Game.Current.GameState != GameState.StartingTurn)
                     throw new InvalidOperationException("Wrong completed-work boundary");
@@ -442,5 +471,153 @@ public sealed partial class GameSetupPointerMatrixTests
                 return result;
             }
         }
+    }
+}
+
+// Test-only contiguous prefix ledger; each terminal result still has its full row above.
+internal sealed class NativeLeanTerminalLedger
+{
+    private int terminalId;
+    private int? activeId;
+    private bool sealedBoundary;
+    internal int TerminalCount { get; private set; }
+
+    internal NativeLeanTerminalLedger(int initialWatermark) => terminalId = initialWatermark;
+
+    internal void Begin(int id)
+    {
+        if (sealedBoundary) throw new InvalidOperationException("Native command after completed-work boundary");
+        if (id != checked(terminalId + 1) || (activeId.HasValue && activeId.Value != id))
+            throw new InvalidOperationException("Missing, duplicate or overlapping native command");
+        activeId = id;
+    }
+
+    internal bool ObserveResult(int id, ActionState result)
+    {
+        if (sealedBoundary || activeId != id || id != checked(terminalId + 1))
+            throw new InvalidOperationException("Unbegun or duplicate native result");
+        if (result == ActionState.NotStarted || result == ActionState.InProgress) return false;
+        if (result != ActionState.Succeeded && result != ActionState.Failed)
+            throw new InvalidOperationException("Unknown native result");
+        terminalId = id;
+        activeId = null;
+        TerminalCount++;
+        return true;
+    }
+
+    internal void ValidateWatermark(int managerWatermark, int? observedActiveId)
+    {
+        if (managerWatermark != terminalId || observedActiveId != activeId ||
+            (activeId.HasValue && activeId.Value != checked(terminalId + 1)))
+            throw new InvalidOperationException("Unobserved/nonterminal native command advance");
+    }
+
+    internal void Seal()
+    {
+        if (activeId.HasValue) throw new InvalidOperationException("Active command at completed-work boundary");
+        sealedBoundary = true;
+    }
+}
+
+// Pure observer controls: no scene, provider, game state or command execution.
+public sealed class NativeLeanTerminalLedgerTests
+{
+    [Test]
+    public void BatchRecordsEveryTerminalOnce()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        for (int id = 11; id <= 14; id++)
+        {
+            ledger.Begin(id);
+            Assert.That(ledger.ObserveResult(id, id == 12 ? ActionState.Failed : ActionState.Succeeded), Is.True);
+        }
+        Assert.That(ledger.TerminalCount, Is.EqualTo(4));
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(14, null));
+    }
+
+    [Test]
+    public void MissingCommandIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(11, null));
+        Assert.That(ledger.TerminalCount, Is.Zero);
+    }
+
+    [Test]
+    public void DuplicateTerminalIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        Assert.Throws<InvalidOperationException>(() => ledger.ObserveResult(11, ActionState.Succeeded));
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(11));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ActiveNextAfterBatchCanContinueWithoutDuplicateRow()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        for (int id = 11; id <= 14; id++)
+        {
+            ledger.Begin(id);
+            Assert.That(ledger.ObserveResult(id, ActionState.Succeeded), Is.True);
+        }
+        ledger.Begin(15);
+        Assert.That(ledger.ObserveResult(15, ActionState.InProgress), Is.False);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(14, 15));
+        ledger.Begin(15);
+        Assert.That(ledger.ObserveResult(15, ActionState.InProgress), Is.False);
+        Assert.That(ledger.TerminalCount, Is.EqualTo(4));
+        Assert.That(ledger.ObserveResult(15, ActionState.Succeeded), Is.True);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(15, null));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(5));
+    }
+
+    [TestCase(10)]
+    [TestCase(12)]
+    public void IncorrectManagerWatermarkIsRejected(int watermark)
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(watermark, null));
+    }
+
+    [TestCase(ActionState.NotStarted)]
+    [TestCase(ActionState.InProgress)]
+    public void NonterminalCannotAdvanceWatermark(ActionState result)
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, result), Is.False);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(10, 11));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(11, 11));
+        Assert.That(ledger.TerminalCount, Is.Zero);
+    }
+
+    [Test]
+    public void IncorrectActiveIdentityIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(10, null));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(10, 12));
+    }
+
+    [Test]
+    public void CompletedBoundaryRejectsExtraWorkAndCannotSealActiveCommand()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.Throws<InvalidOperationException>(() => ledger.Seal());
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        ledger.Seal();
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(11, null));
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ObserveResult(12, ActionState.Succeeded));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(1));
     }
 }

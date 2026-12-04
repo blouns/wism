@@ -321,11 +321,12 @@ namespace Wism.Client.Core
                     var tileWithArmies = this.nextArmyQueue[0];
                     this.nextArmyQueue.RemoveAt(0);
                     if (tileWithArmies == null || this.quitArmySet.Contains(tileWithArmies)) continue;
-                    var eligible = tileWithArmies.GetAllArmies().Where(army =>
+                    var stack = tileWithArmies.GetAllArmies().Where(army =>
                         !army.IsDead && army.Tile == tileWithArmies &&
-                        army.Player == this.GetCurrentPlayer() && !army.IsDefending && army.MovesRemaining > 0).ToList();
-                    if (eligible.Count == 0) continue;
-                    this.SelectArmies(eligible);
+                        army.Player == this.GetCurrentPlayer()).ToList();
+                    // Next cycles whole stacks; only explicit manual selection may split them.
+                    if (stack.Count == 0 || stack.Any(army => army.IsDefending || army.MovesRemaining <= 0)) continue;
+                    this.SelectArmies(stack);
                     return true;
                 }
                 // Movement or capture can invalidate every remaining cached tile.

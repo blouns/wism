@@ -243,6 +243,13 @@ namespace Assets.Scripts.Managers
                 return;
             }
 
+            var unavailableReason = RuinsSearchEligibility.UnavailableReason(armies, location);
+            if (unavailableReason != null)
+            {
+                NotifyUser(unavailableReason);
+                return;
+            }
+
             Command command;
             switch (location.Kind)
             {
@@ -351,20 +358,8 @@ namespace Assets.Scripts.Managers
             if (HasPendingLoad) throw new System.IO.InvalidDataException("Another saved game is still loading.");
             var unityGame = UnityUtilities.GameObjectHardFind("UnityManager")
                 .GetComponent<UnityManager>();
-            if (snapshot?.WismGameEntity?.World == null || snapshot.CameraPosition == null ||
-                snapshot.CameraPosition.Length != 3 ||
-                Array.Exists(snapshot.CameraPosition, value => float.IsNaN(value) || float.IsInfinity(value)))
-                throw new System.IO.InvalidDataException("The saved game is incomplete or has invalid camera data.");
-            var savedSelection = snapshot.ModKitSelection ?? snapshot.WismGameEntity?.ModKitSelection;
-            if (savedSelection != null && !Wism.Client.Modules.Profiles.ModKitSelectionService.VerifySavedSelection(
-                UnityModKitSelection.PluginModRoot, savedSelection, UnityModKitSelection.ResolveWismVersion()).IsLoadable)
-                throw new Wism.Client.Data.SaveCompatibilityException(
-                    "This save requires different world or mod content. Restore the matching content before loading; the save has not been changed.");
-            var savedWorld = snapshot.WismGameEntity?.World?.Name ?? snapshot.WorldName;
-            var explicitScene = savedSelection == null ? null : UnityModKitSelection.Inspect(
-                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, UnityModKitSelection.PluginModRoot).unityScene;
-            var savedScene = UnityWorldSceneCatalog.Resolve(savedWorld, explicitScene);
-            if (savedScene == null) throw new System.IO.InvalidDataException("The saved world's scene is not included in this build.");
+            // Every refusal happens here, before any mod, world, game, settings or scene mutation.
+            var savedScene = PreflightLoadSnapshot(snapshot, out var savedWorld, out var savedSelection, out var loadSelection);
             var sceneName = System.IO.Path.GetFileNameWithoutExtension(savedScene);
             if (!string.Equals(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, sceneName, StringComparison.OrdinalIgnoreCase))
             {
@@ -372,14 +367,16 @@ namespace Assets.Scripts.Managers
                 try
                 {
                     if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
-                    else UnityModKitSelection.ApplySavedSelection(unityGame, savedSelection, UnityModKitSelection.PluginModRoot);
+                    else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, UnityModKitSelection.PluginModRoot);
                     Wism.Client.Factories.GameFactory.ValidateLoad(snapshot.WismGameEntity);
                 }
                 catch (Exception error)
                 {
-                    throw new System.IO.InvalidDataException("The saved campaign could not be reconstructed. Your current game has not been changed.", error);
+                    // Globals were already replaced; restoration is best effort, so the owner halts.
+                    preparation.Restore(this);
+                    throw new LoadMutationFailedException("The saved campaign could not be reconstructed.", error);
                 }
-                finally { preparation.Restore(this); }
+                preparation.Restore(this);
 
                 // Carry the checked snapshot, not a filename that may change during transition.
                 UnityManager.SetNewGameSettings(new Assets.Scripts.UnityGame.Persistance.Entities.UnityNewGameEntity
@@ -394,7 +391,7 @@ namespace Assets.Scripts.Managers
             try
             {
                 if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
-                else UnityModKitSelection.ApplySavedSelection(unityGame, savedSelection, UnityModKitSelection.PluginModRoot);
+                else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, UnityModKitSelection.PluginModRoot);
                 this.pendingLoads.Add(command, pending);
                 this.commandController.AddCommand(command);
             }
@@ -402,16 +399,101 @@ namespace Assets.Scripts.Managers
             {
                 this.pendingLoads.Remove(command);
                 pending.Restore(this);
-                throw new System.IO.InvalidDataException("The saved game's mod selection could not be applied.", error);
+                throw new LoadMutationFailedException("The saved game's mod selection could not be applied.", error);
             }
+        }
+
+        /// <summary>
+        /// A load failed after mod, world or game globals were changed. The prior game may be only
+        /// partially restored, so callers outside initial setup must halt rather than keep playing.
+        /// Errors before mutation (read and preflight) are plain IO, data or compatibility exceptions.
+        /// Deliberately not an IO/data exception, so generic safe-refusal catches never absorb it.
+        /// </summary>
+        internal sealed class LoadMutationFailedException : Exception
+        {
+            internal LoadMutationFailedException(string message, Exception inner) : base(message, inner) { }
+        }
+
+        /// <summary>
+        /// Read-only load preflight shared by normal and recovery loads. Changes no mod, world, game,
+        /// persistence or Unity global. Returns the build scene (as resolved by UnityWorldSceneCatalog)
+        /// that must host the save. Throws SaveCompatibilityException or InvalidDataException to refuse.
+        /// </summary>
+        internal static string PreflightLoadSnapshot(UnityGameEntity snapshot)
+        {
+            return PreflightLoadSnapshot(snapshot, out _, out _, out _);
+        }
+
+        private static string PreflightLoadSnapshot(UnityGameEntity snapshot, out string savedWorld,
+            out ModKitSelectionEntity savedSelection, out ModKitSelectionEntity loadSelection)
+        {
+            if (snapshot?.WismGameEntity?.World == null || snapshot.CameraPosition == null ||
+                snapshot.CameraPosition.Length != 3 ||
+                Array.Exists(snapshot.CameraPosition, value => float.IsNaN(value) || float.IsInfinity(value)))
+                throw new System.IO.InvalidDataException("The saved game is incomplete or has invalid camera data.");
+            // The core world name is required; an absent envelope name falls back to it, a conflicting one is refused.
+            savedWorld = SavedWorldIdentity.Resolve(snapshot.WorldName, snapshot.WismGameEntity.World.Name);
+            savedSelection = snapshot.ModKitSelection ?? snapshot.WismGameEntity.ModKitSelection;
+            loadSelection = savedSelection;
+            if (!SupportedSaveCompatibility.SelectionsAgree(snapshot.ModKitSelection, snapshot.WismGameEntity.ModKitSelection) ||
+                (savedSelection != null && !string.Equals(savedSelection.World, savedWorld, StringComparison.Ordinal)))
+                throw new Wism.Client.Data.SaveCompatibilityException("The saved game's content selections disagree.");
+            SupportedSaveCompatibility.ValidateSiteLinks(snapshot.WismGameEntity.World);
+            if (savedSelection != null)
+            {
+                var compatibility = Wism.Client.Modules.Profiles.ModKitSelectionService.VerifySavedSelection(
+                    UnityModKitSelection.PluginModRoot, savedSelection, UnityModKitSelection.ResolveWismVersion());
+                if (!compatibility.IsLoadable)
+                {
+                    if (!SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(
+                        compatibility, savedSelection, snapshot.WismGameEntity.World))
+                        throw new Wism.Client.Data.SaveCompatibilityException(
+                            "This save requires different world or mod content. Restore the matching content before loading; the save has not been changed.");
+                    // Apply the verified installed context without rewriting the snapshot's provenance or coordinates.
+                    loadSelection = compatibility.Selection;
+                }
+            }
+            var explicitScene = savedSelection == null ? null : UnityModKitSelection.Inspect(
+                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, UnityModKitSelection.PluginModRoot).unityScene;
+            var savedScene = UnityWorldSceneCatalog.Resolve(savedWorld, explicitScene);
+            if (savedScene == null) throw new System.IO.InvalidDataException("The saved world's scene is not included in this build.");
+            return savedScene;
         }
 
         internal void CompletePendingLoad(LoadGameCommand command, ActionState result)
         {
             if (!this.pendingLoads.TryGetValue(command, out var pending)) return;
             this.pendingLoads.Remove(command);
-            if (result == ActionState.Succeeded) PersistanceManager.SetLastSnapshot(pending.Snapshot);
+            if (result == ActionState.Succeeded)
+            {
+                try
+                {
+                    AlignLocationMarkersToWorld();
+                }
+                catch (Exception error)
+                {
+                    // Core state is already replaced: deny saves and let the execution owner fault.
+                    PersistanceManager.SaveAuthorization.Fault();
+                    throw new InvalidOperationException(
+                        "The loaded world's site markers could not be aligned. Saving is disabled until the game is recovered.", error);
+                }
+                PersistanceManager.SetLastSnapshot(pending.Snapshot);
+            }
             else pending.Restore(this);
+        }
+
+        private void AlignLocationMarkersToWorld()
+        {
+            var container = UnityUtilities.GameObjectHardFind("Locations");
+            var alignment = container.GetComponent<Assets.Scripts.UnityGame.Persistance.LoadedLocationMarkers>();
+            if (alignment == null)
+                alignment = container.AddComponent<Assets.Scripts.UnityGame.Persistance.LoadedLocationMarkers>();
+            var tilemap = GetUnityManager().WorldTilemap;
+            alignment.Align(World.Current.GetLocations().Select(site => new LocationEntity
+            {
+                LocationShortName = site.ShortName, X = site.X, Y = site.Y
+            }).ToArray(), (x, y) => tilemap.ConvertGameToUnityVector(x, y),
+                position => tilemap.ConvertUnityToGameVector(position));
         }
 
         private sealed class PendingLoad
@@ -472,7 +554,29 @@ namespace Assets.Scripts.Managers
         {
             var unityGame = UnityUtilities.GameObjectHardFind("UnityManager")
                 .GetComponent<UnityManager>();
+            if (unityGame.IsExecutionHalted)
+                throw new InvalidOperationException("Saving is disabled while execution is halted.");
             PersistanceManager.Save(filename, saveGameName, unityGame);
+        }
+
+        /// <summary>
+        /// Recovery from a halted context. Always reloads the scene, even when it is the active one,
+        /// so the restored game gets fresh managers and an empty command queue.
+        /// </summary>
+        internal void BeginRecoveryLoad(UnityGameEntity snapshot)
+        {
+            var unityGame = GetUnityManager();
+            if (!unityGame.IsExecutionHalted)
+                throw new InvalidOperationException("Recovery load is only available after execution halts.");
+            var savedScene = PreflightLoadSnapshot(snapshot);
+            UnityManager.SetNewGameSettings(new Assets.Scripts.UnityGame.Persistance.Entities.UnityNewGameEntity
+            {
+                IsNewGame = false,
+                InteractiveUI = unityGame.InteractiveUI,
+                WorldName = SavedWorldIdentity.Resolve(snapshot.WorldName, snapshot.WismGameEntity.World.Name),
+                PreparedLoadSnapshot = snapshot
+            });
+            UnityEngine.SceneManagement.SceneManager.LoadScene(savedScene);
         }
 
         private void NotifyUser(string message, params object[] args)

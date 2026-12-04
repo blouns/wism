@@ -165,16 +165,16 @@ public class NextArmyQueueRegressionTests
     }
 
     [Test]
-    public void Next_MountedStackKeepsExistingPerArmyEligibilityWithoutRefillingMoves()
+    public void Next_MountedStackWithExhaustedRiderIsSkipped_ManualTravelRemainsAvailable()
     {
         var hero = player.HireHero(World.Current.Map[2, 2]);
         var carrier = Add(2, 2, "Griffins");
         hero.MovesRemaining = 0;
         carrier.MovesRemaining = 2;
         Queue(World.Current.Map[3, 2]);
-        Assert.That(Game.Current.SelectNextArmy(), Is.True);
-        Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { carrier }),
-            "Next retains its existing per-army filter; manual mounted travel is a separate contract.");
+        Assert.That(Game.Current.SelectNextArmy(), Is.False);
+        Assert.That(Game.Current.ArmiesSelected(), Is.False,
+            "Automatic Next must not detach the carrier from an exhausted rider.");
         Assert.That(hero.MovesRemaining, Is.Zero);
         Assert.That(carrier.MovesRemaining, Is.EqualTo(2));
         Game.Current.DeselectArmies();
@@ -183,6 +183,65 @@ public class NextArmyQueueRegressionTests
             new List<Army> { hero, carrier }, World.Current.Map[2, 3]);
         Assert.That(applicable, Is.EqualTo(new[] { carrier }));
         Assert.That(hero.MovesRemaining, Is.Zero);
+    }
+
+    [TestCase("Defend", false)]
+    [TestCase("Exhausted", false)]
+    [TestCase("Quit", false)]
+    [TestCase("Defend", true)]
+    [TestCase("Exhausted", true)]
+    [TestCase("Quit", true)]
+    public void Next_MixedIneligibleStackIsSkippedForAnotherWholeStack(string state, bool staleQueue)
+    {
+        var blocked = Add(2, 2);
+        var movable = Add(2, 2);
+        var first = Add(3, 2);
+        var second = Add(3, 2);
+        if (state == "Quit")
+        {
+            Game.Current.SelectArmies(new List<Army> { blocked });
+            Game.Current.QuitSelectedArmies();
+        }
+        else if (state == "Defend") blocked.Defend();
+        else blocked.MovesRemaining = 0;
+        var before = new[] { blocked.MovesRemaining, movable.MovesRemaining, first.MovesRemaining, second.MovesRemaining };
+        Queue(staleQueue ? new[] { blocked.Tile, first.Tile } : new Tile[0]);
+
+        Assert.That(Game.Current.SelectNextArmy(), Is.True);
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(new[] { first, second }));
+        Assert.That(blocked.Tile.GetAllArmies(), Is.EquivalentTo(new[] { blocked, movable }));
+        Assert.That(new[] { blocked.MovesRemaining, movable.MovesRemaining, first.MovesRemaining, second.MovesRemaining },
+            Is.EqualTo(before));
+
+        // A deliberate split is still allowed, including when it clears the tile's Quit marker.
+        Game.Current.DeselectArmies();
+        Game.Current.SelectArmies(new List<Army> { movable });
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { movable }));
+        Assert.That(blocked.Tile, Is.SameAs(movable.Tile));
+    }
+
+    [TestCase("Defend")]
+    [TestCase("Exhausted")]
+    [TestCase("Quit")]
+    public void Next_OnlyMixedIneligibleStackTerminatesWithoutSelectingSubset(string state)
+    {
+        var blocked = Add(2, 2);
+        var movable = Add(2, 2);
+        if (state == "Quit")
+        {
+            Game.Current.SelectArmies(new List<Army> { blocked });
+            Game.Current.QuitSelectedArmies();
+        }
+        else if (state == "Defend") blocked.Defend();
+        else blocked.MovesRemaining = 0;
+        Queue(blocked.Tile);
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            Assert.That(Game.Current.SelectNextArmy(), Is.False);
+            Assert.That(Game.Current.ArmiesSelected(), Is.False);
+        }
+        Assert.That(blocked.Tile.GetAllArmies(), Is.EquivalentTo(new[] { blocked, movable }));
     }
 
     [TestCase(GameState.MovingArmy)]

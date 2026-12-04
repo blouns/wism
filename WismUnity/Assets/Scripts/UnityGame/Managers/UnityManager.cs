@@ -18,12 +18,14 @@ using Wism.Client.Api.Telemetry;
 using Wism.Client.CommandProcessors; // Updated
 using Wism.Client.Commands;
 using Wism.Client.Commands.Armies;
+using Wism.Client.Commands.Games;
 using Wism.Client.Commands.Players;
 using Wism.Client.Controllers; // Updated
 using Wism.Client.Core;
 using Wism.Client.Core.Telemetry;
 using Wism.Client.MapObjects;
 using Wism.Client.Pathing;
+using Wism.Client.Persistence;
 using Wism.Companion.Shared.Events;
 using IWismLogger = Wism.Client.Common.IWismLogger;
 
@@ -99,6 +101,24 @@ namespace Assets.Scripts.Managers
         private const float AiGenerationRetryDelaySeconds = 0.05f;
         private const double SlowAiGenerationWarningMs = 250d;
 
+        // Recovery: this manager is the sole execution owner that attests save integrity.
+        private RecoverySavePolicy.ExecutionEpoch currentEpoch;
+        private RecoverySavePolicy.ExecutionEpoch pendingRebuild;
+        private RecoverySavePolicy.ExecutionEpoch attestedEpoch;
+        private Command executingCommand;
+        private bool recoveringFromFault;
+        private bool humanStartupPending;
+        private bool restoredTurnPending;
+        // The turn-1 production panel issues orders, so it opens only after the checkpoint resolves.
+        private Player pendingStartupProductionPlayer;
+        private RecoveryPanel recoveryPanel;
+        private static RecoverySavePolicy SaveAuthorization => PersistanceManager.SaveAuthorization;
+        public bool IsExecutionHalted { get; private set; }
+        public string FaultDiagnosticId { get; private set; }
+        public string FaultSummary { get; private set; }
+        public bool AwaitingTurnCheckpoint => this.humanStartupPending || this.restoredTurnPending;
+        public bool HasPendingContextRebuild => this.pendingRebuild != null;
+
         public List<Army> CurrentAttackers { get; set; }
         public List<Army> CurrentDefenders { get; set; }
 
@@ -136,6 +156,8 @@ namespace Assets.Scripts.Managers
                 !Enum.IsDefined(typeof(AiDifficultyTier), difficulty)) return false;
             var player = Game.Current.Players.FirstOrDefault(value => value.Clan.ShortName == clanName && !value.IsDead);
             if (player == null) return false;
+            // Persisted control choices are state: invalidate any save permit first.
+            if (!TryBeginTransitionOutsideQueue()) return false;
             if (player.IsHuman == human && player.AiDifficulty == difficulty)
                 this.pendingPlayerControls.Remove(clanName);
             else
@@ -186,7 +208,14 @@ namespace Assets.Scripts.Managers
 
         public void Start()
         {
-            Initialize(gameSettings);
+            try
+            {
+                Initialize(gameSettings);
+            }
+            catch (Exception error)
+            {
+                FaultExecution(error, "Initialize");
+            }
         }
 
         public static void SetNewGameSettings(UnityNewGameEntity settings)
@@ -238,6 +267,12 @@ namespace Assets.Scripts.Managers
             this.repaintCityTilesAfterNewGame = gameSettings.IsNewGame;
             this.AwaitingInitialLoad = !gameSettings.IsNewGame;
 
+            // A fault survives scene loads in the static policy; only a completed rebuild clears it.
+            // A recovery load must succeed to clear it; a fresh new game replaces all state.
+            this.recoveringFromFault = SaveAuthorization.IsFaulted && this.AwaitingInitialLoad;
+            this.pendingRebuild = this.currentEpoch = SaveAuthorization.BeginContextRebuild();
+            this.attestedEpoch = null;
+
             IntializeWismApi();            
             InitializeCommandProcessors();
             InitializeUI();
@@ -263,13 +298,25 @@ namespace Assets.Scripts.Managers
                     if (preparedSnapshot != null) this.GameManager.LoadPreparedGame(preparedSnapshot);
                     else this.GameManager.LoadGame(filename);
                 }
-                catch (Exception error) when (error is System.IO.IOException || error is System.IO.InvalidDataException || error is UnauthorizedAccessException ||
-                    error is Newtonsoft.Json.JsonException)
+                catch (GameManager.LoadMutationFailedException error) when (!this.recoveringFromFault)
+                {
+                    // Initial setup has no live game to protect, so the picker may retry (v2 routing).
+                    Debug.LogWarning("Initial load failed after mutation: " + error);
+                    this.InputManager.HandleSaveLoadPicker(false);
+                    NotifyUser("Could not load the game. Choose another save or cancel to return to setup.");
+                }
+                catch (Exception error) when (!this.recoveringFromFault && (error is System.IO.IOException || error is System.IO.InvalidDataException || error is UnauthorizedAccessException ||
+                    error is Newtonsoft.Json.JsonException))
                 {
                     Debug.LogWarning("Initial load failed: " + error);
                     this.InputManager.HandleSaveLoadPicker(false);
                     NotifyUser(error is Wism.Client.Data.SaveCompatibilityException ? error.Message :
                         "Could not load the game. Choose another save or cancel to return to setup.");
+                }
+                catch (Exception error)
+                {
+                    // Recovery loads, and unexpected failures, stay halted behind the recovery panel.
+                    FaultExecution(error, "InitialLoad");
                 }
             }
         }
@@ -535,7 +582,7 @@ namespace Assets.Scripts.Managers
                 this.minimapParentSize = parent.rect.size;
             }
 
-            if (this.ExecutionMode != ExecutionMode.Running ||
+            if (this.ExecutionMode != ExecutionMode.Running || this.IsExecutionHalted ||
                 this.inputManager == null || this.inputManager.InputMode != InputMode.Game ||
                 !Game.IsInitialized() || Game.Current.GetCurrentPlayer()?.IsHuman != true)
                 return;
@@ -543,20 +590,27 @@ namespace Assets.Scripts.Managers
             // Complete only front-of-queue selection work before rendering.
             // Two commands allow a deselect/select pair, never skipping a game action.
             bool changed = false;
-            for (int i = 0; i < 2; i++)
+            try
             {
-                if (Game.Current.GameState != GameState.Ready && Game.Current.GameState != GameState.SelectedArmy)
-                    break;
-                int next = this.LastCommandId + 1;
-                if (!this.provider.CommandController.CommandExists(next)) break;
-                var command = this.provider.CommandController.GetCommand(next);
-                if (!(command is SelectArmyCommand || command is DeselectArmyCommand || command is SelectNextArmyCommand))
-                    break;
-                DoTasks();
-                if (this.LastCommandId < next) break;
-                changed = true;
+                for (int i = 0; i < 2; i++)
+                {
+                    if (Game.Current.GameState != GameState.Ready && Game.Current.GameState != GameState.SelectedArmy)
+                        break;
+                    int next = this.LastCommandId + 1;
+                    if (!this.provider.CommandController.CommandExists(next)) break;
+                    var command = this.provider.CommandController.GetCommand(next);
+                    if (!(command is SelectArmyCommand || command is DeselectArmyCommand || command is SelectNextArmyCommand))
+                        break;
+                    DoTasks();
+                    if (this.LastCommandId < next) break;
+                    changed = true;
+                }
+                if (changed && !this.IsExecutionHalted) Draw();
             }
-            if (changed) Draw();
+            catch (Exception error)
+            {
+                FaultExecution(error, "LateUpdate");
+            }
         }
 
         private Game presentedCompletedGame;
@@ -583,6 +637,20 @@ namespace Assets.Scripts.Managers
 
         public void FixedUpdate()
         {
+            // A halted context never re-executes the failed command or floods the log.
+            if (this.IsExecutionHalted) return;
+            try
+            {
+                FixedUpdateCore();
+            }
+            catch (Exception ex)
+            {
+                FaultExecution(ex, "FixedUpdate:" + this.ExecutionMode);
+            }
+        }
+
+        private void FixedUpdateCore()
+        {
             // A viewer can join while the human is idle, a menu is open, or play has ended.
             // Only the game thread may read the live world; socket threads merely request it.
             if (this.isInitialized && !this.AwaitingInitialLoad && this.ExecutionMode == ExecutionMode.Running
@@ -596,12 +664,12 @@ namespace Assets.Scripts.Managers
                 if (this.isInitialized) DoTasks();
                 return;
             }
-            try
             {
                 switch (this.ExecutionMode)
                 {
                     // Bootstrap game
                     case ExecutionMode.Bootstrap:
+                        CompleteNewGameRebuildIfReady();
                         DoTasks();
                         ConfigureWorldCameras();
                         RepaintCityTilesAfterNewGameIfReady();
@@ -635,6 +703,7 @@ namespace Assets.Scripts.Managers
                         this.CampaignPresentation?.PresentPendingOffer();
                         if (Game.Current.GameState != GameState.GameOver)
                             this.armyManager.CleanupArmies();
+                        TryCommitHumanTurnCheckpoint();
                         break;
 
                     case ExecutionMode.NotStarted:
@@ -642,12 +711,6 @@ namespace Assets.Scripts.Managers
                         // Do nothing
                         break;
                 }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogException(ex);
-                this.DebugManager.LogInformation(ex.Message);
-                throw;
             }
         }
 
@@ -809,6 +872,8 @@ namespace Assets.Scripts.Managers
                 return;
             }
 
+            // Turn order is persisted state mutated outside the queue.
+            BeginTransitionOutsideQueue();
             SetCurrentPlayerIndex(firstAiIndex);
             this.InputManager.SetInputMode(InputMode.AITurn);
             LogInformation(
@@ -868,6 +933,7 @@ namespace Assets.Scripts.Managers
         private void DoTasks()
         {
             ActionState result = ActionState.NotStarted;            
+            if (this.IsExecutionHalted) return;
 
             int nextCommand = this.LastCommandId + 1;
             if (!this.provider.CommandController.CommandExists(nextCommand))
@@ -878,12 +944,21 @@ namespace Assets.Scripts.Managers
 
             // Retrieve next command
             var command = this.provider.CommandController.GetCommand(nextCommand);
+            // Every queue step changes persisted state (at least LastCommandId): drop any permit first.
+            bool isLoad = command is LoadGameCommand;
+            if (!isLoad) BeginQueueTransition();
             if (!command.CanExecuteInCurrentState)
             {
                 PlaytestPerformance.Instance?.CommandResult(command, ActionState.Failed, 0, true);
                 // Do not invoke a processor: it can have side effects before Execute.
                 this.LastCommandId = command.Id;
                 return;
+            }
+            // A load replaces the whole context: it is a rebuild, not an ordinary transition.
+            if (isLoad && this.pendingRebuild == null)
+            {
+                this.pendingRebuild = this.currentEpoch = SaveAuthorization.BeginContextRebuild();
+                this.attestedEpoch = null;
             }
             this.DebugManager.LogInformation($"{command}");
             //LogPlayerKind(command);
@@ -894,8 +969,10 @@ namespace Assets.Scripts.Managers
                 if (processor.CanExecute(command))
                 {
                     var commandTimer = System.Diagnostics.Stopwatch.StartNew();
+                    this.executingCommand = command;
                     if (PlaytestPerformance.Instance == null) result = processor.Execute(command);
                     else PlaytestPerformance.Instance.Measure(command.GetType().Name, () => result = processor.Execute(command));
+                    this.executingCommand = null;
                     commandTimer.Stop();
                     PlaytestPerformance.Instance?.CommandResult(command, result, commandTimer.Elapsed.TotalMilliseconds);
                     this.logger.LogInformation("Command duration: " + commandTimer.Elapsed.TotalMilliseconds + "ms");
@@ -924,6 +1001,9 @@ namespace Assets.Scripts.Managers
                     // Do not advance command ID
                     break;
             }
+
+            if (result == ActionState.Succeeded || result == ActionState.Failed)
+                ObserveCommittedCommand(command, result);
         }
 
         /// <summary>
@@ -949,6 +1029,271 @@ namespace Assets.Scripts.Managers
                 }
             }
         }
+
+        #region Recovery and save authorization
+
+        // A new game owns no load: its rebuild completes once bootstrap begins on the fresh world.
+        private void CompleteNewGameRebuildIfReady()
+        {
+            if (this.pendingRebuild == null || this.IsExecutionHalted || !this.isInitialized ||
+                this.AwaitingInitialLoad || this.recoveringFromFault ||
+                (this.GameManager != null && this.GameManager.HasPendingLoad))
+                return;
+            SaveAuthorization.CompleteContextRebuild(this.pendingRebuild);
+            this.pendingRebuild = null;
+        }
+
+        private void BeginQueueTransition()
+        {
+            CompleteNewGameRebuildIfReady();
+            this.currentEpoch = SaveAuthorization.BeginTransition(this.currentEpoch);
+        }
+
+        private void BeginTransitionOutsideQueue()
+        {
+            if (this.IsExecutionHalted) throw new InvalidOperationException("Execution is halted.");
+            BeginQueueTransition();
+        }
+
+        private bool TryBeginTransitionOutsideQueue()
+        {
+            if (this.IsExecutionHalted) return false;
+            try
+            {
+                BeginQueueTransition();
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private void ObserveCommittedCommand(Command command, ActionState result)
+        {
+            if (command is LoadGameCommand)
+            {
+                if (result == ActionState.Succeeded)
+                {
+                    SaveAuthorization.CompleteContextRebuild(this.pendingRebuild);
+                    this.currentEpoch = this.pendingRebuild;
+                    this.pendingRebuild = null;
+                    this.attestedEpoch = null;
+                    this.recoveringFromFault = false;
+                    this.humanStartupPending = false;
+                    this.restoredTurnPending = true;
+                    this.pendingStartupProductionPlayer = null;
+                }
+                // The setup picker may retry an initial load; the rebuild stays pending meanwhile.
+                else if (!this.AwaitingInitialLoad || this.recoveringFromFault)
+                {
+                    FaultExecution(new InvalidOperationException("The saved game could not be loaded: " +
+                        ((LoadGameCommand)command).FailureReason), "LoadGameCommand", command);
+                }
+                return;
+            }
+
+            if (result == ActionState.Succeeded && command is StartTurnCommand startTurn &&
+                startTurn.Player != null && startTurn.Player.IsHuman && !startTurn.Player.IsDead)
+            {
+                this.humanStartupPending = true;
+                this.restoredTurnPending = false;
+            }
+        }
+
+        /// <summary>
+        /// True only when every startup step and dialog has committed and the human may give
+        /// the next order. An empty queue alone is not sufficient.
+        /// </summary>
+        internal bool IsAtCommittedHumanIdle(out Player human)
+        {
+            human = null;
+            if (this.IsExecutionHalted || this.ExecutionMode != ExecutionMode.Running || this.AwaitingInitialLoad ||
+                this.pendingRebuild != null || !Game.IsInitialized() || this.GameManager.HasPendingLoad)
+                return false;
+            var state = Game.Current.GameState;
+            if (state != GameState.Ready && state != GameState.SelectedArmy) return false;
+            var player = Game.Current.GetCurrentPlayer();
+            if (player == null || !player.IsHuman || player.IsDead || player.Clan == null) return false;
+            // An InProgress command (dialog, announcement, hold) leaves LastCommandId behind the queue.
+            if ((this.provider.CommandController.GetLastCommand()?.Id ?? 0) != this.LastCommandId) return false;
+            if (this.InputManager == null || this.InputManager.InputMode != InputMode.Game || this.InputManager.EndTurnPending)
+                return false;
+            if ((this.GameMenu != null && this.GameMenu.IsOpen) ||
+                (this.CampaignPresentation != null && this.CampaignPresentation.IsOpen))
+                return false;
+            if (this.productionPanel != null && this.productionPanel.activeInHierarchy) return false;
+            human = player;
+            return true;
+        }
+
+        private void TryCommitHumanTurnCheckpoint()
+        {
+            if (this.IsExecutionHalted) return;
+            CompleteNewGameRebuildIfReady();
+            if (Game.IsInitialized() && Game.Current.GetCurrentPlayer()?.IsHuman != true)
+            {
+                // Checkpoints belong to human turns only.
+                this.humanStartupPending = false;
+                this.restoredTurnPending = false;
+                this.pendingStartupProductionPlayer = null;
+            }
+            if (!IsAtCommittedHumanIdle(out var human)) return;
+            if (!ReferenceEquals(this.attestedEpoch, this.currentEpoch))
+            {
+                SaveAuthorization.AttestCommittedHumanIdle(this.currentEpoch, human.Clan.ShortName);
+                this.attestedEpoch = this.currentEpoch;
+            }
+
+            // Input stays gated until this attempt finishes: the checkpoint is committed (or visibly
+            // failed with the prior autosave bytes retained) before the first player order.
+            try
+            {
+                if (this.restoredTurnPending) PersistanceManager.SuppressRestoredHumanTurn();
+                else if (this.humanStartupPending) PersistanceManager.SaveHumanTurnStart(this);
+            }
+            catch (Exception error) when (IsRecoverableAutosaveFailure(error))
+            {
+                Debug.LogWarning("Turn-start autosave failed: " + error);
+                NotifyUser(this.restoredTurnPending
+                    ? "Autosave marker failed. Check disk space and write access; play continues."
+                    : "Autosave failed. Check disk space and write access; play continues.");
+            }
+            // Unexpected exceptions propagate to FixedUpdate and fault; the latch clears both flags.
+            this.restoredTurnPending = false;
+            this.humanStartupPending = false;
+            OpenDeferredStartupProductionPanel();
+        }
+
+        private void OpenDeferredStartupProductionPanel()
+        {
+            var player = this.pendingStartupProductionPlayer;
+            this.pendingStartupProductionPlayer = null;
+            if (player == null || this.IsExecutionHalted || !Game.IsInitialized()) return;
+            if (!ReferenceEquals(Game.Current.GetCurrentPlayer(), player) || !player.IsHuman || player.IsDead ||
+                player.Capitol == null)
+                return;
+            SetProductionMode(ProductionMode.CitySelected);
+            ShowProductionManagementPanel(player);
+        }
+
+        // Storage-side failures only: AtomicSaveStore replaces bytes after a complete write, so the
+        // prior autosave survives these. Everything else is an invariant violation.
+        internal static bool IsRecoverableAutosaveFailure(Exception error) =>
+            error is System.IO.IOException || error is UnauthorizedAccessException ||
+            error is System.IO.InvalidDataException || error is Newtonsoft.Json.JsonException;
+
+        public bool HasCurrentSavePermit()
+        {
+            if (this.IsExecutionHalted || SaveAuthorization.IsFaulted) return false;
+            try
+            {
+                SaveAuthorization.GetCurrentPermit();
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The single fault latch. Stops all queue execution in this context, revokes save
+        /// authorization, and shows the recovery panel. Never rethrows and never retries.
+        /// </summary>
+        internal void FaultExecution(Exception error, string phase, Command command = null)
+        {
+            if (this.IsExecutionHalted) return;
+            this.IsExecutionHalted = true;
+            SaveAuthorization.Fault();
+            command = command ?? this.executingCommand;
+            this.executingCommand = null;
+            this.pendingRebuild = null;
+            this.attestedEpoch = null;
+            this.humanStartupPending = false;
+            this.restoredTurnPending = false;
+            this.pendingStartupProductionPlayer = null;
+            this.FaultDiagnosticId = Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
+            var commandText = command == null ? "none" : $"{command.Id}:{command.GetType().Name}";
+            this.FaultSummary = $"[{this.FaultDiagnosticId}] {phase}; command {commandText}; " +
+                $"{error?.GetType().Name}: {error?.Message}";
+            Debug.LogError("WISM execution halted " + this.FaultSummary + Environment.NewLine + error);
+            RecoveryStep(() => this.DebugManager?.LogInformation("Execution halted " + this.FaultSummary));
+            RecoveryStep(() => this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement());
+            RecoveryStep(() => this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation());
+            RecoveryStep(() => this.GameMenu?.ResetForGame());
+            RecoveryStep(() => { if (this.SaveLoadPicker != null) this.SaveLoadPicker.Clear(); });
+            RecoveryStep(() => this.InputManager?.SetInputMode(InputMode.UI));
+            RecoveryStep(() => EnsureRecoveryPanel().Show());
+        }
+
+        private static void RecoveryStep(Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning("Recovery presentation step failed: " + error.Message);
+            }
+        }
+
+        internal RecoveryPanel EnsureRecoveryPanel()
+        {
+            if (this.recoveryPanel == null)
+            {
+                this.recoveryPanel = GetComponent<RecoveryPanel>();
+                if (this.recoveryPanel == null) this.recoveryPanel = gameObject.AddComponent<RecoveryPanel>();
+                this.recoveryPanel.Initialize(this);
+            }
+            return this.recoveryPanel;
+        }
+
+        /// <summary>Recovery load from a manual slot (1-based). Never touches the failed queue.</summary>
+        public bool RecoverFromSaveSlot(int slot)
+        {
+            if (slot < 1 || slot > SaveLoadPickerSlotCount) return false;
+            var path = System.IO.Path.Combine(PersistanceManager.SaveDirectory, string.Format(RecoverySlotFormat, slot));
+            return Recover(() => PersistanceManager.ReadEntities(path, this), "slot " + slot);
+        }
+
+        public bool RecoverFromAutosave(bool previous)
+        {
+            return Recover(() => PersistanceManager.ReadAutosaveEntities(previous, this),
+                previous ? "previous checkpoint" : "latest autosave");
+        }
+
+        public const int SaveLoadPickerSlotCount = 8;
+        private const string RecoverySlotFormat = "WISM{0}.SAV";
+
+        private bool Recover(Func<UnityGameEntity> read, string source)
+        {
+            try
+            {
+                // Read and preflight before any global change: a refused load leaves the fault intact.
+                this.GameManager.BeginRecoveryLoad(read());
+                return true;
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is System.IO.InvalidDataException ||
+                error is UnauthorizedAccessException || error is Newtonsoft.Json.JsonException ||
+                error is InvalidOperationException || error is ArgumentException)
+            {
+                Debug.LogWarning($"Recovery load from {source} failed: {error}");
+                RecoveryStep(() => EnsureRecoveryPanel().SetStatus($"Could not load {source}: {error.Message}"));
+                return false;
+            }
+        }
+
+        public void ExitFromRecovery()
+        {
+            // Exit never saves; the menu's injectable seam keeps tests from quitting the player.
+            var exit = this.GameMenu != null ? this.GameMenu.ApplicationExit : null;
+            if (exit != null) exit();
+            else Application.Quit();
+        }
+
+        #endregion
 
         private void QueueStartTurnAfterEndTurnIfNeeded()
         {
@@ -1025,6 +1370,13 @@ namespace Assets.Scripts.Managers
 
         internal void ShowProductionManagementPanel(Player player)
         {
+            if (this.AwaitingTurnCheckpoint && this.executingCommand is RenewProductionCommand)
+            {
+                // Turn-1 startup request: no production order before the turn-start checkpoint.
+                this.pendingStartupProductionPlayer = player;
+                return;
+            }
+
             this.productionPanel.GetComponent<CityProduction>()
                             .InitializeManagement(this, player);
             this.productionPanel.SetActive(true);

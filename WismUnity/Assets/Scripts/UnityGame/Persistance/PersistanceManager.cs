@@ -3,10 +3,10 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using System;
 using System.IO;
-using System.Text;
 using UnityEngine;
 using Wism.Client.Core;
 using Wism.Client.Data;
+using Wism.Client.Persistence;
 
 namespace Assets.Scripts.Managers
 {
@@ -14,15 +14,28 @@ namespace Assets.Scripts.Managers
     {
         private static UnityGameEntity snapshot;
         private static string saveDirectory;
+        private static HumanTurnAutosave autosave;
+        private static readonly AtomicSaveStore store = new AtomicSaveStore();
+
+        public static RecoverySavePolicy SaveAuthorization { get; } = new RecoverySavePolicy();
 
         public static string SaveDirectory
         {
             get => saveDirectory ?? Application.persistentDataPath;
-            set => saveDirectory = string.IsNullOrWhiteSpace(value) ? null : Path.GetFullPath(value);
+            set
+            {
+                var next = string.IsNullOrWhiteSpace(value) ? null : Path.GetFullPath(value);
+                if (!string.Equals(saveDirectory, next, StringComparison.Ordinal))
+                {
+                    saveDirectory = next;
+                    autosave = null;
+                }
+            }
         }
 
         public static void Save(string filename, string saveGameName, UnityManager unityGame)
         {
+            var permit = SaveAuthorization.GetCurrentPermit();
             if (string.IsNullOrWhiteSpace(filename))
             {
                 throw new ArgumentException($"'{nameof(filename)}' cannot be null or whitespace", nameof(filename));
@@ -33,6 +46,60 @@ namespace Assets.Scripts.Managers
                 throw new ArgumentException($"'{nameof(saveGameName)}' cannot be null or whitespace", nameof(saveGameName));
             }
 
+            if (filename.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 ||
+                filename != filename.TrimEnd('.', ' ') ||
+                Path.GetFileName(filename) != filename || Path.IsPathRooted(filename) ||
+                string.Equals(filename, HumanTurnAutosave.Filename, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Manual saves require a non-reserved filename in the save directory.", nameof(filename));
+
+            RequireLivingHuman(permit);
+            string path = Path.Combine(SaveDirectory, filename);
+            new AuthorizedSaveStore(SaveAuthorization, store).Save(permit, path,
+                () => SerializeSnapshot(saveGameName, unityGame));
+            Debug.Log($"Saved game successfully to '{path}'.");
+        }
+
+        // The execution owner calls this after all human-turn startup work and
+        // dialogs commit, immediately before enabling the first player order.
+        public static bool SaveHumanTurnStart(UnityManager unityGame)
+        {
+            var permit = SaveAuthorization.GetCurrentPermit();
+            var player = RequireLivingHuman(permit);
+            return GetAutosave().SaveAtHumanTurnStart(permit, player.Turn, true,
+                () => SerializeSnapshot($"Turn start: {permit.HumanId}, turn {player.Turn}", unityGame));
+        }
+
+        // A restored turn is not a new startup, even when it came from autosave.
+        public static void SuppressRestoredHumanTurn()
+        {
+            var permit = SaveAuthorization.GetCurrentPermit();
+            var player = RequireLivingHuman(permit);
+            GetAutosave().SuppressRestoredTurn(permit, player.Turn);
+        }
+
+        public static UnityGameEntity ReadAutosaveEntities(bool previous, UnityManager unityGame)
+        {
+            return DeserializeEntities(GetAutosave().ReadGeneration(previous).SnapshotJson, unityGame);
+        }
+
+        private static HumanTurnAutosave GetAutosave()
+        {
+            return autosave ?? (autosave = new HumanTurnAutosave(SaveDirectory, SaveAuthorization, store));
+        }
+
+        private static Player RequireLivingHuman(RecoverySavePolicy.SavePermit permit)
+        {
+            SaveAuthorization.Require(permit);
+            if (!Game.IsInitialized()) throw new InvalidOperationException("No campaign is initialized.");
+            var player = Game.Current.GetCurrentPlayer();
+            if (!player.IsHuman || player.IsDead || player.Clan == null ||
+                !string.Equals(player.Clan.ShortName, permit.HumanId, StringComparison.Ordinal))
+                throw new InvalidOperationException("Safe Save requires the attested living human player.");
+            return player;
+        }
+
+        private static string SerializeSnapshot(string saveGameName, UnityManager unityGame)
+        {
             // Persist Unity game state
             var snapshot = new UnityGameEntity(saveGameName, unityGame);
             snapshot.SaveFormat = SaveFileFormat.CreateMetadata(Application.version);
@@ -40,37 +107,12 @@ namespace Assets.Scripts.Managers
             // Persist WISM game state
             snapshot.WismGameEntity = Game.Current.Snapshot();
             snapshot.WismGameEntity.ModKitSelection = snapshot.ModKitSelection;
+            // The live core world is the validated identity; the presentation name only fills a legacy gap.
+            snapshot.WorldName = SavedWorldIdentity.ForResave(snapshot.WismGameEntity.World.Name, snapshot.WorldName);
             snapshot.WismGameEntity.World.Name = snapshot.WorldName;
 
-            // Write to disk
-            Directory.CreateDirectory(SaveDirectory);
-            string path = Path.Combine(SaveDirectory, filename);
             var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver() };
-            var json = JsonConvert.SerializeObject(snapshot, settings);
-            // Keep the previous save intact until a complete sibling file is durable.
-            var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-                {
-                    writer.Write(json);
-                    writer.Flush();
-                    stream.Flush(true);
-                }
-
-                if (File.Exists(path)) File.Replace(temporaryPath, path, null);
-                else File.Move(temporaryPath, path);
-            }
-            finally
-            {
-                // Cleanup must not hide a storage error or fall back to truncating the old save.
-                try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-
-            Debug.Log($"Saved game successfully to '{path}'.");
+            return JsonConvert.SerializeObject(snapshot, settings);
         }
 
         /// <summary>
@@ -89,7 +131,8 @@ namespace Assets.Scripts.Managers
             unityGame.SoundEnabled = snapshot.SoundEnabled;
             unityGame.RestorePendingPlayerControls(snapshot.PendingPlayerControls);
             unityGame.ObserveAiMovement = snapshot.ObserveAiMovement;
-            unityGame.GetComponent<UnityGameFactory>().WorldName = snapshot.WorldName;
+            unityGame.GetComponent<UnityGameFactory>().WorldName =
+                SavedWorldIdentity.Resolve(snapshot.WorldName, snapshot.WismGameEntity?.World?.Name);
         }
 
         public static UnityGameEntity LoadEntities(string path, UnityManager unityGame)
@@ -117,7 +160,12 @@ namespace Assets.Scripts.Managers
             }
 
             var json = File.ReadAllText(path);
+            return DeserializeEntities(json, unityGame);
+        }
 
+        private static UnityGameEntity DeserializeEntities(string json, UnityManager unityGame)
+        {
+            if (unityGame is null) throw new ArgumentNullException(nameof(unityGame));
             var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver() };
             var document = SaveFileFormat.Read(json);
             var result = document.ToObject<UnityGameEntity>(JsonSerializer.Create(settings));

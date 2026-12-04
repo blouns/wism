@@ -61,7 +61,13 @@ namespace Assets.Scripts.UI
         private bool canIssueGameplay;
         private readonly Dictionary<GameplayAction, Button> gameplayButtons = new Dictionary<GameplayAction, Button>();
         private readonly Dictionary<GameplayAction, string> gameplayLabels = new Dictionary<GameplayAction, string>();
+        private const float SaveReattestTimeoutSeconds = 2f;
+        private const string SaveUnavailableMessage = "Save unavailable right now. Finish the current action, then try again.";
+        private bool savePending;
+        private float saveDeadline;
+        private int saveRequestCommandId;
 
+        public bool IsSaveDeferred => savePending;
         public bool IsOpen => shield != null && shield.activeSelf;
         public bool IsConfirmingExit => confirmation != null && confirmation.activeSelf;
         public bool IsConfirmingDisband => disbandConfirmation != null && disbandConfirmation.activeSelf;
@@ -198,6 +204,7 @@ namespace Assets.Scripts.UI
         private void Update()
         {
             if (openButton == null) return;
+            if (savePending) ServicePendingSave();
             openButton.interactable = IsOpen || CanOpen;
             reportsButton.interactable = IsOpen || CanOpen;
             viewButton.interactable = IsOpen || CanOpen;
@@ -220,6 +227,7 @@ namespace Assets.Scripts.UI
         public void Open()
         {
             if (IsOpen || !CanOpen) return;
+            if (savePending) CancelPendingSave();
             previousMode = manager.InputManager.InputMode;
             previousSelection = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             saveButton.interactable = loadButton.interactable = CanPersist;
@@ -310,6 +318,7 @@ namespace Assets.Scripts.UI
         public void ResetForGame()
         {
             if (PlayerControls != null) PlayerControls.gameObject.SetActive(false);
+            savePending = false;
             exitRequested = false;
             if (shield != null) shield.SetActive(false);
             if (confirmation != null) confirmation.SetActive(false);
@@ -340,7 +349,59 @@ namespace Assets.Scripts.UI
         {
             if (!IsOpen || IsConfirmingExit || IsConfirmingDisband || !CanPersist) return;
             Close();
-            manager.HandleSaveLoadPicker(saving);
+            if (saving) RequestSave();
+            else manager.HandleSaveLoadPicker(false);
+        }
+
+        /// <summary>
+        /// Shared Save entry for the menu and the keyboard shortcut. A just-applied transition
+        /// (e.g. Player Control) revokes the permit, and an open picker blocks reattestation, so
+        /// at committed idle this waits for the real fixed-tick checkpoint before opening the picker.
+        /// Otherwise it opens the picker exactly as before; the picker's Save still requires the permit.
+        /// </summary>
+        public void RequestSave()
+        {
+            if (savePending) return;
+            if (!manager.HasCurrentSavePermit() && manager.IsAtCommittedHumanIdle(out _))
+            {
+                savePending = true;
+                saveDeadline = Time.unscaledTime + SaveReattestTimeoutSeconds;
+                saveRequestCommandId = LastQueuedCommandId;
+                manager.InputManager.SkipInput();
+                manager.NotifyUser("Preparing to save...");
+                return;
+            }
+            manager.HandleSaveLoadPicker(true);
+        }
+
+        private int LastQueuedCommandId =>
+            manager.GameManager.ControllerProvider.CommandController.GetLastCommand()?.Id ?? 0;
+
+        private void ServicePendingSave()
+        {
+            var input = manager.InputManager;
+            // Cancellation is decided before the permit: a permit regained after intervening work or
+            // after expiry must not bypass the request's declared cancellation.
+            if (IsOpen || input.InputMode != InputMode.Game || manager.IsExecutionHalted || !CanPersist ||
+                Time.unscaledTime > saveDeadline || LastQueuedCommandId != saveRequestCommandId ||
+                !manager.IsAtCommittedHumanIdle(out _))
+            {
+                CancelPendingSave();
+                return;
+            }
+            if (manager.HasCurrentSavePermit())
+            {
+                savePending = false;
+                manager.HandleSaveLoadPicker(true);
+                return;
+            }
+            input.SkipInput();
+        }
+
+        private void CancelPendingSave()
+        {
+            savePending = false;
+            manager.NotifyUser(SaveUnavailableMessage);
         }
 
         public void OpenView()

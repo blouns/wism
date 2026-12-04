@@ -43,6 +43,7 @@ public sealed partial class ArmyUiInputTests : IPrebuildSetup, IPostBuildCleanup
     [UnitySetUp]
     public IEnumerator StartWorld()
     {
+        PersistanceManager.SaveDirectory = PlayModeSaveIsolation.ActiveRootOrThrow();
         Game.Unload();
         UnityModKitRuntimeSelection.Clear();
         ModFactory.ModPath = GameManager.DefaultModPath;
@@ -98,6 +99,10 @@ public sealed partial class ArmyUiInputTests : IPrebuildSetup, IPostBuildCleanup
         yield return WaitFor(() => Screen.width == 1280 && Screen.height == 720);
         Canvas.ForceUpdateCanvases();
         yield return null;
+        // Startup still has queued production tasks after hero recruitment returns to Game mode.
+        yield return SavePermitTestWait.Until(unity, "Input fixture startup checkpoint");
+        yield return WaitFor(() => input.CanAcceptGameplayInput,
+            () => SavePermitTestWait.Describe(unity));
     }
 
     [UnityTearDown]
@@ -113,6 +118,8 @@ public sealed partial class ArmyUiInputTests : IPrebuildSetup, IPostBuildCleanup
         if (scene.IsValid() && scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
         UnityManager.SetNewGameSettings(null);
         Game.Unload();
+        // A failed nested IEnumerator may not execute its own finally in the Unity test runner.
+        PersistanceManager.SaveDirectory = PlayModeSaveIsolation.ActiveRootOrThrow();
     }
 
     [UnityTest]

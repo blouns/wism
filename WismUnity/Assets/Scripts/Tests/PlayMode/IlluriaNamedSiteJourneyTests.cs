@@ -21,7 +21,7 @@ using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 
-public sealed class IlluriaNamedSiteJourneyTests
+public sealed partial class IlluriaNamedSiteJourneyTests
 {
     private sealed class Site
     {
@@ -140,6 +140,7 @@ public sealed class IlluriaNamedSiteJourneyTests
         try
         {
             PersistanceManager.SaveDirectory=directory;
+            yield return SavePermitTestWait.Until(unity,"Fresh Illuria fixture save");
             PersistanceManager.Save("fresh.sav","Corrected fresh Illuria",unity);
             var wrapper=JObject.Parse(File.ReadAllText(Path.Combine(directory,"fresh.sav")));
             wrapper["ModKitSelection"]=null; wrapper["WismGameEntity"]["ModKitSelection"]=null;
@@ -167,6 +168,8 @@ public sealed class IlluriaNamedSiteJourneyTests
             typeof(GameManager).GetMethod("LoadGame",BindingFlags.Instance|BindingFlags.NonPublic)
                 .Invoke(manager,new object[]{path});
             yield return Until(()=>!ReferenceEquals(previousGame,Game.Current) && QueueEmpty() && input.InputMode==InputMode.Game);
+            // The load rebuilt the context; save only after the native checkpoint re-attests.
+            yield return SavePermitTestWait.Until(unity,"Retained layout save after load");
             PersistanceManager.Save("after.sav","Loaded retained layout",unity);
             var after=(JObject)JObject.Parse(File.ReadAllText(Path.Combine(directory,"after.sav")))["WismGameEntity"];
             var expected=(JObject)core.DeepClone();

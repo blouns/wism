@@ -90,16 +90,15 @@ public sealed partial class ArmyUiInputTests
         yield return new WaitForLastCommand(manager.ControllerProvider);
         var oldDirectory = PersistanceManager.SaveDirectory;
         var oldSnapshot = PersistanceManager.GetLastSnapshot();
-        var args = System.Environment.GetCommandLineArgs();
-        int option = System.Array.IndexOf(args, "-wism-profile-output");
-        var root = option >= 0 && option + 1 < args.Length ? args[option + 1] : Application.temporaryCachePath;
-        var directory = Path.Combine(root, "control-save-" + System.Guid.NewGuid().ToString("N"));
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("control-save");
         var path = Path.Combine(directory, "controls.json");
         try
         {
             var player = Game.Current.GetCurrentPlayer();
             Assert.That(unity.QueuePlayerControl(player.Clan.ShortName, false, AiDifficultyTier.Warlord), Is.True);
             PersistanceManager.SaveDirectory = directory;
+            // Queuing a control change is a real transition; Save is legal only after the next fixed-tick reattestation.
+            yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Pending control save permit; " + SavePermitDiagnostic());
             PersistanceManager.Save("controls.json", "Pending control", unity);
             var valid = File.ReadAllText(path);
             Assert.That(unity.QueuePlayerControl(player.Clan.ShortName, true, player.AiDifficulty), Is.True);
@@ -131,8 +130,235 @@ public sealed partial class ArmyUiInputTests
             PersistanceManager.SaveDirectory = oldDirectory;
             typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Invoke(null, new object[] { oldSnapshot });
-            if (File.Exists(path)) File.Delete(path);
-            if (Directory.Exists(directory)) Directory.Delete(directory);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerControls_MenuApplyThenSaveWaitsForRealReattestation()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Initial save permit; " + SavePermitDiagnostic());
+        var player = Game.Current.GetCurrentPlayer();
+        var oldDirectory = PersistanceManager.SaveDirectory;
+        var oldSnapshot = PersistanceManager.GetLastSnapshot();
+        bool interactive = unity.InteractiveUI;
+        float oldScale = Time.timeScale;
+        // Test-owned evidence stays under the isolated root for runner accounting and retention.
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("control-menu-save");
+        var path = Path.Combine(directory, "WISM1.SAV");
+        System.Func<string> notification = () => GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text;
+        try
+        {
+            unity.InteractiveUI = true;
+            PersistanceManager.SaveDirectory = directory;
+            // Freeze fixed ticks so the menu Apply -> Save sequence cannot be rescued by an incidental reattestation.
+            Time.timeScale = 0;
+            yield return Click(MenuPoint("OpenGameMenu"));
+            yield return Click(MenuPoint("PlayerControl"));
+            var dropdown = unity.GameMenu.PlayerControls.GetComponentsInChildren<Dropdown>()
+                .Single(value => value.name == "Control" + player.Clan.ShortName);
+            dropdown.value = 4;
+            yield return Click(MenuPoint("ApplyControls"));
+            Assert.That(unity.GameMenu.IsOpen, Is.False);
+            Assert.That(unity.HasCurrentSavePermit(), Is.False, "Queuing a control change must revoke the save permit.");
+            var expected = unity.GetPendingPlayerControls().Single();
+            Assert.That(expected.IsHuman, Is.False);
+            Assert.That((int)expected.AiDifficulty.Value, Is.EqualTo(3));
+
+            yield return Click(MenuPoint("OpenGameMenu"));
+            Assert.That(MenuButton("SaveGame").interactable, Is.True);
+            yield return Click(MenuPoint("SaveGame"));
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.True, SavePermitDiagnostic());
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
+            Assert.That(notification(), Does.StartWith("Preparing to save"));
+            Assert.That(Directory.GetFiles(directory), Is.Empty);
+
+            // Without a real reattestation the request is visibly refused, never saved and never left hanging.
+            float deadline = Time.realtimeSinceStartup + 4f;
+            while (unity.GameMenu.IsSaveDeferred && Time.realtimeSinceStartup < deadline)
+            {
+                Assert.That(input.InputMode, Is.Not.EqualTo(InputMode.SaveGamePicker));
+                yield return null;
+            }
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.False, "Deferred save must expire. " + SavePermitDiagnostic());
+            Assert.That(unity.HasCurrentSavePermit(), Is.False);
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
+            Assert.That(notification(), Does.StartWith("Save unavailable right now."));
+            Assert.That(Directory.GetFiles(directory), Is.Empty);
+
+            yield return Click(MenuPoint("OpenGameMenu"));
+            yield return Click(MenuPoint("SaveGame"));
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.True, SavePermitDiagnostic());
+            Time.timeScale = oldScale > 0 ? oldScale : 1;
+            yield return WaitFor(() => input.InputMode == InputMode.SaveGamePicker && unity.SaveLoadPicker.IsInitialized(),
+                () => "Deferred save picker; " + SavePermitDiagnostic());
+            Assert.That(unity.HasCurrentSavePermit(), Is.True, "The picker opens only after real reattestation.");
+            var picker = unity.SaveLoadPicker;
+            yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
+            picker.transform.Find("Filename1").GetComponent<InputField>().text = "Pending control menu save";
+            yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save"));
+            yield return WaitFor(() => File.Exists(path) && input.InputMode == InputMode.Game,
+                () => $"Menu save file={File.Exists(path)}; picker={picker.OkCancelResult}; notice={notification()}; " + SavePermitDiagnostic());
+            Assert.That(File.ReadAllText(path), Does.Contain("Pending control menu save"));
+            var saved = PersistanceManager.LoadEntities(path, unity).PendingPlayerControls.Single();
+            Assert.That(saved.ClanName, Is.EqualTo(expected.ClanName));
+            Assert.That(saved.IsHuman, Is.False);
+            Assert.That(saved.AiDifficulty, Is.EqualTo(expected.AiDifficulty));
+            Assert.That(player.IsHuman, Is.True, "Saving a pending choice must not interrupt this turn.");
+        }
+        finally
+        {
+            Time.timeScale = oldScale;
+            unity.InteractiveUI = interactive;
+            PersistanceManager.SaveDirectory = oldDirectory;
+            typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { oldSnapshot });
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerControls_ApplyThenSaveShortcutWaitsForRealReattestation()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Initial save permit; " + SavePermitDiagnostic());
+        var player = Game.Current.GetCurrentPlayer();
+        var oldDirectory = PersistanceManager.SaveDirectory;
+        bool interactive = unity.InteractiveUI;
+        float oldScale = Time.timeScale;
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("control-shortcut-save");
+        try
+        {
+            unity.InteractiveUI = true;
+            PersistanceManager.SaveDirectory = directory;
+            // Control: with a current permit the shortcut entry opens the picker immediately, as before.
+            unity.GameMenu.RequestSave();
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.False);
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.SaveGamePicker));
+            yield return WaitFor(() => unity.SaveLoadPicker.IsInitialized(), () => "Immediate picker; " + SavePermitDiagnostic());
+            unity.SaveLoadPicker.Cancel();
+            yield return WaitFor(() => input.InputMode == InputMode.Game, () => "Picker cancel; " + SavePermitDiagnostic());
+            yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Permit after cancel; " + SavePermitDiagnostic());
+
+            Time.timeScale = 0;
+            yield return Click(MenuPoint("OpenGameMenu"));
+            yield return Click(MenuPoint("PlayerControl"));
+            unity.GameMenu.PlayerControls.GetComponentsInChildren<Dropdown>()
+                .Single(value => value.name == "Control" + player.Clan.ShortName).value = 4;
+            yield return Click(MenuPoint("ApplyControls"));
+            Assert.That(unity.HasCurrentSavePermit(), Is.False, "Queuing a control change must revoke the save permit.");
+
+            // Ctrl+S routes through InputManager.RequestSave -> WismGameMenu.RequestSave (legacy Input cannot be simulated).
+            unity.GameMenu.RequestSave();
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.True, SavePermitDiagnostic());
+            for (int frame = 0; frame < 5; frame++)
+            {
+                Assert.That(input.InputMode, Is.Not.EqualTo(InputMode.SaveGamePicker), "No picker before reattestation.");
+                yield return null;
+            }
+            unity.GameMenu.RequestSave();
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.True, "A repeated shortcut keeps the single pending request.");
+            Time.timeScale = oldScale > 0 ? oldScale : 1;
+            yield return WaitFor(() => input.InputMode == InputMode.SaveGamePicker && unity.SaveLoadPicker.IsInitialized(),
+                () => "Deferred shortcut picker; " + SavePermitDiagnostic());
+            Assert.That(unity.HasCurrentSavePermit(), Is.True, "The picker opens only after real reattestation.");
+            Assert.That(unity.GameMenu.IsSaveDeferred, Is.False);
+            unity.SaveLoadPicker.Cancel();
+            yield return WaitFor(() => input.InputMode == InputMode.Game, () => "Deferred picker cancel; " + SavePermitDiagnostic());
+            Assert.That(Directory.GetFiles(directory), Is.Empty, "Cancelling the picker writes nothing.");
+            Assert.That(player.IsHuman, Is.True, "A pending control choice must not interrupt this turn.");
+        }
+        finally
+        {
+            Time.timeScale = oldScale;
+            if (input.InputMode == InputMode.SaveGamePicker && unity.SaveLoadPicker.IsInitialized()) unity.SaveLoadPicker.Cancel();
+            unity.QueuePlayerControl(player.Clan.ShortName, true, player.AiDifficulty);
+            unity.InteractiveUI = interactive;
+            PersistanceManager.SaveDirectory = oldDirectory;
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerControls_DeferredSaveCancelledByInterveningWorkEvenWhenPermitReturns()
+    {
+        yield return DeferredSaveCancelledBeforeRegainedPermit("control-save-changed-work", interveningWork: true);
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerControls_DeferredSaveExpiresEvenWhenPermitReturns()
+    {
+        yield return DeferredSaveCancelledBeforeRegainedPermit("control-save-expired", interveningWork: false);
+    }
+
+    // Holds the menu's Update (component disabled) while real fixed ticks reattest, so the
+    // first service of the pending request already sees a regained permit. The declared
+    // cancellation (changed queued work, or expiry) must still win: no picker, visible refusal.
+    private IEnumerator DeferredSaveCancelledBeforeRegainedPermit(string name, bool interveningWork)
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Initial save permit; " + SavePermitDiagnostic());
+        var player = Game.Current.GetCurrentPlayer();
+        var menu = unity.GameMenu;
+        var oldDirectory = PersistanceManager.SaveDirectory;
+        bool interactive = unity.InteractiveUI;
+        float oldScale = Time.timeScale;
+        var directory = PlayModeSaveIsolation.CreateTestDirectory(name);
+        System.Func<string> notification = () => GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text;
+        System.Func<int> lastQueued = () => manager.ControllerProvider.CommandController.GetLastCommand()?.Id ?? 0;
+        try
+        {
+            unity.InteractiveUI = true;
+            PersistanceManager.SaveDirectory = directory;
+            Time.timeScale = 0;
+            yield return Click(MenuPoint("OpenGameMenu"));
+            yield return Click(MenuPoint("PlayerControl"));
+            menu.PlayerControls.GetComponentsInChildren<Dropdown>()
+                .Single(value => value.name == "Control" + player.Clan.ShortName).value = 4;
+            yield return Click(MenuPoint("ApplyControls"));
+            Assert.That(unity.HasCurrentSavePermit(), Is.False, "Queuing a control change must revoke the save permit.");
+
+            menu.RequestSave();
+            float requestedAt = Time.unscaledTime;
+            int requestedCommand = lastQueued();
+            Assert.That(menu.IsSaveDeferred, Is.True, SavePermitDiagnostic());
+            menu.enabled = false;
+            Time.timeScale = oldScale > 0 ? oldScale : 1;
+
+            if (interveningWork)
+            {
+                // Real native commands: select then deselect one of this player's armies.
+                manager.SelectArmies(new System.Collections.Generic.List<Wism.Client.MapObjects.Army> { player.GetArmies().First() });
+                yield return new WaitForLastCommand(manager.ControllerProvider);
+                manager.DeselectArmies();
+                yield return new WaitForLastCommand(manager.ControllerProvider);
+                Assert.That(lastQueued(), Is.GreaterThan(requestedCommand), "Fixture must queue intervening work.");
+            }
+            else
+            {
+                yield return WaitFor(() => Time.unscaledTime > requestedAt + 2.5f, () => "Expiry wait; " + SavePermitDiagnostic());
+                Assert.That(lastQueued(), Is.EqualTo(requestedCommand), "Expiry fixture must not queue work.");
+            }
+            yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Reattested permit; " + SavePermitDiagnostic());
+            Assert.That(menu.IsSaveDeferred, Is.True, "The request is still pending when the permit returns.");
+            if (interveningWork)
+                Assert.That(Time.unscaledTime, Is.LessThan(requestedAt + 2f),
+                    "Fixture precondition: changed work must be observed before expiry to isolate its cancellation.");
+
+            menu.enabled = true;
+            yield return null;
+            Assert.That(menu.IsSaveDeferred, Is.False, SavePermitDiagnostic());
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.Game), "A cancelled request must not open the picker.");
+            Assert.That(notification(), Does.StartWith("Save unavailable right now."));
+            Assert.That(Directory.GetFiles(directory), Is.Empty);
+            Assert.That(player.IsHuman, Is.True, "A pending control choice must not interrupt this turn.");
+        }
+        finally
+        {
+            menu.enabled = true;
+            Time.timeScale = oldScale;
+            if (input.InputMode == InputMode.SaveGamePicker && unity.SaveLoadPicker.IsInitialized()) unity.SaveLoadPicker.Cancel();
+            unity.QueuePlayerControl(player.Clan.ShortName, true, player.AiDifficulty);
+            unity.InteractiveUI = interactive;
+            PersistanceManager.SaveDirectory = oldDirectory;
         }
     }
 
@@ -158,10 +384,7 @@ public sealed partial class ArmyUiInputTests
 
         var oldSnapshot = PersistanceManager.GetLastSnapshot();
         var oldDirectory = PersistanceManager.SaveDirectory;
-        var args = System.Environment.GetCommandLineArgs();
-        int option = System.Array.IndexOf(args, "-wism-profile-output");
-        var root = option >= 0 && option + 1 < args.Length ? args[option + 1] : Application.temporaryCachePath;
-        var directory = Path.Combine(root, "sound-save-proof-" + System.Guid.NewGuid().ToString("N"));
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("sound-save-proof");
         var path = Path.Combine(directory, "sound.json");
         try
         {
@@ -169,6 +392,7 @@ public sealed partial class ArmyUiInputTests
             foreach (bool enabled in new[] { false, true })
             {
                 unity.SoundEnabled = enabled;
+                yield return WaitFor(() => unity.HasCurrentSavePermit(), () => $"Sound preference save permit enabled={enabled}; " + SavePermitDiagnostic());
                 PersistanceManager.Save("sound.json", "Sound preference", unity);
                 PersistanceManager.LoadEntities(path, unity);
                 unity.SoundEnabled = !enabled;
@@ -188,8 +412,6 @@ public sealed partial class ArmyUiInputTests
         {
             unity.SoundEnabled = original;
             PersistanceManager.SaveDirectory = oldDirectory;
-            if (File.Exists(path)) File.Delete(path);
-            if (Directory.Exists(directory)) Directory.Delete(directory);
             typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Invoke(null, new object[] { oldSnapshot });
         }
@@ -504,6 +726,11 @@ public sealed partial class ArmyUiInputTests
     }
 
     private Button MenuButton(string name) => unity.GameMenu.GetComponentsInChildren<Button>(true).Single(button => button.name == name);
+    private string SavePermitDiagnostic() =>
+        $"mode={input.InputMode}; menuOpen={unity.GameMenu.IsOpen}; deferred={unity.GameMenu.IsSaveDeferred}; " +
+        $"lastCommand={unity.LastCommandId}/{manager.ControllerProvider.CommandController.GetLastCommand()?.Id ?? 0}; " +
+        $"state={Game.Current.GameState}; endTurnPending={input.EndTurnPending}; execution={unity.ExecutionMode}; " +
+        $"halted={unity.IsExecutionHalted}; timeScale={Time.timeScale}; permit={unity.HasCurrentSavePermit()}";
     private Vector2 MenuPoint(string name)
     {
         // Legacy journeys target a menu tab directly; reveal the collapsed navigation first.

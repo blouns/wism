@@ -42,6 +42,8 @@ public sealed partial class ArmyUiInputTests
         var camera = Camera.main;
         var follow = camera.GetComponent<CameraFollow>();
         var originalScale = follow.scale;
+        var originalFollowEnabled = follow.enabled;
+        var originalCameraPosition = camera.transform.position;
         var rows = new List<ViewportRow>();
         var overlay = new GameObject("ViewportBoundaryOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = overlay.GetComponent<Canvas>();
@@ -69,6 +71,12 @@ public sealed partial class ArmyUiInputTests
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 Assert.That(canvas.scaleFactor, Is.EqualTo(uiScale).Within(0.001f));
+                // Boundary probes span input frames; selection panning must not move their coordinates.
+                follow.ConfigureBoundsFromCurrentWorld();
+                follow.enabled = false;
+                var heroWorld = unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y);
+                camera.transform.position = new Vector3(heroWorld.x, heroWorld.y, camera.transform.position.z);
+                var fixedCameraPosition = camera.transform.position;
                 var center = ScreenPoint(hero.Tile);
                 rect.anchoredPosition = center / uiScale;
                 hit.RefreshGeometry();
@@ -99,8 +107,16 @@ public sealed partial class ArmyUiInputTests
                     var world = unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y) + new Vector3(x, y, 0);
                     var point = (Vector2)camera.WorldToScreenPoint(world);
                     Assert.That(unity.WorldTilemap.GetTileAtScreenPosition(camera, point), Is.SameAs(originalTile));
+                    var pointerHits = new List<UnityEngine.EventSystems.RaycastResult>();
+                    UnityEngine.EventSystems.EventSystem.current.RaycastAll(
+                        new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                        { position = point }, pointerHits);
+                    Assert.That(pointerHits.Any(item => item.module is GraphicRaycaster), Is.False,
+                        $"Boundary fixture must be outside HUD: {string.Join(",", pointerHits.Select(item => item.gameObject.name))}");
                     if (accepted % 2 == 0) yield return Click(point); else yield return Tap(point);
-                    yield return WaitFor(() => Game.Current.ArmiesSelected());
+                    Assert.That(camera.transform.position, Is.EqualTo(fixedCameraPosition));
+                    yield return WaitFor(() => Game.Current.ArmiesSelected(),
+                        () => $"viewport={size};scale={uiScale};offset={x},{y};point={point};touch={touch.primaryTouch.position.ReadValue()};action={input.LastPrimaryAction};hits={string.Join(",", pointerHits.Select(item => item.gameObject.name))}");
                     Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(hero));
                     Assert.That(hero.Tile, Is.SameAs(originalTile));
                     accepted++;
@@ -117,16 +133,19 @@ public sealed partial class ArmyUiInputTests
                     rejectedOverlayPresses = 10, cameraBounds = camera.pixelRect,
                     capture = Path.GetFileName(Capture($"matrix-{uiScale:0.00}")) });
                 target.SetActive(true);
+                follow.enabled = originalFollowEnabled;
             }
             Assert.That(rows.Count, Is.EqualTo(12));
         }
         finally
         {
+            follow.enabled = originalFollowEnabled;
+            follow.scale = originalScale;
+            camera.transform.position = originalCameraPosition;
             var root = Path.Combine(Application.dataPath, "../Library/WismUiCaptures");
             Directory.CreateDirectory(root);
             File.WriteAllText(Path.Combine(root, "army-viewport-matrix.json"), JsonUtility.ToJson(new ViewportReport { rows = rows.ToArray() }, true));
             UnityEngine.Object.Destroy(overlay);
-            follow.scale = originalScale;
             ApplyViewport(originalWidth, originalHeight);
         }
     }

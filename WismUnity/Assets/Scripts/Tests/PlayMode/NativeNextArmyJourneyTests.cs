@@ -52,6 +52,7 @@ public sealed partial class ArmyUiInputTests
         cavalry.MovesRemaining = 12;
         manager.SelectArmies(new List<Army> { cavalry });
         yield return new WaitForLastCommand(manager.ControllerProvider);
+        yield return WaitForCapturePointer(cavalry, city);
         yield return Click(ScreenPoint(city.Tile));
         Assert.That(input.LastPrimaryAction, Is.EqualTo("army.attack"));
         yield return new WaitForLastCommand(manager.ControllerProvider);
