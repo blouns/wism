@@ -30,6 +30,8 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
     private readonly Dictionary<int, City> bidTargetCityByLeadArmyId = new Dictionary<int, City>();
 
     private CaptureDecisionPaths decisionPaths;
+    private Tile[,] combatProbeGuardMap;
+    private bool combatProbeGuardMapIsClean;
 
     internal IDisposable BeginDecisionPaths()
     {
@@ -39,6 +41,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         // Do not memoize custom strategies with unknown determinism or side effects.
         if (strategy == null || (strategy.GetType() != typeof(DijkstraPathingStrategy) &&
             strategy.GetType() != typeof(AStarPathingStrategy))) return null;
+        this.combatProbeGuardMap = null;
         this.decisionPaths = new CaptureDecisionPaths(strategy, () => this.decisionPaths = null);
         return this.decisionPaths;
     }
@@ -705,23 +708,120 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return null;
         }
 
-        // Inspect a combat route for an adjacent blocker, but never issue movement
-        // along that hypothetical route. Ordinary movement must avoid hostile stacks.
-        this.CapturePathing.FindShortestRoute(
-            World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
-        if (combatPath != null && combatPath.Count > 1)
+        // The combat route only identifies an adjacent enemy. Skip it only when that answer
+        // must be false and skipping cannot change routing callbacks or tile collections.
+        if (!this.CanElideCombatProbe(armies))
         {
-            var next = combatPath[1];
-            if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
-                AiUtilities.IsInAttackRange(armies, next))
+            // Inspect a combat route for an adjacent blocker, but never issue movement
+            // along that hypothetical route. Ordinary movement must avoid hostile stacks.
+            this.CapturePathing.FindShortestRoute(
+                World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
+            if (combatPath != null && combatPath.Count > 1)
             {
-                return next;
+                var next = combatPath[1];
+                if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
+                    AiUtilities.IsInAttackRange(armies, next))
+                {
+                    return next;
+                }
             }
         }
 
         this.CapturePathing.FindShortestRoute(
             World.Current.Map, armies, destination, out path, out _, ignoreClan: false);
         return null;
+    }
+
+    // Read-only. Never calls HasArmies/HasVisitingArmies/GetAllArmies, which prune tile collections.
+    private bool CanElideCombatProbe(List<Army> armies)
+    {
+        if (this.decisionPaths == null || !ReferenceEquals(this.decisionPaths.Inner, Game.Current.PathingStrategy) ||
+            !HasBuiltInPlanningRules())
+            return false;
+        foreach (var army in armies)
+            if (!IsCleanBuiltInArmy(army)) return false;
+        var map = World.Current.Map;
+        var source = armies[0].Tile;
+        if (map == null || source == null) return false;
+
+        // Any explored tile may invoke a resident's virtual members or prune its collections.
+        // Scan every resident and visitor once per scope, inside the measured planning call.
+        if (!ReferenceEquals(this.combatProbeGuardMap, map))
+        {
+            this.combatProbeGuardMapIsClean = HasOnlyCleanBuiltInTileArmies(map);
+            this.combatProbeGuardMap = map;
+        }
+
+        if (!this.combatProbeGuardMapIsClean) return false;
+
+        var clan = armies[0].Clan;
+        foreach (var tile in source.GetNineGrid())
+        {
+            if (tile == null) continue;
+            if (!IsCleanFriendlyTileList(tile.Armies, clan) || !IsCleanFriendlyTileList(tile.VisitingArmies, clan))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasBuiltInPlanningRules()
+    {
+        var game = Game.Current;
+        var movement = game.MovementCoordinator;
+        if (movement == null || movement.GetType() != typeof(Wism.Client.Core.Armies.MovementStrategyCoordinator))
+            return false;
+        var movers = movement.Strategies;
+        if (movers == null || movers.Count != 3 ||
+            movers[0]?.GetType() != typeof(Wism.Client.Core.Armies.MovementStrategies.NavalMovementStrategy) ||
+            movers[1]?.GetType() != typeof(Wism.Client.Core.Armies.MovementStrategies.HeroFlightMovementStrategy) ||
+            movers[2]?.GetType() != typeof(Wism.Client.Core.Armies.MovementStrategies.StandardMovementStrategy))
+            return false;
+        var traversal = game.TraversalStrategy as Wism.Client.Core.Armies.TerrainTraversalStrategies.CompositeTraversalStrategy;
+        if (traversal == null ||
+            traversal.GetType() != typeof(Wism.Client.Core.Armies.TerrainTraversalStrategies.CompositeTraversalStrategy))
+            return false;
+        var traversals = traversal.Strategies;
+        return traversals != null && traversals.Count == 3 &&
+            traversals[0]?.GetType() == typeof(Wism.Client.Core.Armies.TerrainTraversalStrategies.StandardTraversalStrategy) &&
+            traversals[1]?.GetType() == typeof(Wism.Client.Core.Armies.TerrainTraversalStrategies.HeroFlightTraversalStrategy) &&
+            traversals[2]?.GetType() == typeof(Wism.Client.Core.Armies.TerrainTraversalStrategies.NavalTraversalStrategy);
+    }
+
+    private static bool HasOnlyCleanBuiltInTileArmies(Tile[,] map)
+    {
+        foreach (var tile in map)
+        {
+            if (tile == null) continue;
+            if (!IsCleanTileList(tile.Armies) || !IsCleanTileList(tile.VisitingArmies)) return false;
+        }
+
+        return true;
+    }
+
+    // Tile.PruneDeadArmies removes null/dead entries and replaces an empty list with null.
+    private static bool IsCleanTileList(List<Army> armies)
+    {
+        if (armies == null) return true;
+        if (armies.Count == 0) return false;
+        foreach (var army in armies)
+            if (!IsCleanBuiltInArmy(army)) return false;
+        return true;
+    }
+
+    private static bool IsCleanFriendlyTileList(List<Army> armies, Clan clan)
+    {
+        if (!IsCleanTileList(armies)) return false;
+        if (armies == null) return true;
+        foreach (var army in armies)
+            if (army.Clan != clan) return false;
+        return true;
+    }
+
+    private static bool IsCleanBuiltInArmy(Army army)
+    {
+        return army != null && !army.IsDead && army.Player != null &&
+            (army.GetType() == typeof(Army) || army.GetType() == typeof(Hero));
     }
 
     private static List<Army> GetUsableSameTileArmies(IEnumerable<Army> armies)
