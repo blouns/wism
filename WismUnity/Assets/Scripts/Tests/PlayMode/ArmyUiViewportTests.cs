@@ -43,6 +43,7 @@ public sealed partial class ArmyUiInputTests
         var follow = camera.GetComponent<CameraFollow>();
         var originalScale = follow.scale;
         var originalFollowEnabled = follow.enabled;
+        var originalCameraPosition = camera.transform.position;
         var rows = new List<ViewportRow>();
         var overlay = new GameObject("ViewportBoundaryOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = overlay.GetComponent<Canvas>();
@@ -73,6 +74,8 @@ public sealed partial class ArmyUiInputTests
                 // Boundary probes span input frames; selection panning must not move their coordinates.
                 follow.ConfigureBoundsFromCurrentWorld();
                 follow.enabled = false;
+                var heroWorld = unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y);
+                camera.transform.position = new Vector3(heroWorld.x, heroWorld.y, camera.transform.position.z);
                 var fixedCameraPosition = camera.transform.position;
                 var center = ScreenPoint(hero.Tile);
                 rect.anchoredPosition = center / uiScale;
@@ -104,12 +107,14 @@ public sealed partial class ArmyUiInputTests
                     var world = unity.WorldTilemap.ConvertGameToUnityVector(hero.X, hero.Y) + new Vector3(x, y, 0);
                     var point = (Vector2)camera.WorldToScreenPoint(world);
                     Assert.That(unity.WorldTilemap.GetTileAtScreenPosition(camera, point), Is.SameAs(originalTile));
-                    if (accepted % 2 == 0) yield return Click(point); else yield return Tap(point);
-                    Assert.That(camera.transform.position, Is.EqualTo(fixedCameraPosition));
                     var pointerHits = new List<UnityEngine.EventSystems.RaycastResult>();
                     UnityEngine.EventSystems.EventSystem.current.RaycastAll(
                         new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
                         { position = point }, pointerHits);
+                    Assert.That(pointerHits.Any(item => item.module is GraphicRaycaster), Is.False,
+                        $"Boundary fixture must be outside HUD: {string.Join(",", pointerHits.Select(item => item.gameObject.name))}");
+                    if (accepted % 2 == 0) yield return Click(point); else yield return Tap(point);
+                    Assert.That(camera.transform.position, Is.EqualTo(fixedCameraPosition));
                     yield return WaitFor(() => Game.Current.ArmiesSelected(),
                         () => $"viewport={size};scale={uiScale};offset={x},{y};point={point};touch={touch.primaryTouch.position.ReadValue()};action={input.LastPrimaryAction};hits={string.Join(",", pointerHits.Select(item => item.gameObject.name))}");
                     Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(hero));
@@ -135,12 +140,12 @@ public sealed partial class ArmyUiInputTests
         finally
         {
             follow.enabled = originalFollowEnabled;
+            follow.scale = originalScale;
+            camera.transform.position = originalCameraPosition;
             var root = Path.Combine(Application.dataPath, "../Library/WismUiCaptures");
             Directory.CreateDirectory(root);
             File.WriteAllText(Path.Combine(root, "army-viewport-matrix.json"), JsonUtility.ToJson(new ViewportReport { rows = rows.ToArray() }, true));
             UnityEngine.Object.Destroy(overlay);
-            follow.scale = originalScale;
-            follow.enabled = originalFollowEnabled;
             ApplyViewport(originalWidth, originalHeight);
         }
     }
