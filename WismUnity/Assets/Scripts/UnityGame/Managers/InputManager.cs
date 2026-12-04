@@ -101,7 +101,7 @@ namespace Assets.Scripts.Managers
             if (!Game.Current.ArmiesSelected()) return "Select an army";
             var armies = Game.Current.GetSelectedArmies();
             if (action == GameplayAction.Search)
-                return armies[0].Tile.Location == null ? "No location here" : null;
+                return RuinsSearchEligibility.UnavailableReason(armies, armies[0].Tile.Location);
             if (action == GameplayAction.TakeItem || action == GameplayAction.DropItem)
             {
                 var hero = armies.Find(army => army is Hero) as Hero;

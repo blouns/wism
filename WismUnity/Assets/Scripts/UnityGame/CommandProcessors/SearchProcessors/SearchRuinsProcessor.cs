@@ -1,6 +1,8 @@
 ﻿using Assets.Scripts.CommandProcessors.Cutscenes;
 using Assets.Scripts.Managers;
+using Assets.Scripts.UI;
 using System;
+using UnityEngine;
 using Wism.Client.CommandProcessors;
 using Wism.Client.Commands;
 using Wism.Client.Commands.Locations;
@@ -44,6 +46,26 @@ namespace Assets.Scripts.CommandProcessors
                 var aiState = searchCommand.Execute();
                 this.unityManager.GameManager.DeselectArmies();
                 return aiState;
+            }
+
+            // Recheck queued work, but never reinterpret an executed search: success
+            // exhausts the hero and failure may still have a death message to show.
+            if (searchCommand.Result == ActionState.NotStarted)
+            {
+                var reason = RuinsSearchEligibility.UnavailableReason(searchCommand.Armies, searchCommand.Location);
+                if (reason != null)
+                {
+                    var rejected = searchCommand.Execute();
+                    if (this.stager != null)
+                        this.unityManager.InputManager.KeyPressed -= this.stager.OnAnyKeyPressed;
+                    this.stager = null;
+                    this.unityManager.WorldTilemap.HideSearchIcon();
+                    GameObject.FindGameObjectWithTag("YesNoBox").GetComponent<YesNoBox>().Clear();
+                    this.unityManager.InputManager.SetInputMode(InputMode.Game);
+                    this.unityManager.GameManager.DeselectArmies();
+                    this.unityManager.NotifyUser(reason);
+                    return rejected;
+                }
             }
 
             // Human path: show UI

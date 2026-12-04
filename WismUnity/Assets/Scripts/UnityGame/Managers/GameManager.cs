@@ -243,6 +243,13 @@ namespace Assets.Scripts.Managers
                 return;
             }
 
+            var unavailableReason = RuinsSearchEligibility.UnavailableReason(armies, location);
+            if (unavailableReason != null)
+            {
+                NotifyUser(unavailableReason);
+                return;
+            }
+
             Command command;
             switch (location.Kind)
             {
