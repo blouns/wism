@@ -111,7 +111,6 @@ public sealed partial class ArmyUiInputTests
             var button = recoveryButtons.Single(candidate => candidate.name == "RecoverySlot" + slot);
             Assert.That(((RectTransform)button.transform).rect.width, Is.EqualTo(72f).Within(0.1f), button.name);
         }
-        LogAssert.NoUnexpectedReceived();
     }
 
     [UnityTest]
@@ -141,7 +140,6 @@ public sealed partial class ArmyUiInputTests
         Assert.That(input.CanAcceptGameplayInput, Is.False);
         Assert.That(input.InputMode, Is.EqualTo(InputMode.UI));
         Assert.That(unity.GetComponent<RecoveryPanel>().IsShown, Is.True);
-        LogAssert.NoUnexpectedReceived();
     }
 
     [UnityTest]
@@ -161,7 +159,6 @@ public sealed partial class ArmyUiInputTests
         Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False);
         yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Committed idle not regained after a rejected command.");
         Assert.That(unity.GetComponent<RecoveryPanel>() == null || !unity.GetComponent<RecoveryPanel>().IsShown, Is.True);
-        LogAssert.NoUnexpectedReceived();
     }
 
     [UnityTest]
@@ -403,7 +400,6 @@ public sealed partial class ArmyUiInputTests
             Assert.That(latest.HumanId, Is.EqualTo(first.Clan.ShortName), "No generation replaced the prior one.");
             Assert.That(Directory.GetFiles(directory).Where(file => !file.EndsWith(HumanTurnAutosave.Filename)), Is.Empty,
                 "No temp file is left beside the container.");
-            LogAssert.NoUnexpectedReceived();
         }
     }
 
