@@ -190,9 +190,9 @@ namespace Assets.Scripts.Managers
             {
                 int armyId;
                 // Draw visiting armies over stationed armies
-                if (tile.HasVisitingArmies() && this.ArmyDictionary.ContainsKey(tile.VisitingArmies[0].Id))
+                if (tile.HasVisitingArmies() && this.ArmyDictionary.ContainsKey(TopVisibleArmy(tile.VisitingArmies).Id))
                 {
-                    armyId = tile.VisitingArmies[0].Id;
+                    armyId = TopVisibleArmy(tile.VisitingArmies).Id;
                     this.unityManager.SetArmyCameraTarget(this.ArmyDictionary[armyId].GameObject.transform,
                         this.ArmyDictionary[armyId].Army.Player);
 
@@ -200,9 +200,9 @@ namespace Assets.Scripts.Managers
                     //var coords = WorldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
                     //this.currentTile = World.Current.Map[coords.x, coords.y];
                 }
-                else if (tile.HasArmies() && this.ArmyDictionary.ContainsKey(tile.Armies[0].Id))
+                else if (tile.HasArmies() && this.ArmyDictionary.ContainsKey(TopVisibleArmy(tile.Armies).Id))
                 {
-                    armyId = tile.Armies[0].Id;
+                    armyId = TopVisibleArmy(tile.Armies).Id;
                 }
                 else
                 {
@@ -219,6 +219,23 @@ namespace Assets.Scripts.Managers
             }
 
             RefreshTowerOwnershipVisuals();
+        }
+
+        /// <summary>
+        /// Display only: the army drawn for a stack. A navy in the stack is drawn so a ship at
+        /// sea reads as a ship; otherwise the stack's first army, as before. The visiting
+        /// (selected) stack is passed on its own, so a selection that excludes the navy still
+        /// draws the selected army, and one that includes it draws the navy. Stack order,
+        /// membership and selection are never changed.
+        /// </summary>
+        public static Army TopVisibleArmy(IList<Army> stack)
+        {
+            for (int i = 0; i < stack.Count; i++)
+            {
+                if (stack[i] != null && stack[i].CanFloat) return stack[i];
+            }
+
+            return stack[0];
         }
 
         internal void InstantiateArmy(Army army, Vector3 worldVector)
