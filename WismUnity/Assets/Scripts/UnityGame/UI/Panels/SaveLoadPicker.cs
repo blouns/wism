@@ -12,6 +12,8 @@ namespace Assets.Scripts.UI
     public class SaveLoadPicker : MonoBehaviour
     {
         public readonly string DefaultFilenameFormat = "WISM{0}.SAV";
+        public const int MaxSaveNameLength = 32;
+        private const int MinNameFontSize = 8;
 
         [SerializeField]
         private Button okButton;
@@ -21,6 +23,8 @@ namespace Assets.Scripts.UI
         private bool isInitialized;
         private string[] filenames;
         private bool isSaving;
+        private readonly int[] baseNameFontSizes = new int[8];
+        private readonly UnityEngine.Events.UnityAction<string>[] nameEditedHandlers = new UnityEngine.Events.UnityAction<string>[8];
 
         public int SelectedIndex { get; private set; }
         public OkCancel OkCancelResult { get; private set; }
@@ -49,6 +53,7 @@ namespace Assets.Scripts.UI
             }
 
             this.filenames = GetSavedFileNames();
+            Canvas.ForceUpdateCanvases();
             RenderRows();
 
             this.isInitialized = true;
@@ -148,6 +153,8 @@ namespace Assets.Scripts.UI
                 var inputField = filenameInput.GetComponent<InputField>();
 
                 inputField.enabled = this.isSaving;
+                // Reading an existing name must not truncate it, even when opening the Save picker.
+                inputField.characterLimit = 0;
                 rowButton.interactable = this.isSaving;
 
                 if (File.Exists(this.filenames[i]))
@@ -164,6 +171,46 @@ namespace Assets.Scripts.UI
                     inputField.text = this.isSaving ? "WISM " + (i + 1) : string.Empty;
                     rowButton.interactable = this.isSaving;
                 }
+
+                inputField.characterLimit = this.isSaving ? Math.Max(MaxSaveNameLength, inputField.text.Length) : 0;
+                FitNameText(i, inputField);
+                if (this.nameEditedHandlers[i] == null)
+                {
+                    int row = i;
+                    this.nameEditedHandlers[i] = _ => FitNameText(row, inputField);
+                    inputField.onValueChanged.AddListener(this.nameEditedHandlers[i]);
+                }
+            }
+        }
+
+        private void FitNameText(int index, InputField inputField)
+        {
+            var text = inputField.textComponent;
+            if (text == null) return;
+            if (this.baseNameFontSizes[index] == 0) this.baseNameFontSizes[index] = text.fontSize;
+            text.fontSize = this.baseNameFontSizes[index];
+            float width = ((RectTransform)text.transform).rect.width;
+            // A single-line InputField forces overflow and displays only a window of its value;
+            // measure the complete value instead of that window or Text's best-fit result.
+            while (width > 0 && text.fontSize > MinNameFontSize && MeasureNameWidth(text, inputField.text) > width)
+                text.fontSize--;
+            inputField.ForceLabelUpdate();
+        }
+
+        private static float MeasureNameWidth(Text text, string value)
+        {
+            return text.cachedTextGeneratorForLayout.GetPreferredWidth(value ?? string.Empty,
+                text.GetGenerationSettings(Vector2.zero)) / text.pixelsPerUnit;
+        }
+
+        private void OnDestroy()
+        {
+            for (int i = 0; i < this.nameEditedHandlers.Length; i++)
+            {
+                if (this.nameEditedHandlers[i] == null) continue;
+                var row = GetFilenameInputbox(i);
+                var input = row == null ? null : row.GetComponent<InputField>();
+                if (input != null) input.onValueChanged.RemoveListener(this.nameEditedHandlers[i]);
             }
         }
 

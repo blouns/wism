@@ -68,7 +68,13 @@ namespace Assets.Scripts.Managers
         private bool skipInput;
         public bool EndTurnPending { get; private set; }
 
-        public bool CanAcceptGameplayInput => !EndTurnPending && Game.IsInitialized() &&
+        // No player order may precede the turn-start checkpoint, including startup production
+        // (UnityManager defers the turn-1 panel). Startup dialogs use UI input, not this gate.
+        public bool CanAcceptGameplayInput => CanAcceptTurnInput &&
+            (this.UnityManager == null || !this.UnityManager.AwaitingTurnCheckpoint);
+
+        private bool CanAcceptTurnInput => !EndTurnPending && Game.IsInitialized() &&
+            (this.UnityManager == null || !this.UnityManager.IsExecutionHalted) &&
             !this.GameManager.HasPendingLoad &&
             Game.Current.GetCurrentPlayer().IsHuman &&
             Game.Current.GameState != GameState.EndingTurn &&
@@ -171,12 +177,22 @@ namespace Assets.Scripts.Managers
 
         public void Update()
         {
-            if (!this.UnityManager.IsInitalized())
+            // A halted context accepts only the recovery panel's own UI.
+            if (!this.UnityManager.IsInitalized() || this.UnityManager.IsExecutionHalted)
             {
                 return;
             }
 
-            HandleInput();
+            // Expected rejections return or notify inside the handlers; anything thrown here is an
+            // invariant violation. Fault once with the phase and stack; never retry the input.
+            try
+            {
+                HandleInput();
+            }
+            catch (Exception error)
+            {
+                this.UnityManager.FaultExecution(error, "Input:" + this.InputMode);
+            }
         }
 
         private void SingleRightClick(object o, EventArgs e)
@@ -585,6 +601,12 @@ namespace Assets.Scripts.Managers
                         Debug.LogWarning("Save failed: " + error.Message);
                         this.unityManager.NotifyUser("Could not save the game. Check disk space and write access, then try again.");
                     }
+                    catch (InvalidOperationException error)
+                    {
+                        // No current permit: the state is mid-action, faulted, or not a committed human idle.
+                        Debug.LogWarning("Save refused: " + error.Message);
+                        this.unityManager.NotifyUser("Save unavailable right now. Finish the current action, then try again.");
+                    }
                     finally
                     {
                         saveLoadPicker.Clear();
@@ -621,9 +643,26 @@ namespace Assets.Scripts.Managers
                     {
                         this.GameManager.LoadGame(filename);
                     }
+                    catch (GameManager.LoadMutationFailedException error)
+                    {
+                        failed = true;
+                        if (this.unityManager.AwaitingInitialLoad)
+                        {
+                            // Initial setup has no live game to protect; the setup picker may retry.
+                            Debug.LogWarning("Initial load failed after mutation: " + error);
+                            this.unityManager.NotifyUser("Could not load the game. Check the save file and required world, then try again.");
+                        }
+                        else
+                        {
+                            // Globals were touched before the failure; restoration is best effort, so the
+                            // live game is no longer trusted: halt and deny saves.
+                            this.unityManager.FaultExecution(error, "LoadGame:mutation");
+                        }
+                    }
                     catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException ||
                         error is Newtonsoft.Json.JsonException)
                     {
+                        // Read and preflight failures precede any mutation; the healthy game continues.
                         failed = true;
                         Debug.LogWarning("Load failed: " + error);
                         this.unityManager.NotifyUser(error is Wism.Client.Data.SaveCompatibilityException
@@ -635,7 +674,7 @@ namespace Assets.Scripts.Managers
                         saveLoadPicker.Clear();
                         if (failed && this.unityManager.AwaitingInitialLoad)
                             this.unityManager.CancelInitialLoad();
-                        else SetInputMode(InputMode.Game);
+                        else if (!this.unityManager.IsExecutionHalted) SetInputMode(InputMode.Game);
                     }
                 }
             }
