@@ -106,6 +106,14 @@ public sealed partial class ArmyUiInputTests
             Assert.That(label, Is.Not.Null, "Missing text child for slot " + slot);
             Assert.That(field.textComponent, Is.SameAs(label.GetComponent<Text>()),
                 "Slot " + slot + " must bind its own Text child, not another row or placeholder.");
+            var placeholder = row.Find("Placeholder");
+            Assert.That(placeholder, Is.Not.Null, "Missing placeholder child for slot " + slot);
+            var placeholderText = placeholder.GetComponent<Text>();
+            Assert.That(field.placeholder, Is.SameAs(placeholderText),
+                "Slot " + slot + " must bind its own placeholder so the field can hide it behind a name.");
+            field.ForceLabelUpdate();
+            if (!string.IsNullOrEmpty(field.text))
+                Assert.That(placeholderText.enabled, Is.False, "Slot " + slot + " placeholder must not overlap its name.");
         }
     }
 
