@@ -527,6 +527,132 @@ public sealed partial class ArmyUiInputTests
         }
     }
 
+    [UnityTest, Explicit("Bounded physical CUA Editor proof; separate visible admission required."), Timeout(210000)]
+    public IEnumerator Recovery_CuaHeldLoadSaveAndExitCounter()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var priorViewport = new Vector2Int(Screen.width, Screen.height);
+        var priorScale = Time.timeScale;
+        var priorInteractive = unity.InteractiveUI;
+        var priorSnapshot = PersistanceManager.GetLastSnapshot();
+        WismGameMenu exitMenu = null;
+        Action priorExit = null;
+        using (var saves = new SaveDirectoryScope("recovery-cua-held"))
+        {
+            var root = Path.GetFullPath(saves.Directory);
+            var isolated = Path.GetFullPath(PlayModeSaveIsolation.ActiveRootOrThrow()).TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            Assert.That(root.StartsWith(isolated, StringComparison.OrdinalIgnoreCase), Is.True);
+            PlayModeSaveIsolation.AssertOutsideUserData(root);
+            var slot1 = Path.Combine(root, "WISM1.SAV");
+            var slot2 = Path.Combine(root, "WISM2.SAV");
+            try
+            {
+                Assert.That(Application.isEditor, Is.True, "Editor proof only; never packaged Exit credit.");
+                unity.InteractiveUI = true;
+                Time.timeScale = 1f;
+                yield return RecoveryCuaWait(clock, () => unity.HasCurrentSavePermit(), "Preparing isolated healthy save");
+                var savedClan = Game.Current.GetCurrentPlayer().Clan.ShortName;
+                var savedTurn = Game.Current.GetCurrentPlayer().Turn;
+                PersistanceManager.Save("WISM1.SAV", "CUA healthy recovery slot", unity);
+                var originalBytes = File.ReadAllBytes(slot1);
+                Assert.That(File.Exists(slot2), Is.False);
+
+                ApplyViewport(1024, 768);
+                yield return RecoveryCuaWait(clock, () => Screen.width == 1024 && Screen.height == 768, "1024x768 viewport");
+                yield return RecoveryCuaFault(clock);
+                Canvas.ForceUpdateCanvases();
+                TestContext.WriteLine("CUA READY 1 root=" + root +
+                    "; capture 1024x768 long diagnostic, try gameplay/Save shortcut, then physically click missing Slot 8.");
+                var halted = unity;
+                int stoppedAt = unity.LastCommandId;
+                int queuedAt = manager.ControllerProvider.CommandController.GetLastCommand().Id;
+                yield return RecoveryCuaWait(clock,
+                    () => halted.GetComponent<RecoveryPanel>().StatusText.StartsWith("Could not load slot 8", StringComparison.Ordinal),
+                    "Physical missing Slot 8 click");
+                Assert.That(halted.IsExecutionHalted && !halted.HasCurrentSavePermit(), Is.True);
+                Assert.That(halted.LastCommandId, Is.EqualTo(stoppedAt));
+                Assert.That(manager.ControllerProvider.CommandController.GetLastCommand().Id, Is.EqualTo(queuedAt));
+                Assert.That(File.ReadAllBytes(slot1), Is.EqualTo(originalBytes));
+                Assert.That(Directory.GetFiles(root, "WISM*.SAV").Length, Is.EqualTo(1));
+
+                ApplyViewport(1280, 720);
+                yield return RecoveryCuaWait(clock, () => Screen.width == 1280 && Screen.height == 720, "1280x720 viewport");
+                Canvas.ForceUpdateCanvases();
+                TestContext.WriteLine("CUA READY 2; capture 1280x720 diagnostic and refusal; physically click Slot 1.");
+                var previousGame = Game.Current;
+                yield return RecoveryCuaWait(clock, () => Game.IsInitialized() && Game.Current != previousGame &&
+                    FindManager() != null && FindManager() != halted, "Physical Slot 1 recovery load");
+                RebindManagers();
+                yield return RecoveryCuaWait(clock, () => unity.HasCurrentSavePermit() && input.CanAcceptGameplayInput,
+                    "Fresh restored context");
+                Assert.That(unity.IsExecutionHalted, Is.False);
+                Assert.That(Game.Current.GetCurrentPlayer().Clan.ShortName, Is.EqualTo(savedClan));
+                Assert.That(Game.Current.GetCurrentPlayer().Turn, Is.EqualTo(savedTurn));
+                Assert.That(unity.GetComponent<RecoveryPanel>() == null || !unity.GetComponent<RecoveryPanel>().IsShown, Is.True);
+                Assert.That(File.ReadAllBytes(slot1), Is.EqualTo(originalBytes));
+
+                TestContext.WriteLine("CUA READY 3; physically open Game Menu / Save; select Slot 2, name it CUA recovered, and confirm Save.");
+                yield return RecoveryCuaWait(clock, () => File.Exists(slot2) && input.InputMode == InputMode.Game &&
+                    unity.HasCurrentSavePermit(), "Physical normal picker Save to Slot 2");
+                var recoveredBytes = File.ReadAllBytes(slot2);
+                var saved = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(slot2));
+                Assert.That((string)saved["DisplayName"], Is.EqualTo("CUA recovered"));
+                Assert.That(File.ReadAllBytes(slot1), Is.EqualTo(originalBytes));
+
+                exitMenu = unity.GameMenu;
+                priorExit = exitMenu.ApplicationExit;
+                int exits = 0;
+                exitMenu.ApplicationExit = () => exits++;
+                yield return RecoveryCuaFault(clock);
+                Canvas.ForceUpdateCanvases();
+                var filesBeforeExit = Directory.GetFiles(root).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+                TestContext.WriteLine("CUA READY 4; physically click Recovery Exit. Counter seam only: the Editor/process will not exit.");
+                yield return RecoveryCuaWait(clock, () => exits != 0, "Physical Recovery Exit click");
+                Assert.That(exits, Is.EqualTo(1));
+                Assert.That(unity.IsExecutionHalted && !unity.HasCurrentSavePermit(), Is.True);
+                Assert.That(File.ReadAllBytes(slot1), Is.EqualTo(originalBytes));
+                Assert.That(File.ReadAllBytes(slot2), Is.EqualTo(recoveredBytes));
+                Assert.That(Directory.GetFiles(root).OrderBy(path => path, StringComparer.Ordinal), Is.EqualTo(filesBeforeExit));
+                TestContext.WriteLine("CUA COMPLETE: Editor recovery Load / picker Save / Exit callback; no packaged process-exit proof. Retained root=" + root);
+            }
+            finally
+            {
+                if (exitMenu != null) exitMenu.ApplicationExit = priorExit;
+                if (unity != null) { unity.enabled = false; unity.InteractiveUI = priorInteractive; }
+                Time.timeScale = priorScale;
+                ApplyViewport(priorViewport.x, priorViewport.y);
+                typeof(PersistanceManager).GetMethod("SetLastSnapshot",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { priorSnapshot });
+                // SaveDirectoryScope restores the still-isolated root; assembly teardown restores user state.
+            }
+        }
+    }
+
+    private IEnumerator RecoveryCuaFault(System.Diagnostics.Stopwatch clock)
+    {
+        const string message = "Synthetic visual-proof failure: the pending operation could not finish safely. " +
+            "The command queue is stopped and the existing save has not been overwritten. " +
+            "Use a known healthy slot or checkpoint to rebuild the game, or choose Exit. " +
+            "This deliberately long diagnostic is test-only and is not a report of lost player data.";
+        LogAssert.Expect(LogType.Error, new Regex("WISM execution halted"));
+        manager.ControllerProvider.CommandController.AddCommand(new ThrowingCommand(
+            Game.Current.GetCurrentPlayer(), () => { throw new InvalidOperationException(message); }));
+        yield return RecoveryCuaWait(clock, () => unity.IsExecutionHalted &&
+            unity.GetComponent<RecoveryPanel>()?.IsShown == true, "Queued synthetic fault reaches recovery");
+    }
+
+    private static IEnumerator RecoveryCuaWait(System.Diagnostics.Stopwatch clock, Func<bool> ready, string stage)
+    {
+        while (true)
+        {
+            Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(180d), "CUA total hold expired at: " + stage);
+            if (ready()) yield break;
+            yield return null;
+        }
+    }
+
     private IEnumerator Fault()
     {
         LogAssert.Expect(LogType.Error, new Regex("WISM execution halted"));

@@ -347,10 +347,30 @@ public class BetaCityAndCommandIntegrityTests
     {
         var sentry = Owner.ConscriptArmy(Infantry, At(2, 2));
         var active = Owner.ConscriptArmy(Infantry, At(2, 2));
+        var eligibleFirst = Owner.ConscriptArmy(Infantry, At(3, 2));
+        var eligibleSecond = Owner.ConscriptArmy(Infantry, At(3, 2));
         sentry.Defend();
+        var mixedTile = sentry.Tile;
+        var eligibleTile = eligibleFirst.Tile;
+        Assert.That(active.Tile, Is.SameAs(mixedTile));
+        Assert.That(eligibleSecond.Tile, Is.SameAs(eligibleTile));
+        Assert.That(eligibleTile, Is.Not.SameAs(mixedTile));
+        Assert.That(active.MovesRemaining, Is.GreaterThan(0));
+        Assert.That(eligibleFirst.MovesRemaining, Is.GreaterThan(0));
+        Assert.That(eligibleSecond.MovesRemaining, Is.GreaterThan(0));
+        var armies = new[] { sentry, active, eligibleFirst, eligibleSecond };
+        var moves = armies.Select(army => army.MovesRemaining).ToArray();
+        // Visit the mixed stack first: Next must skip it whole, not detach its active member.
+        var queue = typeof(Game).GetField("nextArmyQueue",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.That(queue, Is.Not.Null);
+        queue.SetValue(Game.Current, new List<Tile> { mixedTile, eligibleTile });
         Assert.That(Game.Current.SelectNextArmy(), Is.True);
-        Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { active }));
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(new[] { eligibleFirst, eligibleSecond }));
         Assert.That(sentry.IsDefending, Is.True);
+        Assert.That(sentry.Tile, Is.SameAs(mixedTile));
         Assert.That(sentry.Tile.Armies, Does.Contain(sentry));
+        Assert.That(mixedTile.GetAllArmies(), Is.EquivalentTo(new[] { sentry, active }));
+        Assert.That(armies.Select(army => army.MovesRemaining), Is.EqualTo(moves));
     }
 }
