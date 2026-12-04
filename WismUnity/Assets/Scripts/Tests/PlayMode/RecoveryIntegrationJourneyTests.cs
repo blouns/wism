@@ -95,6 +95,22 @@ public sealed partial class ArmyUiInputTests
         Assert.That(unity.HasCurrentSavePermit(), Is.False);
         Assert.That(input.CanAcceptGameplayInput, Is.False);
         Assert.That(unity.GetComponent<RecoveryPanel>().IsShown, Is.True);
+        Canvas.ForceUpdateCanvases();
+        var recoveryButtons = unity.GetComponent<RecoveryPanel>().GetComponentsInChildren<Button>();
+        foreach (var name in new[] { "RecoveryLatestAutosave", "RecoveryPreviousAutosave" })
+        {
+            var button = recoveryButtons.Single(candidate => candidate.name == name);
+            var label = button.GetComponentInChildren<Text>();
+            var labelRect = (RectTransform)label.transform;
+            Assert.That(((RectTransform)button.transform).rect.width, Is.EqualTo(200f).Within(0.1f), name);
+            Assert.That(label.preferredWidth, Is.LessThanOrEqualTo(labelRect.rect.width + 0.1f), name);
+            Assert.That(label.preferredHeight, Is.LessThanOrEqualTo(labelRect.rect.height + 0.1f), name);
+        }
+        for (int slot = 1; slot <= UnityManager.SaveLoadPickerSlotCount; slot++)
+        {
+            var button = recoveryButtons.Single(candidate => candidate.name == "RecoverySlot" + slot);
+            Assert.That(((RectTransform)button.transform).rect.width, Is.EqualTo(72f).Within(0.1f), button.name);
+        }
         LogAssert.NoUnexpectedReceived();
     }
 
@@ -162,13 +178,20 @@ public sealed partial class ArmyUiInputTests
             int before = unity.LastCommandId;
             int lastQueued = manager.ControllerProvider.CommandController.GetLastCommand().Id;
 
-            var error = Assert.Catch<Exception>(() => manager.LoadGame(path));
+            var error = Assert.Catch<Exception>(() => InvokeRecoveryFixture(() => typeof(GameManager)
+                .GetMethod("LoadGame", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(manager, new object[] { path })));
             Assert.That(error is IOException || error is InvalidDataException || error is Newtonsoft.Json.JsonException,
                 Is.True, error.GetType().Name);
-            Assert.That(error, Is.Not.InstanceOf<GameManager.LoadMutationFailedException>());
+            var mutationFailure = typeof(GameManager).GetNestedType("LoadMutationFailedException",
+                System.Reflection.BindingFlags.NonPublic);
+            Assert.That(mutationFailure, Is.Not.Null, "The load-mutation exception type must exist.");
+            Assert.That(mutationFailure.IsInstanceOfType(error), Is.False);
             for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
 
-            Assert.That(manager.HasPendingLoad, Is.False);
+            Assert.That((bool)InvokeRecoveryFixture(() => typeof(GameManager)
+                .GetProperty("HasPendingLoad", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(manager)), Is.False);
             Assert.That(manager.ControllerProvider.CommandController.GetLastCommand().Id, Is.EqualTo(lastQueued), "Nothing was queued.");
             Assert.That(unity.LastCommandId, Is.EqualTo(before));
             Assert.That(Game.Current, Is.SameAs(game));
@@ -187,16 +210,25 @@ public sealed partial class ArmyUiInputTests
             var directory = saves.Directory;
             yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "No committed-idle permit at human turn.");
             PersistanceManager.Save("WISM1.SAV", "Load mutation", unity);
-            var snapshot = PersistanceManager.ReadEntities(Path.Combine(directory, "WISM1.SAV"), unity);
+            var snapshot = (Assets.Scripts.Persistance.Entities.UnityGameEntity)InvokeRecoveryFixture(() =>
+                typeof(PersistanceManager).GetMethod("ReadEntities",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { Path.Combine(directory, "WISM1.SAV"), unity }));
             // Passes the pure preflight (world, camera, selection, names) but cannot be reconstructed.
             snapshot.WismGameEntity.Players = null;
-            Assert.DoesNotThrow(() => GameManager.PreflightLoadSnapshot(snapshot));
+            Assert.DoesNotThrow(() => InvokeRecoveryFixture(() => typeof(GameManager)
+                .GetMethod("PreflightLoadSnapshot",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic, null,
+                    new[] { typeof(Assets.Scripts.Persistance.Entities.UnityGameEntity) }, null)
+                .Invoke(null, new object[] { snapshot })));
 
             bool ignored = LogAssert.ignoreFailingMessages;
             LogAssert.ignoreFailingMessages = true;
             try
             {
-                manager.LoadPreparedGame(snapshot);
+                InvokeRecoveryFixture(() => typeof(GameManager)
+                    .GetMethod("LoadPreparedGame", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(manager, new object[] { snapshot }));
                 yield return WaitFor(() => unity.IsExecutionHalted, () => "Post-mutation load failure did not halt.");
                 Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.True);
                 Assert.That(unity.HasCurrentSavePermit(), Is.False, "A failed partial load is never saveable.");
@@ -215,31 +247,45 @@ public sealed partial class ArmyUiInputTests
     public IEnumerator Recovery_TurnStartCheckpointCommitsBeforeTheFirstOrder()
     {
         yield return WaitForDrainedQueue();
+        bool interactive = unity.InteractiveUI;
         using (var saves = new SaveDirectoryScope("checkpoint-gate"))
         {
-            var directory = saves.Directory;
-            var first = Game.Current.GetCurrentPlayer();
-            yield return WaitFor(() => input.CanAcceptGameplayInput, () => "First human never released.");
-            manager.EndTurn();
-            yield return WaitFor(() => Game.Current.GetCurrentPlayer() != first);
-            var second = Game.Current.GetCurrentPlayer();
-            Assert.That(second.IsHuman, Is.True);
-
-            int gatedFrames = 0;
-            yield return DriveStartupUntil(() => input.CanAcceptGameplayInput, () =>
+            try
             {
-                if (!unity.AwaitingTurnCheckpoint) return;
-                gatedFrames++;
-                Assert.That(input.CanAcceptGameplayInput, Is.False, "Orders are refused while the checkpoint is pending.");
-                Assert.That(input.TryExecuteGameplayAction(GameplayAction.NextArmy), Is.False);
-            });
+                var directory = saves.Directory;
+                var first = Game.Current.GetCurrentPlayer();
+                yield return WaitFor(() => input.CanAcceptGameplayInput, () => "First human never released.");
+                // Interactive startup has a pending human interaction (the free turn-1 hero naming dialog)
+                // that holds the queue until answered: the gate is asserted there, not by frame sampling.
+                unity.InteractiveUI = true;
+                manager.EndTurn();
+                yield return WaitFor(() => Game.Current.GetCurrentPlayer() != first);
+                var second = Game.Current.GetCurrentPlayer();
+                Assert.That(second.IsHuman && second.Turn == 1 && second.GetCities().Count > 0, Is.True,
+                    "Fixture: the second human starts turn 1 with a city, so a free hero is always offered.");
 
-            // Read at the first frame input is accepted: the checkpoint must already be durable.
-            Assert.That(unity.AwaitingTurnCheckpoint, Is.False);
-            Assert.That(gatedFrames, Is.GreaterThan(0), "The second human's startup was observed under the gate.");
-            var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
-            Assert.That(latest.HumanId, Is.EqualTo(second.Clan.ShortName));
-            Assert.That(latest.Turn, Is.EqualTo(second.Turn));
+                yield return AssertGateAtHeroNamingBoundary(second, directory, null);
+
+                // Diagnostic only: how many sampled frames were gated depends on scheduling.
+                int gatedFrames = 0;
+                yield return DriveStartupUntil(() => input.CanAcceptGameplayInput, () =>
+                {
+                    if (!unity.AwaitingTurnCheckpoint) return;
+                    gatedFrames++;
+                    Assert.That(input.CanAcceptGameplayInput, Is.False, "Orders are refused while the checkpoint is pending.");
+                    Assert.That(input.TryExecuteGameplayAction(GameplayAction.NextArmy), Is.False);
+                });
+
+                // Read at the first frame input is accepted: the checkpoint must already be durable.
+                Assert.That(unity.AwaitingTurnCheckpoint, Is.False, () => "gatedFrames=" + gatedFrames);
+                var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
+                Assert.That(latest.HumanId, Is.EqualTo(second.Clan.ShortName), () => "gatedFrames=" + gatedFrames);
+                Assert.That(latest.Turn, Is.EqualTo(second.Turn));
+            }
+            finally
+            {
+                unity.InteractiveUI = interactive;
+            }
         }
     }
 
@@ -267,6 +313,9 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(second.IsHuman && second.Turn == 1 && second.Capitol != null, Is.True,
                     "Fixture: the second human starts turn 1 with a capitol, so renewal opens the panel.");
 
+                yield return AssertGateAtHeroNamingBoundary(second, directory, production);
+
+                // Diagnostic only: how many sampled frames were gated depends on scheduling.
                 int gatedFrames = 0;
                 var deadline = Time.realtimeSinceStartup + 30f;
                 while (!production.activeInHierarchy)
@@ -296,10 +345,9 @@ public sealed partial class ArmyUiInputTests
                 }
 
                 // First frame the panel is visible: the checkpoint for this turn is already durable.
-                Assert.That(gatedFrames, Is.GreaterThan(0), "The second human's startup was observed under the gate.");
-                Assert.That(unity.AwaitingTurnCheckpoint, Is.False);
+                Assert.That(unity.AwaitingTurnCheckpoint, Is.False, () => "gatedFrames=" + gatedFrames);
                 var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
-                Assert.That(latest.HumanId, Is.EqualTo(second.Clan.ShortName));
+                Assert.That(latest.HumanId, Is.EqualTo(second.Clan.ShortName), () => "gatedFrames=" + gatedFrames);
                 Assert.That(latest.Turn, Is.EqualTo(second.Turn));
                 Assert.That(production.GetComponent<CityProduction>().isActiveAndEnabled, Is.True);
 
@@ -333,20 +381,29 @@ public sealed partial class ArmyUiInputTests
             if (!File.Exists(AutosavePath(directory))) PersistanceManager.SaveHumanTurnStart(unity);
             var prior = AutosaveBytes(directory);
             Assert.That(prior, Is.Not.Null);
-            manager.EndTurn();
-            yield return WaitFor(() => Game.Current.GetCurrentPlayer() != first);
+            // The logged warning is the durable signal; the on-screen notice is transient and later text may replace it.
+            LogAssert.Expect(LogType.Warning, new Regex("Turn-start autosave failed:.*IOException", RegexOptions.Singleline));
 
-            // Windows sharing violation: every open of the container fails with IOException.
+            // Windows sharing violation: every open of the container fails with IOException. Take the lock
+            // before EndTurn so the next human's startup can never publish ahead of it.
             using (var hold = new FileStream(AutosavePath(directory), FileMode.Open, FileAccess.Read, FileShare.None))
             {
-                yield return DriveStartupUntil(() => input.CanAcceptGameplayInput, null);
+                manager.EndTurn();
+                yield return WaitFor(() => Game.Current.GetCurrentPlayer() != first);
+                var second = Game.Current.GetCurrentPlayer();
+                Assert.That(second.IsHuman, Is.True);
+                yield return DriveStartupUntil(() => input.CanAcceptGameplayInput &&
+                    ReferenceEquals(Game.Current.GetCurrentPlayer(), second), null);
                 Assert.That(unity.IsExecutionHalted, Is.False, "Storage failure is not an invariant fault.");
-                var notice = GameObject.FindGameObjectWithTag("NotificationBox")?.GetComponent<Text>()?.text;
-                Assert.That(notice, Does.Contain("Autosave failed"));
+                Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False);
+                Assert.That(unity.AwaitingTurnCheckpoint, Is.False, "A visibly failed checkpoint still releases input.");
             }
             Assert.That(AutosaveBytes(directory), Is.EqualTo(prior), "The prior autosave bytes are retained.");
+            var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
+            Assert.That(latest.HumanId, Is.EqualTo(first.Clan.ShortName), "No generation replaced the prior one.");
             Assert.That(Directory.GetFiles(directory).Where(file => !file.EndsWith(HumanTurnAutosave.Filename)), Is.Empty,
                 "No temp file is left beside the container.");
+            LogAssert.NoUnexpectedReceived();
         }
     }
 
@@ -410,6 +467,8 @@ public sealed partial class ArmyUiInputTests
             yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "No committed-idle permit at human turn.");
             var saved = Game.Current.GetCurrentPlayer().Clan.ShortName;
             int turn = Game.Current.GetCurrentPlayer().Turn;
+            int gold = Game.Current.GetCurrentPlayer().Gold;
+            int heroes = Game.Current.GetCurrentPlayer().GetArmies().Count(army => army is Wism.Client.MapObjects.Hero);
             PersistanceManager.Save("WISM1.SAV", "Recovery slot", unity);
             var autosaveBytes = AutosaveBytes(directory);
 
@@ -420,22 +479,21 @@ public sealed partial class ArmyUiInputTests
             yield return WaitFor(() => Game.IsInitialized() && Game.Current != game &&
                 FindManager() != null && FindManager() != halted, () => "Recovery scene did not rebuild.");
             RebindManagers();
-            yield return WaitFor(() => unity.HasCurrentSavePermit(), () => "Restored turn never reached committed idle.");
+            yield return WaitForRestoredTurnRelease("slot load");
 
             Assert.That(unity.IsExecutionHalted, Is.False);
             Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False);
             Assert.That(Game.Current.GetCurrentPlayer().Clan.ShortName, Is.EqualTo(saved));
             Assert.That(Game.Current.GetCurrentPlayer().Turn, Is.EqualTo(turn));
-            // Later ordinary commands may follow the load; only a rerun of turn startup is forbidden.
-            var commands = manager.ControllerProvider.CommandController.GetCommands().ToList();
-            var load = commands.LastOrDefault(command => command is LoadGameCommand);
-            Assert.That(load, Is.Not.Null, "The recovery load was not committed.");
-            Assert.That(commands.Any(command => command.Id > load.Id && command is StartTurnCommand), Is.False,
-                "A restored turn must not rerun turn startup.");
+            AssertNoStartupReplayAfterLoad(gold, heroes);
             Assert.That(unity.LastCommandId, Is.EqualTo(manager.ControllerProvider.CommandController.GetLastCommand().Id));
             Assert.That(unity.GetComponent<RecoveryPanel>() == null || !unity.GetComponent<RecoveryPanel>().IsShown, Is.True);
             Assert.That(AutosaveGenerationTurn(directory, false), Is.EqualTo(AutosaveGenerationTurnFromBytes(autosaveBytes)),
                 "Restoring a turn must not write a new turn-start generation.");
+            // The rebuild opened a new session, so only the restored-turn suppression marks this turn complete.
+            Assert.That(PersistanceManager.SaveHumanTurnStart(unity), Is.False,
+                "The checkpoint attested and suppressed the restored turn before releasing input.");
+            Assert.That(AutosaveGenerationTurn(directory, false), Is.EqualTo(AutosaveGenerationTurnFromBytes(autosaveBytes)));
             PersistanceManager.Save("WISM2.SAV", "After recovery", unity);
             Assert.That(File.Exists(Path.Combine(directory, "WISM2.SAV")), Is.True);
         }
@@ -457,15 +515,19 @@ public sealed partial class ArmyUiInputTests
             yield return DriveStartupUntil(() => unity.HasCurrentSavePermit() && File.Exists(AutosavePath(directory)), null);
             var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
             Assert.That(latest.HumanId, Is.EqualTo(second.Clan.ShortName));
+            int gold = second.Gold;
+            int heroes = second.GetArmies().Count(army => army is Wism.Client.MapObjects.Hero);
 
             yield return Fault();
             var halted = unity;
             yield return Press("RecoveryLatestAutosave");
             yield return WaitFor(() => FindManager() != null && FindManager() != halted && Game.IsInitialized());
             RebindManagers();
-            yield return WaitFor(() => unity.HasCurrentSavePermit());
+            yield return WaitForRestoredTurnRelease("latest autosave");
             Assert.That(Game.Current.GetCurrentPlayer().Clan.ShortName, Is.EqualTo(second.Clan.ShortName));
             Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False);
+            // Restoring the turn-start checkpoint must not hand out the free hero or production again.
+            AssertNoStartupReplayAfterLoad(gold, heroes);
         }
     }
 
@@ -481,6 +543,103 @@ public sealed partial class ArmyUiInputTests
         yield return new WaitForLastCommand(manager.ControllerProvider);
         yield return DriveStartupUntil(() => input.CanAcceptGameplayInput &&
             unity.LastCommandId == manager.ControllerProvider.CommandController.GetLastCommand().Id, null);
+    }
+
+    private GameObject ProductionPanel() =>
+        (GameObject)typeof(UnityManager).GetField("productionPanel",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(unity);
+
+    private static SolicitInput OpenHeroNamingDialog()
+    {
+        var hero = GameObject.FindGameObjectWithTag("SolicitInputPanel")?.GetComponent<SolicitInput>();
+        return hero != null && hero.IsInitialized() ? hero : null;
+    }
+
+    // Scheduling-independent startup gate: the interactive turn-1 hero naming dialog is a pending
+    // human interaction. It opens only after this human's StartTurnCommand committed, and it holds
+    // HireHeroCommand InProgress until answered, so the checkpoint cannot have run yet. The test
+    // asserts the gate at that boundary, then answers the dialog and leaves the rest to the caller.
+    private IEnumerator AssertGateAtHeroNamingBoundary(Player human, string directory, GameObject production)
+    {
+        var deadline = Time.realtimeSinceStartup + 30f;
+        SolicitInput hero;
+        while ((hero = OpenHeroNamingDialog()) == null)
+        {
+            Assert.That(unity.IsExecutionHalted, Is.False, () => "Halted during startup: " + unity.FaultSummary);
+            Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), "The free turn-1 hero naming dialog never opened.");
+            Assets.Scripts.Tests.PlayMode.Common.WismTestAction.AcknowledgeTurnAnnouncementIfPending(input);
+            yield return null;
+        }
+
+        var commands = manager.ControllerProvider.CommandController.GetCommands().ToList();
+        var startTurn = commands.OfType<StartTurnCommand>().LastOrDefault(command => ReferenceEquals(command.Player, human));
+        var hire = commands.OfType<HireHeroCommand>().LastOrDefault(command => startTurn != null && command.Id > startTurn.Id);
+        Assert.That(startTurn, Is.Not.Null, "Fixture: this human's startup was queued.");
+        Assert.That(startTurn.Result, Is.EqualTo(ActionState.Succeeded), "The dialog follows a committed turn start.");
+        Assert.That(unity.LastCommandId, Is.GreaterThanOrEqualTo(startTurn.Id));
+        Assert.That(hire, Is.Not.Null);
+        Assert.That(unity.LastCommandId, Is.LessThan(hire.Id), "The hero hire is still pending at the dialog.");
+
+        Assert.That(unity.AwaitingTurnCheckpoint, Is.True, "A committed human turn start awaits its checkpoint.");
+        Assert.That(unity.HasCurrentSavePermit(), Is.False, "No Save permit while startup is pending.");
+        Assert.That(input.CanAcceptGameplayInput, Is.False);
+        Assert.That(input.TryExecuteGameplayAction(GameplayAction.NextArmy), Is.False, "No map order before the checkpoint.");
+        Assert.That(input.TryExecuteGameplayAction(GameplayAction.ManageProduction), Is.False,
+            "No production order before the checkpoint.");
+        if (production != null) Assert.That(production.activeInHierarchy, Is.False, "No production panel before the checkpoint.");
+        Assert.That(manager.ControllerProvider.CommandController.GetLastCommand().Id, Is.EqualTo(commands.Last().Id),
+            "Refused orders queued nothing.");
+        if (File.Exists(AutosavePath(directory)))
+        {
+            var latest = new HumanTurnAutosave(directory, PersistanceManager.SaveAuthorization).ReadGeneration(false);
+            Assert.That(latest.HumanId == human.Clan.ShortName && latest.Turn == human.Turn, Is.False,
+                "This turn's checkpoint is not written before startup completes.");
+        }
+
+        hero.SetInputText("Lowenbrau");
+        hero.Ok();
+    }
+
+    // A restored turn has no startup interaction. Until the checkpoint attests the rebuilt context and
+    // suppresses the restored turn, every frame must refuse orders and show no replayed startup UI.
+    // Dialogs are deliberately not answered here: a replayed one would hang and fail with a diagnosis.
+    private IEnumerator WaitForRestoredTurnRelease(string context, float seconds = 30f)
+    {
+        var deadline = Time.realtimeSinceStartup + seconds;
+        int refusedFrames = 0;
+        while (!unity.HasCurrentSavePermit())
+        {
+            Assert.That(unity.IsExecutionHalted, Is.False, () => context + " halted: " + unity.FaultSummary);
+            Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline),
+                () => $"{context}: restored turn never reached committed idle (mode {input.InputMode}, " +
+                    $"awaiting {unity.AwaitingTurnCheckpoint}, refusedFrames {refusedFrames}).");
+            Assert.That(input.CanAcceptGameplayInput, Is.False, context + ": no order before suppression/attestation.");
+            Assert.That(input.TryExecuteGameplayAction(GameplayAction.NextArmy), Is.False, context);
+            Assert.That(OpenHeroNamingDialog(), Is.Null, context + ": the hero dialog is not replayed.");
+            var production = ProductionPanel();
+            Assert.That(production == null || !production.activeInHierarchy, Is.True, context + ": no replayed production panel.");
+            refusedFrames++;
+            yield return null;
+        }
+        Assert.That(unity.AwaitingTurnCheckpoint, Is.False, context);
+        Assert.That(input.CanAcceptGameplayInput, Is.True, context + ": the first order is accepted after attestation.");
+    }
+
+    private void AssertNoStartupReplayAfterLoad(int gold, int heroes)
+    {
+        // Later ordinary commands may follow the load; only a rerun of turn startup or its rewards is forbidden.
+        var commands = manager.ControllerProvider.CommandController.GetCommands().ToList();
+        var load = commands.LastOrDefault(command => command is LoadGameCommand);
+        Assert.That(load, Is.Not.Null, "The recovery load was not committed.");
+        var replayed = commands.Where(command => command.Id > load.Id && (command is StartTurnCommand ||
+            command is RecruitHeroCommand || command is HireHeroCommand || command is ReviewProductionCommand ||
+            command is RenewProductionCommand)).Select(command => command.GetType().Name).ToList();
+        Assert.That(replayed, Is.Empty, "A restored turn must not rerun turn startup.");
+        var player = Game.Current.GetCurrentPlayer();
+        Assert.That(player.Gold, Is.EqualTo(gold), "No startup income or hero cost was replayed.");
+        Assert.That(player.GetArmies().Count(army => army is Wism.Client.MapObjects.Hero), Is.EqualTo(heroes), "No startup hero was replayed.");
+        var production = ProductionPanel();
+        Assert.That(production == null || !production.activeInHierarchy, Is.True, "No replayed production panel.");
     }
 
     // Answers startup dialogs (announcement, optional hero offer, production panel) every frame
@@ -567,6 +726,17 @@ public sealed partial class ArmyUiInputTests
         var copy = PlayModeSaveIsolation.CreateTestDirectory("autosave-before");
         File.WriteAllBytes(AutosavePath(copy), bytes);
         return AutosaveGenerationTurn(copy, false);
+    }
+
+    // Test assembly access only: preserve the production exception type and stack for assertions.
+    private static object InvokeRecoveryFixture(Func<object> invoke)
+    {
+        try { return invoke(); }
+        catch (System.Reflection.TargetInvocationException error) when (error.InnerException != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+            throw;
+        }
     }
 }
 

@@ -76,9 +76,9 @@ namespace Assets.Scripts.UI
 
             var autosaves = WismUiFactory.CreateRow(panel, "RecoveryAutosaveRow");
             Bind(WismUiFactory.CreateButton(autosaves, "RecoveryLatestAutosave", "Latest Autosave",
-                "recovery.autosave.latest", "recovery.autosave.latest", overlapPriority: 100), () => manager.RecoverFromAutosave(false));
+                "recovery.autosave.latest", "recovery.autosave.latest", overlapPriority: 100), () => manager.RecoverFromAutosave(false), minimumWidth: 200f);
             Bind(WismUiFactory.CreateButton(autosaves, "RecoveryPreviousAutosave", "Previous Checkpoint",
-                "recovery.autosave.previous", "recovery.autosave.previous", overlapPriority: 100), () => manager.RecoverFromAutosave(true));
+                "recovery.autosave.previous", "recovery.autosave.previous", overlapPriority: 100), () => manager.RecoverFromAutosave(true), minimumWidth: 200f);
 
             var slots = WismUiFactory.CreateRow(panel, "RecoverySlotRow");
             for (int slot = 1; slot <= UnityManager.SaveLoadPickerSlotCount; slot++)
@@ -96,10 +96,10 @@ namespace Assets.Scripts.UI
             canvasRoot.SetActive(false);
         }
 
-        private static void Bind(Button button, Action action)
+        private static void Bind(Button button, Action action, float minimumWidth = 72f)
         {
             var layout = button.GetComponent<LayoutElement>();
-            layout.minWidth = 72f;
+            layout.minWidth = minimumWidth;
             layout.minHeight = 32f;
             layout.preferredHeight = 32f;
             button.onClick.AddListener(() => action());

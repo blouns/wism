@@ -14,12 +14,12 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator SupportedSavePicker_LongNameSlot8AndRepeatedOpenPreserveSelection()
     {
-        var directory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "WismPlayModeSaves", "SupportedPicker-" + Guid.NewGuid().ToString("N")));
+        // Test-owned evidence stays under the isolated root for runner accounting and retention.
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("supported-picker");
         var previousDirectory = PersistanceManager.SaveDirectory;
         const string longName = "Illuria Grey Dwarves navy practice - ready";
         try
         {
-            Directory.CreateDirectory(directory);
             PersistanceManager.SaveDirectory = directory;
             var path = Path.Combine(directory, "WISM8.SAV");
             File.WriteAllText(path, JsonConvert.SerializeObject(new { DisplayName = longName }));
@@ -47,19 +47,18 @@ public sealed partial class ArmyUiInputTests
         {
             unity.SaveLoadPicker.Cancel();
             PersistanceManager.SaveDirectory = previousDirectory;
-            if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }
 
     [UnityTest]
     public IEnumerator SupportedSavePicker_SaveReopenPreservesOldNameAndRefitsEdits()
     {
-        var directory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "WismPlayModeSaves", "SupportedPicker-" + Guid.NewGuid().ToString("N")));
+        // Test-owned evidence stays under the isolated root for runner accounting and retention.
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("supported-picker");
         var previousDirectory = PersistanceManager.SaveDirectory;
         const string oldName = "Illuria Grey Dwarves navy practice - ready";
         try
         {
-            Directory.CreateDirectory(directory);
             PersistanceManager.SaveDirectory = directory;
             var path = Path.Combine(directory, "WISM8.SAV");
             File.WriteAllText(path, JsonConvert.SerializeObject(new { DisplayName = oldName }));
@@ -89,7 +88,6 @@ public sealed partial class ArmyUiInputTests
         {
             unity.SaveLoadPicker.Cancel();
             PersistanceManager.SaveDirectory = previousDirectory;
-            if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }
 
