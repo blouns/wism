@@ -84,6 +84,8 @@ public sealed partial class ArmyUiInputTests
         var originalSnapshot = PersistanceManager.GetLastSnapshot();
         string filename = "observe-proof-" + System.Guid.NewGuid().ToString("N") + ".json";
         string path = Path.Combine(PersistanceManager.SaveDirectory, filename);
+        // Preference changes and snapshot reads below do not transition, so one real permit covers both saves.
+        yield return SavePermitTestWait.Until(unity, "Observe preference save");
         try
         {
             Assert.That(JsonConvert.DeserializeObject<Assets.Scripts.Persistance.Entities.UnityGameEntity>("{}").ObserveAiMovement, Is.True);

@@ -1130,6 +1130,7 @@ public sealed partial class GameSetupPointerMatrixTests
             var unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
             yield return WaitFor(() => unity.GetComponent<InputManager>().InputMode == InputMode.Game, "Save fixture ready");
             var expected = Game.Current.Players.Select(player => player.Clan.ShortName + ":" + player.IsHuman + ":" + player.AiDifficulty + ":" + player.Capitol?.ShortName).ToArray();
+            yield return SavePermitTestWait.Until(unity, "Settings regression fixture save");
             PersistanceManager.Save("WISM3.SAV", "Settings regression fixture", unity);
             UnityManager.SetNewGameSettings(null);
             UnityModKitRuntimeSelection.Clear();
@@ -1196,6 +1197,7 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return WaitFor(() => unity.InputManager.InputMode == InputMode.Game && unity.InputManager.CanAcceptGameplayInput &&
                 unity.LastCommandId == unity.GameManager.ControllerProvider.CommandController.GetLastCommand().Id,
                 "Source save is a playable campaign");
+            yield return SavePermitTestWait.Until(unity, "Startup retry source save");
             PersistanceManager.Save("WISM3.SAV", "Startup retry", unity);
             var badPath = Path.Combine(directory, "invalid-startup.sav");
             File.WriteAllText(badPath, "{not-json");
@@ -1250,6 +1252,7 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return WismTestAction.AcceptNewHeroOffer();
             var unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
             yield return WaitFor(() => unity.GetComponent<InputManager>().InputMode == InputMode.Game, "Saved world ready");
+            yield return SavePermitTestWait.Until(unity, "Cross-world source save");
             PersistanceManager.Save("WISM1.SAV", "Cross-world snapshot", unity);
             var path = Path.Combine(directory, "WISM1.SAV");
             var valid = File.ReadAllText(path);
@@ -1287,7 +1290,6 @@ public sealed partial class GameSetupPointerMatrixTests
             var camera = Camera.main.transform.position;
             var modPath = ModFactory.ModPath;
             var worldPath = ModFactory.WorldPath;
-            var load = typeof(GameManager).GetMethod("LoadGame", BindingFlags.NonPublic | BindingFlags.Instance);
             var broken = JObject.Parse(valid);
             broken["WismGameEntity"]["Random"] = null;
             File.WriteAllText(path, broken.ToString());
@@ -1299,25 +1301,38 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return WaitFor(() => unity.SaveLoadPicker.IsInitialized(), "Cross-world load picker");
             var picker = unity.SaveLoadPicker;
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1").GetComponent<RectTransform>());
+            // Mod globals were touched before ValidateLoad refused the snapshot, so the live game is
+            // no longer trusted: InputManager faults ("LoadGame:mutation") instead of returning control.
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("WISM execution halted"));
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
-            yield return WaitFor(() => unity.InputManager.InputMode == InputMode.Game && unity.InputManager.CanAcceptGameplayInput,
-                "Cross-world rejection returns gameplay control");
+            yield return WaitFor(() => unity.IsExecutionHalted && unity.GetComponent<RecoveryPanel>()?.IsShown == true,
+                "Cross-world mutation failure halts the suspect context");
             Assert.That(Game.Current, Is.SameAs(game));
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(scene));
             Assert.That(Camera.main.transform.position, Is.EqualTo(camera));
             Assert.That(ModFactory.ModPath, Is.EqualTo(modPath));
             Assert.That(ModFactory.WorldPath, Is.EqualTo(worldPath));
-            Assert.That(unity.InputManager.CanAcceptGameplayInput, Is.True);
+            Assert.That(unity.FaultSummary, Does.Contain("LoadGame:mutation"));
+            Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.True);
+            Assert.That(unity.HasCurrentSavePermit(), Is.False);
+            Assert.That(unity.InputManager.CanAcceptGameplayInput, Is.False);
+            Assert.That(() => PersistanceManager.Save("WISM2.SAV", "Suspect context", unity), Throws.InstanceOf<InvalidOperationException>());
+            Assert.That(File.Exists(Path.Combine(directory, "WISM2.SAV")), Is.False);
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(rejectedBytes));
 
+            // Retry through the real recovery route, which reads and preflights slot 1 before any change
+            // and carries the checked snapshot (not the filename) into the scene load.
             File.WriteAllText(path, valid);
-            load.Invoke(unity.GameManager, new object[] { path });
+            Assert.That(unity.RecoverFromSaveSlot(1), Is.True, "Recovery from the valid slot is accepted");
             File.Delete(path);
             yield return WaitFor(() => UnityEngine.Object.FindAnyObjectByType<UnityManager>() is UnityManager loaded &&
                 !loaded.AwaitingInitialLoad && loaded.InputManager.InputMode == InputMode.Game &&
                 SceneManager.GetActiveScene().name == "TestWorld", "Checked snapshot survives source deletion");
             Assert.That(PersistanceManager.GetLastSnapshot().DisplayName, Is.EqualTo("Cross-world snapshot"));
             Assert.That(Game.Current, Is.Not.SameAs(game));
+            var recovered = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
+            Assert.That(recovered.IsExecutionHalted, Is.False, "A successful recovery load clears the fault");
+            Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False);
         }
         finally
         {

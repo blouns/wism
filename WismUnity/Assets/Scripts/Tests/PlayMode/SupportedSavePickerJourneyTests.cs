@@ -29,6 +29,7 @@ public sealed partial class ArmyUiInputTests
             {
                 picker.Initialize(unity, false);
                 yield return null;
+                AssertPickerTextBindings(picker.transform);
                 Assert.That(picker.SelectedIndex, Is.EqualTo(-1));
                 var field = picker.transform.Find("Filename8").GetComponent<InputField>();
                 Assert.That(field.text, Is.EqualTo(longName));
@@ -68,6 +69,7 @@ public sealed partial class ArmyUiInputTests
             {
                 picker.Initialize(unity, true);
                 yield return null;
+                AssertPickerTextBindings(picker.transform);
                 var field = picker.transform.Find("Filename8").GetComponent<InputField>();
                 Assert.That(field.text, Is.EqualTo(oldName), "Opening Save must not silently shorten an existing name.");
                 AssertCompletePickerName(field, oldName);
@@ -88,6 +90,22 @@ public sealed partial class ArmyUiInputTests
         {
             unity.SaveLoadPicker.Cancel();
             PersistanceManager.SaveDirectory = previousDirectory;
+        }
+    }
+
+    private static void AssertPickerTextBindings(Transform picker)
+    {
+        for (int slot = 1; slot <= 8; slot++)
+        {
+            var row = picker.Find("Filename" + slot);
+            Assert.That(row, Is.Not.Null, "Missing filename row " + slot);
+            var field = row.GetComponent<InputField>();
+            Assert.That(field, Is.Not.Null, "Missing input field for slot " + slot);
+            Assert.That(field.textComponent, Is.Not.Null, "Unbound input text for slot " + slot);
+            var label = row.Find("Text");
+            Assert.That(label, Is.Not.Null, "Missing text child for slot " + slot);
+            Assert.That(field.textComponent, Is.SameAs(label.GetComponent<Text>()),
+                "Slot " + slot + " must bind its own Text child, not another row or placeholder.");
         }
     }
 

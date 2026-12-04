@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Assets.Scripts.Managers;
 using Assets.Scripts.UI;
 using Assets.Tests.PlayMode;
@@ -20,6 +21,19 @@ public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
     public IEnumerator CampaignSave_RejectedLoadPreservesActiveGameAndReturnsControl()
+        => RejectedLoadJourney(new[] { "malformed", "missing-core", "camera", "world", "deleted", "future-format", "invalid-format" }, true);
+
+    // A load that fails after mutation latches the context fault (UnityManager.ObserveCommittedCommand),
+    // so each deep failure runs in its own fixture and proves containment instead of continued play.
+    [UnityTest]
+    public IEnumerator CampaignSave_DeepRandomLoadFailureHaltsAndDeniesSaves()
+        => RejectedLoadJourney(new[] { "deep-random" }, false);
+
+    [UnityTest]
+    public IEnumerator CampaignSave_DeepCityLoadFailureHaltsAndDeniesSaves()
+        => RejectedLoadJourney(new[] { "deep-city" }, false);
+
+    private IEnumerator RejectedLoadJourney(string[] failures, bool loadLegacy)
     {
         var directory = Path.Combine(Application.temporaryCachePath, "LoadRecovery-" + Guid.NewGuid().ToString("N"));
         var previousDirectory = PersistanceManager.SaveDirectory;
@@ -34,6 +48,7 @@ public sealed partial class ArmyUiInputTests
             var runningReport = new Assets.Scripts.UnityGame.ModKit.UnityModKitSelectionReport();
             Assets.Scripts.UnityGame.ModKit.UnityModKitRuntimeSelection.Set(runningReport);
             PersistanceManager.SaveDirectory = directory;
+            yield return SavePermitTestWait.Until(unity, "Load recovery fixture save");
             PersistanceManager.Save("WISM1.SAV", "Load recovery", unity);
             var path = Path.Combine(directory, "WISM1.SAV");
             var valid = File.ReadAllText(path);
@@ -46,8 +61,9 @@ public sealed partial class ArmyUiInputTests
             yield return null;
             var camera = Camera.main.transform.position;
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().path;
-            foreach (var failure in new[] { "malformed", "missing-core", "camera", "world", "deleted", "future-format", "invalid-format", "deep-random", "deep-city" })
+            foreach (var failure in failures)
             {
+                var deep = failure.StartsWith("deep-", StringComparison.Ordinal);
                 var json = Newtonsoft.Json.Linq.JObject.Parse(valid);
                 if (failure == "missing-core") json["WismGameEntity"] = null;
                 if (failure == "future-format") json["SaveFormat"]["SchemaVersion"] = Wism.Client.Data.SaveFileFormat.CurrentVersion + 1;
@@ -71,11 +87,15 @@ public sealed partial class ArmyUiInputTests
                 var picker = unity.SaveLoadPicker;
                 yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
                 if (failure == "deleted") File.Delete(path);
+                if (deep) LogAssert.Expect(LogType.Error, new Regex("WISM execution halted"));
                 yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load"));
-                yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput &&
-                    (!failure.StartsWith("deep-", StringComparison.Ordinal) ||
-                     unity.LastCommandId >= manager.ControllerProvider.CommandController.GetLastCommand().Id),
-                    () => $"Load rejection={failure}; mode={input.InputMode}; picker={picker.OkCancelResult}");
+                if (deep)
+                    yield return WaitFor(() => unity.IsExecutionHalted &&
+                        unity.LastCommandId >= manager.ControllerProvider.CommandController.GetLastCommand().Id,
+                        () => $"Load fault={failure}; halted={unity.IsExecutionHalted}; mode={input.InputMode}; picker={picker.OkCancelResult}");
+                else
+                    yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput,
+                        () => $"Load rejection={failure}; mode={input.InputMode}; picker={picker.OkCancelResult}");
                 Assert.That(Game.Current, Is.SameAs(game), failure);
                 Assert.That(PersistanceManager.GetLastSnapshot(), Is.SameAs(previousSnapshot), failure);
                 Assert.That(Camera.main.transform.position, Is.EqualTo(camera), failure);
@@ -91,14 +111,32 @@ public sealed partial class ArmyUiInputTests
                     failure == "missing-core" ? "This save is missing its campaign data." : "Could not load the game.";
                 Assert.That(GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text,
                     Does.StartWith(messagePrefix), failure);
-                if (failure.StartsWith("deep-", StringComparison.Ordinal))
+                if (deep)
                 {
                     var command = manager.ControllerProvider.CommandController.GetLastCommand();
                     Assert.That(command.Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Failed));
+                    var after = new CountingCommand(Game.Current.GetCurrentPlayer());
+                    manager.ControllerProvider.CommandController.AddCommand(after);
                     for (int frame = 0; frame < 10; frame++) yield return null;
                     Assert.That(unity.LastCommandId, Is.EqualTo(command.Id), "A failed load must not be resubmitted each frame.");
+                    Assert.That(after.Executions, Is.Zero, failure + ": commands behind the load fault must not run.");
+                    Assert.That(unity.IsExecutionHalted, Is.True, failure);
+                    Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.True, failure);
+                    Assert.That(unity.FaultSummary, Does.Contain("LoadGameCommand"), failure);
+                    Assert.That(unity.HasCurrentSavePermit(), Is.False, failure);
+                    Assert.That(input.CanAcceptGameplayInput, Is.False, failure);
+                    Assert.That(unity.GetComponent<RecoveryPanel>()?.IsShown, Is.True, failure);
+                    Assert.Throws<InvalidOperationException>(() => PersistanceManager.Save("WISM2.SAV", "Suspect context", unity), failure);
+                    Assert.That(File.Exists(Path.Combine(directory, "WISM2.SAV")), Is.False, failure);
+                }
+                else
+                {
+                    Assert.That(unity.IsExecutionHalted, Is.False, failure + ": a preflight refusal must not fault.");
+                    yield return WaitFor(() => unity.HasCurrentSavePermit(),
+                        () => failure + ": a preflight refusal must keep the game saveable; " + SavePermitTestWait.Describe(unity));
                 }
             }
+            if (!loadLegacy) yield break;
             var legacy = Newtonsoft.Json.Linq.JObject.Parse(valid);
             legacy.Remove("SaveFormat");
             File.WriteAllText(path, legacy.ToString());
@@ -134,6 +172,7 @@ public sealed partial class ArmyUiInputTests
         try
         {
             PersistanceManager.SaveDirectory = directory;
+            yield return SavePermitTestWait.Until(unity, "Storage failure fixture save");
             PersistanceManager.Save("WISM1.SAV", "Original save", unity);
             var path = Path.Combine(directory, "WISM1.SAV");
             var original = File.ReadAllBytes(path);
@@ -185,6 +224,7 @@ public sealed partial class ArmyUiInputTests
         try
         {
             PersistanceManager.SaveDirectory = directory;
+            yield return SavePermitTestWait.Until(unity, "Blocked replacement fixture save");
             PersistanceManager.Save("WISM1.SAV", "Before replacement", unity);
             var path = Path.Combine(directory, "WISM1.SAV");
             var original = File.ReadAllBytes(path);
@@ -241,6 +281,8 @@ public sealed partial class ArmyUiInputTests
             yield return WaitFor(() => input.CanAcceptGameplayInput && input.InputMode == InputMode.Game &&
                 Game.Current.GetCurrentPlayer().Capitol.Barracks.ProducingArmy());
             var training = Game.Current.GetCurrentPlayer().Capitol.Barracks.ArmyInTraining.ArmyInfo.ShortName;
+            // The production commands invalidated the permit; the picker save needs the next committed idle.
+            yield return SavePermitTestWait.Until(unity, "Journey picker save");
 
             yield return PressJourneyKey(Key.S);
             yield return WaitFor(() => input.InputMode == InputMode.SaveGamePicker && unity.SaveLoadPicker.IsInitialized());

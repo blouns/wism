@@ -123,6 +123,22 @@ public sealed partial class GameSetupPointerMatrixTests
                 Sea = coordinates[2], Land = coordinates[3], SuppliedUnits = true, PaidProduction = false });
             NavyEqual(initialized["Random"], NavyState()["Random"], "Staging RNG");
             NavyEqual(initialized["World"]["Locations"], NavyState()["World"]["Locations"], "Staging boons/sites");
+            // Staging was direct construction. Commit a native select/deselect of the staged ship so the
+            // ready permit is attested after staging; each queue step revokes any earlier permit.
+            var stagedCommandId = native.LastCommandId;
+            var shipMoves = ship.MovesRemaining;
+            native.GameManager.SelectArmies(new List<Army> { ship });
+            yield return WaitFor(() => Game.Current.ArmiesSelected() && NavyDrained(native), "Native ready-boundary selection");
+            Assert.That(Game.Current.GetSelectedArmies().Select(a => a.Id), Is.EqualTo(new[] { ship.Id }));
+            yield return NavyDeselect(native);
+            Assert.That(native.LastCommandId, Is.GreaterThan(stagedCommandId + 1), "Select and deselect both committed natively.");
+            receipt["ReadyBoundary"] = JObject.FromObject(new { StagedCommandId = stagedCommandId,
+                CommittedCommandId = native.LastCommandId, SelectedIds = new[] { ship.Id } });
+            Assert.That(ship.Tile, Is.SameAs(route[1]));
+            Assert.That(ship.MovesRemaining, Is.EqualTo(shipMoves));
+            NavyEqual(initialized["Random"], NavyState()["Random"], "Ready boundary RNG");
+            NavyEqual(initialized["World"]["Locations"], NavyState()["World"]["Locations"], "Ready boundary boons/sites");
+            yield return SavePermitTestWait.Until(native, "Navy ready save", 60f);
             var ready = NavySave(directory, "ready", native, receipt);
             receipt["ReadyPath"] = ready;
             receipt["ReadySha256"] = NavyHash(ready);
@@ -145,6 +161,8 @@ public sealed partial class GameSetupPointerMatrixTests
                 yield return NavyDeselect(native);
                 NavyEqual(initialized["Random"], NavyState()["Random"], stages[i] + " RNG");
                 NavyEqual(initialized["World"]["Locations"], NavyState()["World"]["Locations"], stages[i] + " sites");
+                // Moves and deselection are queue transitions; save only at the next committed idle.
+                yield return SavePermitTestWait.Until(native, "Navy " + stages[i] + " save");
                 var path = NavySave(directory, stages[i], native, receipt);
                 yield return NavyReload(native, path, receipt);
             }
@@ -255,6 +273,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var path = Path.Combine(directory, name + ".SAV");
         Assert.That(File.Exists(path), Is.False, "Never replace an existing output.");
         Assert.That(NavyDrained(native), Is.True, "Save requires the complete native queue to drain.");
+        Assert.That(native.HasCurrentSavePermit(), Is.True, "Save requires the native committed-idle permit.");
         NavyNoPendingControls(native);
         PersistanceManager.Save(name + ".SAV", "Illuria Grey Dwarves navy practice - " + name, native);
         var saved = SaveFileFormat.Read(File.ReadAllText(path));

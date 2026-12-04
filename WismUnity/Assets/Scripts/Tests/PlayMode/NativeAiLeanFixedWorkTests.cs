@@ -34,7 +34,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var args = Environment.GetCommandLineArgs();
         string output = NativeAiOutput(args);
         foreach (var name in new[] { "lean-summary.json", "lean-commands.jsonl", "lean-plans.jsonl",
-            "lean-initial.json.gz", "lean-final.json.gz" })
+            "lean-initial.json.gz", "lean-final.json.gz", "lean-ui-input.json" })
             Assert.That(File.Exists(Path.Combine(output, name)), Is.False, "Fresh admitted lean output only");
         Assert.That(args.Contains("-wism-profile") || args.Contains("-wism-autoplay"), Is.False);
         Assert.That(PlaytestPerformance.Instance, Is.Null);
@@ -46,6 +46,7 @@ public sealed partial class GameSetupPointerMatrixTests
         NativeAiResponsivenessClock clock = null;
         GameObject observerObject = null;
         LeanNativeWork data = null;
+        NativeAiUiAckProbe inputProbe = null;
         bool stopped = false;
         string stopReason = null;
         JObject initial = null, final = null;
@@ -55,7 +56,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var report = new JObject { ["Schema"] = 1, ["Mode"] = "LeanBoundaryAndCommandIdentityOnly",
             ["Status"] = "Incomplete", ["RequestedCompletedEndTurns"] = 3,
             ["WorkLimitMsIncludingSetup"] = 300000,
-            ["InputMetric"] = "None; native UI/render remain active, no physical-input latency claim",
+            ["InputMetric"] = "Scheduled scripted UI deadline to real EventSystem acknowledgment; censored verdict in lean-ui-input.json",
             ["DeepTraceEquivalenceAvailable"] = false, ["NoWarmupDiscarded"] = true };
         try
         {
@@ -143,8 +144,9 @@ public sealed partial class GameSetupPointerMatrixTests
             report["InitialFullOrderedStateAndRngSha256"] = NativeAiHash(initial.ToString(Formatting.None));
             data = new LeanNativeWork(unity);
             data.Install();
+            inputProbe = NativeAiUiAckProbe.ForScene(mouse, unity);
             Assert.That(JToken.DeepEquals(initial, NativeAiWorkState(unity)), Is.True, "Setup observer must not alter state/RNG");
-            var probe = new PerformanceProbe(data.Sample);
+            var probe = new PerformanceProbe(data.Sample, name => { if (name == "ai-plan-total") { data.PlanStartQueries = PerformanceProbe.Current.PathQueries; data.PlanStartNodes = PerformanceProbe.Current.ExpandedNodes; } });
             PerformanceProbe.Current = probe;
             report["SetupIncludingSceneAndInitialIdentityMs"] = entire.Elapsed.TotalMilliseconds;
 
@@ -152,6 +154,7 @@ public sealed partial class GameSetupPointerMatrixTests
                 if (stopped) return;
                 stopped = true; unity.enabled = false; clock.Observe = null;
                 data.Stop();
+                inputProbe.Stop();
                 if (PerformanceProbe.Current == probe) PerformanceProbe.Current = priorProbe;
                 // Exact final boundary snapshot, OUTSIDE all measured work/observer clocks.
                 var snapshotTimer = Stopwatch.StartNew();
@@ -170,13 +173,15 @@ public sealed partial class GameSetupPointerMatrixTests
                 else if (data.Complete) stopReason = "FixedWorkComplete";
                 if (stopReason != null) stop();
             };
-            data.Start(); unity.enabled = true; Time.fixedDeltaTime = .02f; Time.timeScale = 1;
+            data.Start(); inputProbe.Start(); unity.enabled = true; Time.fixedDeltaTime = .02f; Time.timeScale = 1;
             while (!stopped && clock.Error == null)
             {
                 yield return null;
                 if (stopped) break;
                 if (clock.Error != null) { stopReason = "ObserverFailure"; stop(); break; }
                 data.Frame();
+                inputProbe.Frame();
+                if (inputProbe.Error != null) { stopReason = "InputProbeFailure"; stop(); }
                 if (entire.Elapsed.TotalMilliseconds >= 300000) { stopReason = "WallTimeoutCensored"; stop(); }
             }
             if (!stopped) { stopReason = "ObserverFailure"; stop(); }
@@ -184,6 +189,7 @@ public sealed partial class GameSetupPointerMatrixTests
             Assert.That(stopReason, Is.EqualTo("FixedWorkComplete"));
             Assert.That(data.Complete && data.EndTurns == 3 && data.Active == null, Is.True);
             Assert.That(data.Plans.Count, Is.GreaterThan(0));
+            Assert.That(inputProbe.Error, Is.Null);
             Assert.That((int)clientField.GetValue(publisher), Is.Zero, "No client even if later disconnected");
             Assert.That((bool)disposedField.GetValue(publisher), Is.False);
             Assert.That((bool)listeningField.GetValue(publisher), Is.True);
@@ -201,12 +207,29 @@ public sealed partial class GameSetupPointerMatrixTests
             if (unity != null) unity.enabled = false;
             if (clock != null) clock.Observe = null;
             data?.Stop();
+            inputProbe?.Stop();
             try { data?.Restore(); }
             finally
             {
                 PerformanceProbe.Current = priorProbe;
                 Time.timeScale = priorScale; Time.fixedDeltaTime = priorFixed;
                 if (observerObject != null) Object.DestroyImmediate(observerObject);
+                inputProbe?.Dispose();
+            }
+            if (inputProbe != null)
+            {
+                var inputReport = inputProbe.Report();
+                NativeAiWriteNew(Path.Combine(output, "lean-ui-input.json"),
+                    Encoding.UTF8.GetBytes(inputReport.ToString(Formatting.None)));
+                // Acceptance uses only the censored verdict; never a completed-only p95.
+                report["ScriptedInputVerdict"] = inputReport["Verdict"];
+                report["ScriptedInputVerdictReason"] = inputReport["VerdictReason"];
+                report["ScriptedInputDue"] = inputReport["Due"];
+                report["ScriptedInputAcknowledged"] = inputReport["Acknowledged"];
+                report["ScriptedInputPendingQueued"] = inputReport["PendingQueued"];
+                report["ScriptedInputNeverQueued"] = inputReport["NeverQueued"];
+                report["ScriptedInputCensoredDeadlineP95Ms"] = inputReport["CensoredDeadlineP95Ms"];
+                report["ScriptedInputObservedModeFrames"] = inputReport["ObservedModeFrames"];
             }
             report["StopReason"] = stopReason ?? "SetupOrObserverFailure";
             report["FinalSnapshotMsExcludedFromWork"] = boundarySnapshotMs;
@@ -253,6 +276,7 @@ public sealed partial class GameSetupPointerMatrixTests
         private readonly Stopwatch work = new Stopwatch();
         private readonly List<JObject> commands = new List<JObject>();
         public readonly List<JObject> Plans = new List<JObject>();
+        public long PlanStartQueries, PlanStartNodes;
         private readonly Dictionary<Type, string> typeNames = new Dictionary<Type, string>();
         private long observerTicks, attempts, frames, over250;
         private double priorFrameMs, maxFrameMs, partialFrameMs;
@@ -318,6 +342,7 @@ public sealed partial class GameSetupPointerMatrixTests
                 var player = Game.Current.GetCurrentPlayer();
                 var row = new JObject { ["Ordinal"] = Plans.Count + 1, ["BeforeCommandId"] = unity.LastCommandId,
                     ["Clan"] = player.Clan.ShortName, ["Turn"] = player.Turn, ["WholePlanDurationMs"] = sample.DurationMs.Value };
+                row["PathQueries"] = PerformanceProbe.Current.PathQueries - PlanStartQueries; row["ExpandedNodes"] = PerformanceProbe.Current.ExpandedNodes - PlanStartNodes;
                 planBytes += Encoding.UTF8.GetByteCount(row.ToString(Formatting.None)) + 1;
                 if (planBytes > 128 * 1024) throw new IOException("LeanPlanQuotaCensored");
                 Plans.Add(row);

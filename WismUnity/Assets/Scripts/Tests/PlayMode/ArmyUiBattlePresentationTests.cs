@@ -138,7 +138,10 @@ public sealed partial class ArmyUiInputTests
         Assert.That(new Assets.Scripts.UnityGame.Persistance.Entities.UnityNewGameEntity().ShowAiCombat, Is.True);
         var oldSnapshot = PersistanceManager.GetLastSnapshot();
         var filename = "battle-setting-proof-" + System.Guid.NewGuid().ToString("N") + ".json";
-        var path = System.IO.Path.Combine(Application.persistentDataPath, filename);
+        var path = System.IO.Path.Combine(PersistanceManager.SaveDirectory, filename);
+        PlayModeSaveIsolation.AssertOutsideUserData(PersistanceManager.SaveDirectory);
+        // Saves need the real committed-human-idle permit; preference changes and file reads keep it.
+        yield return SavePermitTestWait.Until(unity, "Battle presentation setting save");
         try
         {
             PersistanceManager.Save(filename, "Legacy combat setting", unity);

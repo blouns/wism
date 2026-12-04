@@ -346,7 +346,7 @@ namespace Assets.Scripts.Managers
             if (WismUiInputAdapter.CapitalPressedThisFrame() && this.UnityManager.CanNavigateToCapital)
                 this.UnityManager.GoToCapitol(Game.Current.GetCurrentPlayer());
             else if (WismUiInputAdapter.SavePressedThisFrame())
-                this.UnityManager.HandleSaveLoadPicker(true);
+                RequestSave();
             else if (WismUiInputAdapter.ManagementOrLoadPressedThisFrame(out var shiftHeld) && shiftHeld)
                 this.UnityManager.HandleSaveLoadPicker(false);
             else if (Input.GetKeyDown(KeyCode.Period) || Input.GetKeyDown(KeyCode.KeypadPeriod))
@@ -428,7 +428,7 @@ namespace Assets.Scripts.Managers
             }
             else if (WismUiInputAdapter.SavePressedThisFrame())
             {
-                this.UnityManager.HandleSaveLoadPicker(true);
+                RequestSave();
             }
             else if (WismUiInputAdapter.ManagementOrLoadPressedThisFrame(out var shiftHeld))
             {
@@ -567,6 +567,13 @@ namespace Assets.Scripts.Managers
         public InputMode GetInputMode()
         {
             return this.InputMode;
+        }
+
+        // Keyboard Save shares the menu's reattestation wait; without a menu it opens the picker as before.
+        private void RequestSave()
+        {
+            if (this.UnityManager.GameMenu != null) this.UnityManager.GameMenu.RequestSave();
+            else this.UnityManager.HandleSaveLoadPicker(true);
         }
 
         public void HandleSaveLoadPicker(bool isSaving)
