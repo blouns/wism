@@ -59,7 +59,7 @@ public sealed partial class ArmyUiInputTests
         // Direct fixture recruitment precedes the next native draw and camera-follow tick.
         var armies = unity.GetComponent<ArmyManager>();
         yield return WaitFor(() => armies.ArmyDictionary.ContainsKey(army.Id));
-        var camera = unity.GetMainCamera();
+        var camera = GameObject.FindGameObjectWithTag("MainCamera").GetComponent<Camera>();
         var deadline = Time.realtimeSinceStartup + 2f;
         int stableFrames = 0;
         while (stableFrames < 3)
