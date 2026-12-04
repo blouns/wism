@@ -20,18 +20,19 @@ public sealed class SavedWorldIdentityTests
     [TestCase("Illuria", "Illuria", "Illuria")]
     [TestCase(null, "Illuria", "Illuria")]
     [TestCase("  ", "Illuria", "Illuria")]
-    [TestCase("TestWorld", null, "TestWorld")]
-    [TestCase("TestWorld", "", "TestWorld")]
-    public void MatchingOrSingleLegacyNameResolves(string envelope, string core, string expected)
+    public void MatchingOrAbsentEnvelopeNameResolvesToCore(string envelope, string core, string expected)
     {
         Assert.That(SavedWorldIdentity.Resolve(envelope, core), Is.EqualTo(expected));
     }
 
     [TestCase(null, null)]
     [TestCase("", " ")]
-    public void MissingWorldNameRefusedWithoutDefaultGuess(string envelope, string core)
+    [TestCase("TestWorld", null)]
+    [TestCase("TestWorld", "")]
+    public void MissingCoreWorldNameRefusedWithoutReconstruction(string envelope, string core)
     {
-        Assert.Throws<InvalidDataException>(() => SavedWorldIdentity.Resolve(envelope, core));
+        var error = Assert.Throws<InvalidDataException>(() => SavedWorldIdentity.Resolve(envelope, core));
+        Assert.That(error.Message, Does.Contain("core world"));
     }
 
     [Test]

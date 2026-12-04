@@ -11,17 +11,18 @@ namespace Wism.Client.Data
     public static class SavedWorldIdentity
     {
         /// <summary>
-        /// Load identity. Two populated names must match exactly. Exactly one populated name is the
-        /// explicit legacy fallback. No populated name is refused; there is no default-world guess.
+        /// Load identity requires a core world name. An absent envelope name is the legacy fallback;
+        /// a populated envelope must match. Do not reconstruct missing core data during preflight.
         /// </summary>
         public static string Resolve(string envelopeWorldName, string coreWorldName)
         {
             var envelope = Populated(envelopeWorldName);
-            var core = Populated(coreWorldName);
-            if (envelope != null && core != null && !string.Equals(envelope, core, StringComparison.Ordinal))
+            var core = Populated(coreWorldName) ??
+                throw new InvalidDataException("The saved game does not name its core world and cannot be loaded safely. The save has not been changed.");
+            if (envelope != null && !string.Equals(envelope, core, StringComparison.Ordinal))
                 throw new SaveCompatibilityException(
                     "This save names two different worlds and cannot be loaded safely. The save has not been changed.");
-            return core ?? envelope ?? throw new InvalidDataException("The saved game does not name its world.");
+            return core;
         }
 
         /// <summary>
