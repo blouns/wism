@@ -25,7 +25,7 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator SearchEligibility_ZeroMoveSoloRuinsKeyboardRejectsWithoutMutation()
     {
-        yield return SearchEligibilityReject("Stonehenge", false, false);
+        yield return SearchEligibilityReject("CryptKeeper", false, false);
     }
 
     [UnityTest]
@@ -37,13 +37,13 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator SearchEligibility_QueuedZeroMoveRuinsRejectsAndReturnsControl()
     {
-        yield return SearchEligibilityReject("Stonehenge", false, true);
+        yield return SearchEligibilityReject("CryptKeeper", false, true);
     }
 
     [UnityTest]
     public IEnumerator SearchEligibility_OneMoveHeroKeyboardRedeemsExactlyOnce()
     {
-        yield return SearchEligibilityStage("Stonehenge", 1, false, false);
+        yield return SearchEligibilityStage("CryptKeeper", 1, false, false);
         var site = hero.Tile.Location;
         var boon = site.Boon;
         var gold = hero.Player.Gold;
@@ -147,9 +147,14 @@ public sealed partial class ArmyUiInputTests
         searchEligibilityFault = null;
         yield return WaitFor(SearchEligibilityQueueEmpty);
         Assert.That(Game.Current.ArmiesSelected(), Is.False);
-        // Constructed TestWorld coverage of the shared Ruins/Tomb route, not an Illuria save replay.
-        var site = World.Current.GetLocations().Single(location => location.ShortName == siteName);
-        Assert.That(site.Kind, Is.EqualTo(ordinaryOnly ? "Temple" : siteName == "CryptKeeper" ? "Tomb" : "Ruins"));
+        // Native TestWorld contains CryptKeeper (Tomb), not the mod-only Stonehenge entry.
+        // Tomb uses SearchRuinsCommand/Processor; this is not an Illuria save replay.
+        var locations = World.Current.GetLocations();
+        var matches = locations.Where(location => location.ShortName == siteName).ToArray();
+        Assert.That(matches.Length, Is.EqualTo(1), "Expected native scene site " + siteName +
+            "; actual: " + string.Join(",", locations.Select(location => location.ShortName + ":" + location.Kind)));
+        var site = matches[0];
+        Assert.That(site.Kind, Is.EqualTo(ordinaryOnly ? "Temple" : "Tomb"));
         Assert.That(site.Tile.GetAllArmies(), Is.Empty);
         site.Searched = false;
         site.Monster = null;
