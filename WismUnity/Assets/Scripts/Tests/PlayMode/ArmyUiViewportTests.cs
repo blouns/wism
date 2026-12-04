@@ -42,6 +42,7 @@ public sealed partial class ArmyUiInputTests
         var camera = Camera.main;
         var follow = camera.GetComponent<CameraFollow>();
         var originalScale = follow.scale;
+        var originalFollowEnabled = follow.enabled;
         var rows = new List<ViewportRow>();
         var overlay = new GameObject("ViewportBoundaryOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = overlay.GetComponent<Canvas>();
@@ -69,6 +70,10 @@ public sealed partial class ArmyUiInputTests
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 Assert.That(canvas.scaleFactor, Is.EqualTo(uiScale).Within(0.001f));
+                // Boundary probes span input frames; selection panning must not move their coordinates.
+                follow.ConfigureBoundsFromCurrentWorld();
+                follow.enabled = false;
+                var fixedCameraPosition = camera.transform.position;
                 var center = ScreenPoint(hero.Tile);
                 rect.anchoredPosition = center / uiScale;
                 hit.RefreshGeometry();
@@ -100,7 +105,9 @@ public sealed partial class ArmyUiInputTests
                     var point = (Vector2)camera.WorldToScreenPoint(world);
                     Assert.That(unity.WorldTilemap.GetTileAtScreenPosition(camera, point), Is.SameAs(originalTile));
                     if (accepted % 2 == 0) yield return Click(point); else yield return Tap(point);
-                    yield return WaitFor(() => Game.Current.ArmiesSelected());
+                    Assert.That(camera.transform.position, Is.EqualTo(fixedCameraPosition));
+                    yield return WaitFor(() => Game.Current.ArmiesSelected(),
+                        () => $"viewport={size};scale={uiScale};offset={x},{y};point={point};action={input.LastPrimaryAction}");
                     Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(hero));
                     Assert.That(hero.Tile, Is.SameAs(originalTile));
                     accepted++;
@@ -117,6 +124,7 @@ public sealed partial class ArmyUiInputTests
                     rejectedOverlayPresses = 10, cameraBounds = camera.pixelRect,
                     capture = Path.GetFileName(Capture($"matrix-{uiScale:0.00}")) });
                 target.SetActive(true);
+                follow.enabled = originalFollowEnabled;
             }
             Assert.That(rows.Count, Is.EqualTo(12));
         }
@@ -127,6 +135,7 @@ public sealed partial class ArmyUiInputTests
             File.WriteAllText(Path.Combine(root, "army-viewport-matrix.json"), JsonUtility.ToJson(new ViewportReport { rows = rows.ToArray() }, true));
             UnityEngine.Object.Destroy(overlay);
             follow.scale = originalScale;
+            follow.enabled = originalFollowEnabled;
             ApplyViewport(originalWidth, originalHeight);
         }
     }
