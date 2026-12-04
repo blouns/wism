@@ -90,10 +90,7 @@ public sealed partial class ArmyUiInputTests
         yield return new WaitForLastCommand(manager.ControllerProvider);
         var oldDirectory = PersistanceManager.SaveDirectory;
         var oldSnapshot = PersistanceManager.GetLastSnapshot();
-        var args = System.Environment.GetCommandLineArgs();
-        int option = System.Array.IndexOf(args, "-wism-profile-output");
-        var root = option >= 0 && option + 1 < args.Length ? args[option + 1] : Application.temporaryCachePath;
-        var directory = Path.Combine(root, "control-save-" + System.Guid.NewGuid().ToString("N"));
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("control-save");
         var path = Path.Combine(directory, "controls.json");
         try
         {
@@ -133,8 +130,6 @@ public sealed partial class ArmyUiInputTests
             PersistanceManager.SaveDirectory = oldDirectory;
             typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Invoke(null, new object[] { oldSnapshot });
-            if (File.Exists(path)) File.Delete(path);
-            if (Directory.Exists(directory)) Directory.Delete(directory);
         }
     }
 
@@ -389,10 +384,7 @@ public sealed partial class ArmyUiInputTests
 
         var oldSnapshot = PersistanceManager.GetLastSnapshot();
         var oldDirectory = PersistanceManager.SaveDirectory;
-        var args = System.Environment.GetCommandLineArgs();
-        int option = System.Array.IndexOf(args, "-wism-profile-output");
-        var root = option >= 0 && option + 1 < args.Length ? args[option + 1] : Application.temporaryCachePath;
-        var directory = Path.Combine(root, "sound-save-proof-" + System.Guid.NewGuid().ToString("N"));
+        var directory = PlayModeSaveIsolation.CreateTestDirectory("sound-save-proof");
         var path = Path.Combine(directory, "sound.json");
         try
         {
@@ -420,8 +412,6 @@ public sealed partial class ArmyUiInputTests
         {
             unity.SoundEnabled = original;
             PersistanceManager.SaveDirectory = oldDirectory;
-            if (File.Exists(path)) File.Delete(path);
-            if (Directory.Exists(directory)) Directory.Delete(directory);
             typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Invoke(null, new object[] { oldSnapshot });
         }
