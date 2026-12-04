@@ -42,7 +42,7 @@ public sealed partial class IlluriaNamedSiteJourneyTests
         new Site("EmperorsCrypt","Ruins","Tomb",7,121,18,102),
         new Site("HarvestStone","Ruins","Ruins",18,102,12,101),
         new Site("OldWoodsTower","Ruins","Ruins",12,101,29,131),
-        new Site("DruidsTemple","Ruins","Temple",29,131,49,144),
+        new Site("DruidsTemple","Ruins","Tomb",29,131,49,144),
         new Site("RuinsofKabor","Ruins","Ruins",49,144,44,98),
         new Site("NirnsCrypt","Ruins","Tomb",44,98,45,84),
         new Site("NirnsDeep","Ruins","Ruins",45,84,55,119),
