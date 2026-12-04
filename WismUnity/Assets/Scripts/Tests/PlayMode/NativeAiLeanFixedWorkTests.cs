@@ -271,6 +271,7 @@ public sealed partial class GameSetupPointerMatrixTests
     private sealed class LeanNativeWork
     {
         private readonly UnityManager unity;
+        private readonly NativeLeanTerminalLedger terminalLedger;
         private readonly FieldInfo processors;
         private List<ICommandProcessor> original, wrapped;
         private readonly Stopwatch work = new Stopwatch();
@@ -294,6 +295,7 @@ public sealed partial class GameSetupPointerMatrixTests
         public LeanNativeWork(UnityManager unity)
         {
             this.unity = unity; lastId = unity.LastCommandId;
+            terminalLedger = new NativeLeanTerminalLedger(lastId);
             processors = typeof(UnityManager).GetField("commandProcessors", BindingFlags.Instance | BindingFlags.NonPublic);
             if (processors == null) throw new InvalidOperationException("Native processor API changed");
         }
@@ -362,6 +364,7 @@ public sealed partial class GameSetupPointerMatrixTests
             {
                 if (halted) throw new InvalidOperationException("Native command after frozen boundary");
                 if (Active != null && !ReferenceEquals(Active, command)) throw new InvalidOperationException("Overlapping native commands");
+                terminalLedger.Begin(command.Id);
                 if (Active == null)
                 {
                     Active = command; actorTurn = command.Player?.Turn ?? -1;
@@ -376,8 +379,7 @@ public sealed partial class GameSetupPointerMatrixTests
             long start = Stopwatch.GetTimestamp();
             try
             {
-                if (result == ActionState.InProgress || result == ActionState.NotStarted) return;
-                if (result != ActionState.Succeeded && result != ActionState.Failed) throw new InvalidOperationException("Unknown native result");
+                if (!terminalLedger.ObserveResult(command.Id, result)) return;
                 var row = new JObject { ["Ordinal"] = commands.Count + 1, ["CommandId"] = command.Id,
                     ["Type"] = TypeName(command), ["Clan"] = command.Player?.Clan.ShortName, ["ActorTurnBefore"] = actorTurn,
                     ["NativeResult"] = result.ToString(), ["CoreResult"] = command.Result.ToString() };
@@ -390,7 +392,11 @@ public sealed partial class GameSetupPointerMatrixTests
                     else if (command.Result != ActionState.Succeeded || command.Player == null || command.Player.Turn != actorTurn + 1 ||
                         Game.Current.Players.IndexOf(Game.Current.GetCurrentPlayer()) == actorIndex || Game.Current.GameState != GameState.StartingTurn)
                         throw new InvalidOperationException("EndTurn transition mismatch");
-                    else EndTurns++;
+                    else
+                    {
+                        EndTurns++;
+                        if (EndTurns == 3) terminalLedger.Seal();
+                    }
                 }
                 lastTerminal = command; lastResult = result; Active = null;
             }
@@ -406,12 +412,10 @@ public sealed partial class GameSetupPointerMatrixTests
                 if (planningSubscopeThisTick && totalsThisTick != 1) throw new InvalidOperationException("Missing whole-plan total");
                 totalsThisTick = 0;
                 planningSubscopeThisTick = false;
-                if (unity.LastCommandId != lastId)
-                {
-                    if (unity.LastCommandId != lastId + 1 || lastTerminal == null || lastTerminal.Id != unity.LastCommandId || Active != null)
-                        throw new InvalidOperationException("Unobserved/nonterminal native command advance");
-                    lastId = unity.LastCommandId;
-                }
+                terminalLedger.ValidateWatermark(unity.LastCommandId, Active?.Id);
+                if (commands.Count != terminalLedger.TerminalCount)
+                    throw new InvalidOperationException("Terminal ledger/row count mismatch");
+                lastId = unity.LastCommandId;
                 if (EndTurns != 3) return;
                 if (!(lastTerminal is EndTurnCommand) || lastResult != ActionState.Succeeded || Active != null || Game.Current.GameState != GameState.StartingTurn)
                     throw new InvalidOperationException("Wrong completed-work boundary");
@@ -467,5 +471,153 @@ public sealed partial class GameSetupPointerMatrixTests
                 return result;
             }
         }
+    }
+}
+
+// Test-only contiguous prefix ledger; each terminal result still has its full row above.
+internal sealed class NativeLeanTerminalLedger
+{
+    private int terminalId;
+    private int? activeId;
+    private bool sealedBoundary;
+    internal int TerminalCount { get; private set; }
+
+    internal NativeLeanTerminalLedger(int initialWatermark) => terminalId = initialWatermark;
+
+    internal void Begin(int id)
+    {
+        if (sealedBoundary) throw new InvalidOperationException("Native command after completed-work boundary");
+        if (id != checked(terminalId + 1) || (activeId.HasValue && activeId.Value != id))
+            throw new InvalidOperationException("Missing, duplicate or overlapping native command");
+        activeId = id;
+    }
+
+    internal bool ObserveResult(int id, ActionState result)
+    {
+        if (sealedBoundary || activeId != id || id != checked(terminalId + 1))
+            throw new InvalidOperationException("Unbegun or duplicate native result");
+        if (result == ActionState.NotStarted || result == ActionState.InProgress) return false;
+        if (result != ActionState.Succeeded && result != ActionState.Failed)
+            throw new InvalidOperationException("Unknown native result");
+        terminalId = id;
+        activeId = null;
+        TerminalCount++;
+        return true;
+    }
+
+    internal void ValidateWatermark(int managerWatermark, int? observedActiveId)
+    {
+        if (managerWatermark != terminalId || observedActiveId != activeId ||
+            (activeId.HasValue && activeId.Value != checked(terminalId + 1)))
+            throw new InvalidOperationException("Unobserved/nonterminal native command advance");
+    }
+
+    internal void Seal()
+    {
+        if (activeId.HasValue) throw new InvalidOperationException("Active command at completed-work boundary");
+        sealedBoundary = true;
+    }
+}
+
+// Pure observer controls: no scene, provider, game state or command execution.
+public sealed class NativeLeanTerminalLedgerTests
+{
+    [Test]
+    public void BatchRecordsEveryTerminalOnce()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        for (int id = 11; id <= 14; id++)
+        {
+            ledger.Begin(id);
+            Assert.That(ledger.ObserveResult(id, id == 12 ? ActionState.Failed : ActionState.Succeeded), Is.True);
+        }
+        Assert.That(ledger.TerminalCount, Is.EqualTo(4));
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(14, null));
+    }
+
+    [Test]
+    public void MissingCommandIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(11, null));
+        Assert.That(ledger.TerminalCount, Is.Zero);
+    }
+
+    [Test]
+    public void DuplicateTerminalIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        Assert.Throws<InvalidOperationException>(() => ledger.ObserveResult(11, ActionState.Succeeded));
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(11));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ActiveNextAfterBatchCanContinueWithoutDuplicateRow()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        for (int id = 11; id <= 14; id++)
+        {
+            ledger.Begin(id);
+            Assert.That(ledger.ObserveResult(id, ActionState.Succeeded), Is.True);
+        }
+        ledger.Begin(15);
+        Assert.That(ledger.ObserveResult(15, ActionState.InProgress), Is.False);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(14, 15));
+        ledger.Begin(15);
+        Assert.That(ledger.ObserveResult(15, ActionState.InProgress), Is.False);
+        Assert.That(ledger.TerminalCount, Is.EqualTo(4));
+        Assert.That(ledger.ObserveResult(15, ActionState.Succeeded), Is.True);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(15, null));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(5));
+    }
+
+    [TestCase(10)]
+    [TestCase(12)]
+    public void IncorrectManagerWatermarkIsRejected(int watermark)
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(watermark, null));
+    }
+
+    [TestCase(ActionState.NotStarted)]
+    [TestCase(ActionState.InProgress)]
+    public void NonterminalCannotAdvanceWatermark(ActionState result)
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.That(ledger.ObserveResult(11, result), Is.False);
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(10, 11));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(11, 11));
+        Assert.That(ledger.TerminalCount, Is.Zero);
+    }
+
+    [Test]
+    public void IncorrectActiveIdentityIsRejected()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(10, null));
+        Assert.Throws<InvalidOperationException>(() => ledger.ValidateWatermark(10, 12));
+    }
+
+    [Test]
+    public void CompletedBoundaryRejectsExtraWorkAndCannotSealActiveCommand()
+    {
+        var ledger = new NativeLeanTerminalLedger(10);
+        ledger.Begin(11);
+        Assert.Throws<InvalidOperationException>(() => ledger.Seal());
+        Assert.That(ledger.ObserveResult(11, ActionState.Succeeded), Is.True);
+        ledger.Seal();
+        Assert.DoesNotThrow(() => ledger.ValidateWatermark(11, null));
+        Assert.Throws<InvalidOperationException>(() => ledger.Begin(12));
+        Assert.Throws<InvalidOperationException>(() => ledger.ObserveResult(12, ActionState.Succeeded));
+        Assert.That(ledger.TerminalCount, Is.EqualTo(1));
     }
 }
