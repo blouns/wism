@@ -106,8 +106,12 @@ public sealed partial class ArmyUiInputTests
                     Assert.That(unity.WorldTilemap.GetTileAtScreenPosition(camera, point), Is.SameAs(originalTile));
                     if (accepted % 2 == 0) yield return Click(point); else yield return Tap(point);
                     Assert.That(camera.transform.position, Is.EqualTo(fixedCameraPosition));
+                    var pointerHits = new List<UnityEngine.EventSystems.RaycastResult>();
+                    UnityEngine.EventSystems.EventSystem.current.RaycastAll(
+                        new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                        { position = point }, pointerHits);
                     yield return WaitFor(() => Game.Current.ArmiesSelected(),
-                        () => $"viewport={size};scale={uiScale};offset={x},{y};point={point};action={input.LastPrimaryAction}");
+                        () => $"viewport={size};scale={uiScale};offset={x},{y};point={point};touch={touch.primaryTouch.position.ReadValue()};action={input.LastPrimaryAction};hits={string.Join(",", pointerHits.Select(item => item.gameObject.name))}");
                     Assert.That(Game.Current.GetSelectedArmies().Single(), Is.SameAs(hero));
                     Assert.That(hero.Tile, Is.SameAs(originalTile));
                     accepted++;
@@ -130,6 +134,7 @@ public sealed partial class ArmyUiInputTests
         }
         finally
         {
+            follow.enabled = originalFollowEnabled;
             var root = Path.Combine(Application.dataPath, "../Library/WismUiCaptures");
             Directory.CreateDirectory(root);
             File.WriteAllText(Path.Combine(root, "army-viewport-matrix.json"), JsonUtility.ToJson(new ViewportReport { rows = rows.ToArray() }, true));
