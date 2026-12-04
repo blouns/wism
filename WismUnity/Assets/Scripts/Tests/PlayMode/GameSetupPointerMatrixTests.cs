@@ -1127,7 +1127,7 @@ public sealed partial class GameSetupPointerMatrixTests
         try
         {
             PersistanceManager.SaveDirectory = directory;
-            yield return StartRoster("TestWorld", null);
+            yield return StartRoster("TestWorld", null, aiOpponents: false);
             yield return WismTestAction.WaitForNewHeroOffer();
             yield return WismTestAction.AcceptNewHeroOffer();
             var unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();

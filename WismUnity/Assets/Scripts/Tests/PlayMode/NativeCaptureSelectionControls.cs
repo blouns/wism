@@ -41,6 +41,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(captureSelectionCity.Tile.CanAttackHere(new List<Army> { captureSelectionArmy }), Is.True);
         manager.SelectArmies(new List<Army> { captureSelectionArmy });
         yield return new WaitForLastCommand(manager.ControllerProvider);
+        yield return WaitForCapturePointer(captureSelectionArmy, captureSelectionCity);
         yield return Click(ScreenPoint(captureSelectionCity.Tile));
         Assert.That(input.LastPrimaryAction, Is.EqualTo("army.attack"));
         yield return new WaitForLastCommand(manager.ControllerProvider);
@@ -51,6 +52,33 @@ public sealed partial class ArmyUiInputTests
         Assert.That(panel, Is.Not.Null);
         captureSelectionPicker = panel.GetComponent<CityProduction>();
         Assert.That(captureSelectionPicker, Is.Not.Null);
+    }
+
+    private IEnumerator WaitForCapturePointer(Army army, City city)
+    {
+        // Direct fixture recruitment precedes the next native draw and camera-follow tick.
+        var armies = unity.GetComponent<ArmyManager>();
+        yield return WaitFor(() => armies.ArmyDictionary.ContainsKey(army.Id));
+        var camera = unity.GetMainCamera();
+        var deadline = Time.realtimeSinceStartup + 2f;
+        int stableFrames = 0;
+        while (stableFrames < 3)
+        {
+            var previous = camera.transform.position;
+            yield return null;
+            stableFrames = (camera.transform.position - previous).sqrMagnitude < 0.000001f ? stableFrames + 1 : 0;
+            Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), "Native selection camera never settled.");
+        }
+        Canvas.ForceUpdateCanvases();
+        Assert.That(input.CanAcceptGameplayInput, Is.True, () => SavePermitTestWait.Describe(unity));
+        Assert.That(input.InputMode, Is.EqualTo(InputMode.Game));
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.SelectedArmy));
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EqualTo(new[] { army }));
+        var hits = new List<RaycastResult>();
+        EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current)
+            { position = ScreenPoint(city.Tile) }, hits);
+        Assert.That(hits.Any(hit => hit.module is UnityEngine.UI.GraphicRaycaster), Is.False,
+            () => "Capture pointer is covered by: " + string.Join(",", hits.Select(hit => hit.gameObject.name)));
     }
 
     private void AssertCaptureSelectionRetained()
