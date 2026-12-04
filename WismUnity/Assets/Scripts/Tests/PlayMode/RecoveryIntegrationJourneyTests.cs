@@ -558,7 +558,7 @@ public sealed partial class ArmyUiInputTests
                 var originalBytes = File.ReadAllBytes(slot1);
                 Assert.That(File.Exists(slot2), Is.False);
 
-                ApplyViewport(1024, 768);
+                ApplyRecoveryCuaDockedViewport(1024, 768);
                 yield return RecoveryCuaWait(clock, () => Screen.width == 1024 && Screen.height == 768, "1024x768 viewport");
                 yield return RecoveryCuaFault(clock);
                 Canvas.ForceUpdateCanvases();
@@ -576,7 +576,7 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(File.ReadAllBytes(slot1), Is.EqualTo(originalBytes));
                 Assert.That(Directory.GetFiles(root, "WISM*.SAV").Length, Is.EqualTo(1));
 
-                ApplyViewport(1280, 720);
+                ApplyRecoveryCuaDockedViewport(1280, 720);
                 yield return RecoveryCuaWait(clock, () => Screen.width == 1280 && Screen.height == 720, "1280x720 viewport");
                 Canvas.ForceUpdateCanvases();
                 TestContext.WriteLine("CUA READY 2; capture 1280x720 diagnostic and refusal; physically click Slot 1.");
@@ -621,13 +621,76 @@ public sealed partial class ArmyUiInputTests
                 if (exitMenu != null) exitMenu.ApplicationExit = priorExit;
                 if (unity != null) { unity.enabled = false; unity.InteractiveUI = priorInteractive; }
                 Time.timeScale = priorScale;
-                ApplyViewport(priorViewport.x, priorViewport.y);
+                ApplyRecoveryCuaDockedViewport(priorViewport.x, priorViewport.y);
                 typeof(PersistanceManager).GetMethod("SetLastSnapshot",
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                     .Invoke(null, new object[] { priorSnapshot });
                 // SaveDirectoryScope restores the still-isolated root; assembly teardown restores user state.
             }
         }
+    }
+
+    private static void ApplyRecoveryCuaDockedViewport(int width, int height)
+    {
+#if UNITY_EDITOR
+        Assert.That(Application.isBatchMode, Is.False, "Physical CUA requires a visible Editor.");
+        var editor = typeof(UnityEditor.EditorWindow);
+        var gameType = EditorType("UnityEditor.GameView");
+        // The shared setup may have floated Game View. Close only that Editor's
+        // floating Game Views; GetWindow otherwise returns them without docking.
+        foreach (var existing in Resources.FindObjectsOfTypeAll(gameType).Cast<UnityEditor.EditorWindow>())
+            if (!existing.docked) existing.Close();
+        Assert.That(Resources.FindObjectsOfTypeAll<UnityEditor.SceneView>().Any(sceneView => sceneView.docked),
+            Is.True, "A docked Scene View is required; do not fall back to a floating window.");
+        Assert.That(Resources.FindObjectsOfTypeAll(gameType).Length, Is.LessThanOrEqualTo(1),
+            "Ambiguous existing docked Game Views.");
+        var getDocked = editor.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Single(method => method.Name == "GetWindow" && method.IsGenericMethodDefinition &&
+                method.GetParameters().Select(parameter => parameter.ParameterType)
+                    .SequenceEqual(new[] { typeof(string), typeof(bool), typeof(Type[]) }));
+        var view = (UnityEditor.EditorWindow)getDocked.MakeGenericMethod(gameType)
+            .Invoke(null, new object[] { "Game", true, new[] { typeof(UnityEditor.SceneView) } });
+        Assert.That(view.docked, Is.True, "Dock request must succeed before accepting physical input.");
+
+        const System.Reflection.BindingFlags instanceFlags = System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var sizesType = EditorType("UnityEditor.GameViewSizes");
+        var sizeType = EditorType("UnityEditor.GameViewSize");
+        var sizeKind = EditorType("UnityEditor.GameViewSizeType");
+        var singleton = typeof(UnityEditor.ScriptableSingleton<>).MakeGenericType(sizesType)
+            .GetProperty("instance", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic).GetValue(null);
+        var group = sizesType.GetMethod("GetGroup", instanceFlags).Invoke(singleton,
+            new[] { Enum.Parse(EditorType("UnityEditor.GameViewSizeGroupType"), "Standalone") });
+        var groupType = group.GetType();
+        var builtin = (int)groupType.GetMethod("GetBuiltinCount", instanceFlags).Invoke(group, null);
+        var custom = (int)groupType.GetMethod("GetCustomCount", instanceFlags).Invoke(group, null);
+        var getSize = groupType.GetMethod("GetGameViewSize", instanceFlags);
+        var fixedKind = Enum.Parse(sizeKind, "FixedResolution");
+        int selected = -1;
+        for (int index = 0; index < builtin + custom; index++)
+        {
+            var size = getSize.Invoke(group, new object[] { index });
+            if ((int)sizeType.GetProperty("width").GetValue(size) == width &&
+                (int)sizeType.GetProperty("height").GetValue(size) == height &&
+                Equals(sizeType.GetProperty("sizeType").GetValue(size), fixedKind))
+            { selected = index; break; }
+        }
+        if (selected < 0)
+        {
+            var size = Activator.CreateInstance(sizeType, fixedKind, width, height, "Recovery CUA");
+            groupType.GetMethod("AddCustomSize", instanceFlags).Invoke(group, new[] { size });
+            selected = builtin + custom;
+        }
+        gameType.GetProperty("selectedSizeIndex", instanceFlags).SetValue(view, selected);
+        // Render resolution only: assigning position/minSize undocks or resizes the native window.
+        view.Focus();
+        view.Repaint();
+        UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
+        Assert.That(view.docked, Is.True);
+#else
+        throw new InvalidOperationException("Recovery CUA is Editor-only.");
+#endif
     }
 
     private IEnumerator RecoveryCuaFault(System.Diagnostics.Stopwatch clock)
