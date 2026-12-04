@@ -21,7 +21,7 @@ using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 
-public sealed class IlluriaNamedSiteJourneyTests
+public sealed partial class IlluriaNamedSiteJourneyTests
 {
     private sealed class Site
     {
