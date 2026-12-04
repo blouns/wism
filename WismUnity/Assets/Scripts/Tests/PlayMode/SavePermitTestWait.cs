@@ -35,6 +35,8 @@ public static class SavePermitTestWait
             " input=" + unity.InputManager?.InputMode +
             " state=" + (Game.IsInitialized() ? Game.Current.GameState.ToString() : "<none>") +
             " player=" + (player == null ? "<none>" : player.Clan.ShortName + (player.IsHuman ? "/human" : "/ai")) +
+            " playerDead=" + player?.IsDead +
+            " endTurnPending=" + unity.InputManager?.EndTurnPending +
             " lastCommandId=" + unity.LastCommandId + "/" + (last == null ? "<none>" : last.Id.ToString()) +
             " awaitingInitialLoad=" + unity.AwaitingInitialLoad +
             " awaitingTurnCheckpoint=" + unity.AwaitingTurnCheckpoint +

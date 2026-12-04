@@ -38,6 +38,7 @@ public sealed partial class GameSetupPointerMatrixTests
     public IEnumerator OpenSettings()
     {
         AssertWindowless();
+        PersistanceManager.SaveDirectory = PlayModeSaveIsolation.ActiveRootOrThrow();
         originalViewport = new Vector2Int(Screen.width, Screen.height);
         Game.Unload();
         UnityManager.SetNewGameSettings(null);
@@ -76,6 +77,7 @@ public sealed partial class GameSetupPointerMatrixTests
         Game.Unload();
         yield return SetViewport(originalViewport.x, originalViewport.y);
         yield return null;
+        PersistanceManager.SaveDirectory = PlayModeSaveIsolation.ActiveRootOrThrow();
     }
 
     [UnityTest]
@@ -937,7 +939,7 @@ public sealed partial class GameSetupPointerMatrixTests
             points.Max(point => point.x), points.Max(point => point.y));
     }
 
-    private IEnumerator StartRoster(string world, int[] selected)
+    private IEnumerator StartRoster(string world, int[] selected, bool aiOpponents = true)
     {
         yield return SelectWorld(world);
         if (selected != null)
@@ -945,11 +947,12 @@ public sealed partial class GameSetupPointerMatrixTests
                 if (Find<Toggle>("Player" + i).isOn != selected.Contains(i))
                     yield return Click(Checkbox("Player" + i));
         var rows = Enumerable.Range(1, 8).Where(i => Find<Toggle>("Player" + i).isOn).ToArray();
-        for (int i = 1; i < rows.Length; i++)
-            for (int press = 0; press < (i - 1) % 4 + 1; press++) yield return Click(RoleIcon(rows[i]));
+        if (aiOpponents)
+            for (int i = 1; i < rows.Length; i++)
+                for (int press = 0; press < (i - 1) % 4 + 1; press++) yield return Click(RoleIcon(rows[i]));
         yield return Click(Checkbox("ShowAiCombatToggle"));
         var expected = Settings();
-        for (int i = 0; i < rows.Length; i++) AssertRolePortrait(rows[i], i == 0 ? 0 : (i - 1) % 4 + 1);
+        for (int i = 0; i < rows.Length; i++) AssertRolePortrait(rows[i], i == 0 || !aiOpponents ? 0 : (i - 1) % 4 + 1);
         var cityInfos = ModFactory.LoadCityInfos(System.IO.Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, world)).ToArray();
         Assert.That(Find<Button>("StartButton").IsInteractable(), Is.True, world);
         yield return Click(Find<Button>("StartButton").GetComponent<RectTransform>());
@@ -1247,7 +1250,8 @@ public sealed partial class GameSetupPointerMatrixTests
         try
         {
             PersistanceManager.SaveDirectory = directory;
-            yield return StartRoster("TestWorld", null);
+            // The source save needs a living human, not an AI opening that can capture its only city.
+            yield return StartRoster("TestWorld", null, aiOpponents: false);
             yield return WismTestAction.WaitForNewHeroOffer();
             yield return WismTestAction.AcceptNewHeroOffer();
             var unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
