@@ -82,6 +82,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(neutralCity.Player, Is.SameAs(neutralCityOwner));
         Assert.That(neutralCity.MusterArmies().Contains(neutral), Is.True);
         AssertConquestInspectionWithoutPeace();
+        if (capture) CaptureNativeDefeatNotice("terminal-ai-conquest-inspection");
     }
 
     [UnityTest, Timeout(90000)]
@@ -104,6 +105,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(Game.Current.VictoryOutcome.WinnerClanShortName, Is.EqualTo(winner.Clan.ShortName));
         Assert.That(unity.CampaignResultText, Does.Contain(winner.Clan.DisplayName));
         AssertConquestInspectionWithoutPeace();
+        CaptureNativeDefeatNotice("human-conquest-inspection");
     }
 
     [UnityTest, Timeout(90000)]
