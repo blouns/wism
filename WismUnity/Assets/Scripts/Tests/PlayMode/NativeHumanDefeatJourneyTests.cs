@@ -26,7 +26,7 @@ public sealed partial class ArmyUiInputTests
         var end = QueueNativeDefeatEndTurn(human);
 
         yield return TickUntilDefeatNotice("Wretched", end, human);
-        Assert.That(DefeatNoticeText(), Does.Contain(human.Clan.DisplayName));
+        Assert.That(DefeatNoticeText(), Does.Contain("Wretched Sirians,"));
         Assert.That(human.IsDead, Is.True);
         Assert.That(human.GetArmies(), Is.Empty);
         Assert.That(computer.Turn, Is.EqualTo(turn));
