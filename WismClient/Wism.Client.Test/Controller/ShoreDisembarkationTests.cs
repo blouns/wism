@@ -5,6 +5,7 @@ using NUnit.Framework;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
+using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 using Wism.Client.Pathing;
 using Wism.Client.Test.Common;
@@ -28,13 +29,14 @@ public class ShoreDisembarkationTests
     [TestCase(true, false, 7)]
     public void PassengerCanLandAfterTransport(bool navyLeaves, bool diagonal, int count)
     {
-        var f = Transport(navyLeaves, count);
+        var f = Transport(navyLeaves, count, count == 7 ? "Undead" : "LightInfantry");
         var destination = World.Current.Map[diagonal ? 3 : 2, 2];
         destination.Terrain = MapBuilder.TerrainKinds["Road"];
         var remaining = f.Passenger.MovesRemaining;
         var navyRemaining = f.Navy.MovesRemaining;
         var navyTile = f.Navy.Tile;
         var movers = f.Passengers;
+        var budgets = movers.ToDictionary(army => army.Id, army => army.MovesRemaining);
         var controllers = TestUtilities.CreateControllerProvider();
         TestUtilities.Select(controllers, movers);
         IList<Tile> path = null;
@@ -44,7 +46,7 @@ public class ShoreDisembarkationTests
         Assert.That(f.Passenger.Tile, Is.SameAs(destination));
         Assert.That(f.Passenger.MovesRemaining, Is.EqualTo(remaining - f.Passenger.GetEffectiveMovementCost(destination)));
         Assert.That(movers.All(army => army.Tile == destination &&
-            army.MovesRemaining == remaining - army.GetEffectiveMovementCost(destination)), Is.True);
+            army.MovesRemaining == budgets[army.Id] - army.GetEffectiveMovementCost(destination)), Is.True);
         Assert.That(f.Navy.Tile, Is.SameAs(navyTile));
         Assert.That(f.Navy.MovesRemaining, Is.EqualTo(navyRemaining));
         Assert.That(f.Shore.GetAllArmies(), Does.Not.Contain(f.Passenger));
@@ -113,7 +115,7 @@ public class ShoreDisembarkationTests
         Assert.That(route, Is.Empty);
     }
 
-    private static (Army Navy, Army Passenger, Tile Shore, List<Army> Passengers) Transport(bool navyLeaves, int count = 1)
+    private static (Army Navy, Army Passenger, Tile Shore, List<Army> Passengers) Transport(bool navyLeaves, int count = 1, string leader = "LightInfantry")
     {
         foreach (var tile in World.Current.Map)
         {
@@ -125,7 +127,7 @@ public class ShoreDisembarkationTests
         var player = Game.Current.Players[0];
         var navy = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Navy"), start);
         var passengers = Enumerable.Range(0, count)
-            .Select(_ => player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), start)).ToList();
+            .Select(index => player.ConscriptArmy(ArmyInfo.GetArmyInfo(index == 0 ? leader : "LightInfantry"), start)).ToList();
         var passenger = passengers[0];
         var originalPassengerMoves = passenger.MovesRemaining;
         var controllers = TestUtilities.CreateControllerProvider();
