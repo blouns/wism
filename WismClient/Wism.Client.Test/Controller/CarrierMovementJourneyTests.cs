@@ -109,18 +109,18 @@ public class CarrierMovementJourneyTests
                 if (tile.X != 2) tile.Terrain = MapBuilder.TerrainKinds["Road"];
         var stack = new List<Army> { first, navy, second };
         Select(stack);
-        var destination = World.Current.Map[2, 5];
+        var destination = World.Current.Map[2, 4];
         var rng = Rng();
         var move = Move(stack, destination);
         Assert.That(move.Result, Is.EqualTo(ActionState.Succeeded));
-        Assert.That(navy.MovesRemaining, Is.EqualTo(coastal ? 3 : 6));
+        Assert.That(navy.MovesRemaining, Is.EqualTo(coastal ? 5 : 7));
         Assert.That(first.MovesRemaining, Is.Zero);
         Assert.That(second.MovesRemaining, Is.Zero);
         Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
-        Assert.That(Move(stack, World.Current.Map[2, 6]).Result, Is.EqualTo(ActionState.Succeeded));
-        Assert.That(navy.MovesRemaining, Is.EqualTo(coastal ? 1 : 5));
+        Assert.That(Move(stack, World.Current.Map[2, 5]).Result, Is.EqualTo(ActionState.Succeeded));
+        Assert.That(navy.MovesRemaining, Is.EqualTo(coastal ? 3 : 6));
         Assert.That(Rng(), Is.EqualTo(rng));
-        AssertMembership(stack, World.Current.Map[2, 6]);
+        AssertMembership(stack, World.Current.Map[2, 5]);
     }
 
     [Test]
