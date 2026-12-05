@@ -163,6 +163,15 @@ namespace Assets.Scripts.Managers
                 // Create all the objects if not already present
                 foreach (Army army in player.GetArmies())
                 {
+                    // Surrender changes the model owner without changing the army ID.
+                    // Replace the old clan prefab as well as its flag.
+                    if (this.ArmyDictionary.TryGetValue(army.Id, out var existing) &&
+                        existing.RenderedClanShortName != army.Clan.ShortName)
+                    {
+                        existing.GameObject.SetActive(false);
+                        Destroy(existing.GameObject);
+                        this.ArmyDictionary.Remove(army.Id);
+                    }
                     // Find or create and set up the GameObject connected to WISM MapObject
                     if (!this.ArmyDictionary.ContainsKey(army.Id))
                     {

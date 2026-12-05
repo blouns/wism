@@ -46,7 +46,7 @@ namespace Wism.Client.Pathing
         {
             var armiesWithApplicableMoves =
                 Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armiesToMove, tile);
-            return armiesWithApplicableMoves.Max(army => army.GetEffectiveMovementCost(tile));
+            return armiesWithApplicableMoves.Max(army => Game.Current.MovementCoordinator.GetMovementCost(armiesToMove, army, tile));
         }
 
         internal void AddNeighbor(PathNode neighbor)

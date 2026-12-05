@@ -101,9 +101,7 @@ namespace Wism.Client.Controllers
 
             // Do we have enough moves?
             // Note: The Movement Coordinator accounts for armies riding or in a boat or on a flying creature
-            var armiesWithApplicableMoves =
-                Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armiesToMove, targetTile);
-            if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armiesWithApplicableMoves, targetTile))
+            if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armiesToMove, targetTile))
             {
                 this.logger.LogInformation(
                     $"{ArmiesToString(armiesToMove)} has insuffient moves to reach {targetTile}");
@@ -290,7 +288,8 @@ namespace Wism.Client.Controllers
             distance = 0;
 
             Game.Current.Transition(GameState.SelectedArmy);
-            if (armiesToMove.Any(a => a.MovesRemaining == 0))
+            if (Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armiesToMove, armiesToMove[0].Tile)
+                .Any(a => a.MovesRemaining == 0))
             {
                 Game.Current.DeselectArmies();
             }
@@ -390,7 +389,7 @@ namespace Wism.Client.Controllers
             targetTile.AddVisitingArmies(movingArmies);
             movingArmies.ForEach(a =>
             {
-                a.MovesRemaining -= a.GetEffectiveMovementCost(targetTile);
+                a.MovesRemaining -= Game.Current.MovementCoordinator.GetMovementCost(movingArmies, a, targetTile);
                 if (a.MovesRemaining <= 0)
                 {
                     a.MovesRemaining = 0;
@@ -426,7 +425,8 @@ namespace Wism.Client.Controllers
 
         private static int CalculateDistance(List<Army> armies, IList<Tile> myPath)
         {
-            return myPath.Sum(tile => armies.Max(a => a.GetEffectiveMovementCost(tile)));
+            return myPath.Skip(1).Sum(tile => Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armies, tile)
+                .Max(army => Game.Current.MovementCoordinator.GetMovementCost(armies, army, tile)));
         }
 
         private static List<Army> GetHostileDefenders(Tile targetTile, Clan attackingClan)

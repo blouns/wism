@@ -12,6 +12,78 @@ using Wism.Client.Core;
 
 public sealed partial class ArmyUiInputTests
 {
+    [UnityTest]
+    public IEnumerator CampaignArtwork_AcceptSequenceRendersOriginalArtAndLiveMessages()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        SetPresentationOffer();
+        var winner = Game.Current.GetCurrentPlayer();
+        yield return WaitFor(() => unity.CampaignPresentation.Page == CampaignPage.Arrival);
+        CaptureCampaignPage(CampaignPage.Arrival);
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        CaptureCampaignPage(CampaignPage.Scroll);
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        CaptureCampaignPage(CampaignPage.Surrender);
+        yield return PressJourneyButton(CampaignButton("AcceptSurrender"));
+        yield return WaitFor(() => unity.CampaignPresentation.Page == CampaignPage.Victory);
+        Assert.That(CampaignMessage(), Does.Contain(winner.Clan.DisplayName));
+        CaptureCampaignPage(CampaignPage.Victory);
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        Assert.That(CampaignMessage(), Does.Contain(World.Current.Name));
+        CaptureCampaignPage(CampaignPage.Dominion);
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        CaptureCampaignPage(CampaignPage.Inspection);
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        Assert.That(unity.CampaignPresentation.IsOpen, Is.False);
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
+    }
+
+    [UnityTest]
+    public IEnumerator CampaignArtwork_RejectRendersOriginalArtAndKeepsWarActive()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        SetPresentationOffer();
+        yield return OpenSurrenderChoice();
+        yield return PressJourneyButton(CampaignButton("RejectSurrender"));
+        Assert.That(Game.Current.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.RejectedSurrender));
+        var state = TerminalState();
+        CaptureCampaignPage(CampaignPage.Rejection);
+        Assert.That(Game.Current.GameState, Is.Not.EqualTo(GameState.GameOver));
+        yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+        Assert.That(TerminalState(), Is.EqualTo(state));
+    }
+
+    private string CampaignMessage() => unity.GetComponentsInChildren<Text>()
+        .Single(text => text.name == "Message" && text.transform.parent.name == "CampaignPanel").text;
+
+    private void CaptureCampaignPage(CampaignPage expected)
+    {
+        Assert.That(unity.CampaignPresentation.Page, Is.EqualTo(expected));
+        var canvas = unity.GetComponentsInChildren<Canvas>().Single(item => item.name == "CampaignCanvas");
+        Canvas.ForceUpdateCanvases();
+        var images = canvas.GetComponentsInChildren<RawImage>();
+        Assert.That(images.Length, Is.EqualTo(expected == CampaignPage.Arrival || expected == CampaignPage.Scroll || expected == CampaignPage.Rejection ? 2 : 1));
+        foreach (var image in images)
+        {
+            Assert.That(image.enabled, Is.True);
+            Assert.That(image.texture, Is.Not.Null);
+            Assert.That(image.uvRect.xMin, Is.GreaterThan(0));
+            Assert.That(image.uvRect.yMin, Is.GreaterThan(0));
+            Assert.That(image.uvRect.xMax, Is.LessThan(1));
+            Assert.That(image.uvRect.yMax, Is.LessThan(1));
+            Assert.That(image.raycastTarget, Is.False);
+        }
+        foreach (var button in canvas.GetComponentsInChildren<Button>())
+        {
+            var corners = new Vector3[4];
+            ((RectTransform)button.transform).GetWorldCorners(corners);
+            Assert.That(corners.All(p => p.x >= 0 && p.y >= 0 && p.x <= Screen.width && p.y <= Screen.height), Is.True);
+            Assert.That(button.interactable, Is.True);
+        }
+        // Real UI rendering in the Editor; this is not an on-screen packaged-player capture.
+        CaptureUiCanvas(canvas, "campaign-art-" + expected, Screen.width, Screen.height);
+    }
+
     // Exercise presentation with a durable eligible offer; the core suite owns its city thresholds.
     private void SetPresentationOffer()
     {
@@ -51,7 +123,7 @@ public sealed partial class ArmyUiInputTests
         yield return WaitFor(() => unity.CampaignPresentation.Page == CampaignPage.Victory);
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.InspectionMode));
-        Assert.That(World.Current.GetCities().All(city => city.Player == winner), Is.True);
+        Assert.That(World.Current.GetCities().All(city => city.Player == winner || city.Clan.ShortName == "Neutral"), Is.True);
         Assert.That(Game.Current.Players.Where(player => player != winner).All(player => player.GetArmies().Count == 0), Is.True);
         var terminal = TerminalState();
         unity.CampaignPresentation.Decide(true);

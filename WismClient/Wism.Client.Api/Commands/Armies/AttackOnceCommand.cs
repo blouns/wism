@@ -19,13 +19,15 @@ namespace Wism.Client.Commands.Armies
             this.Y = y;
 
             var targetTile = World.Current.Map[x, y];
+            var participants = targetTile.GetAttackParticipants(armies);
+            this.Armies = participants.Count > 0 ? participants : new List<MapObjects.Army>(armies);
             this.Defenders = targetTile.MusterArmy();
             this.Defenders.Sort(new ByArmyBattleOrder(targetTile));
 
             this.OriginalDefendingArmies = new List<MapObjects.Army>(this.Defenders);
             this.OriginalDefendingArmies.Sort(new ByArmyBattleOrder(targetTile));
 
-            this.OriginalAttackingArmies = new List<MapObjects.Army>(armies);
+            this.OriginalAttackingArmies = new List<MapObjects.Army>(this.Armies);
             this.OriginalAttackingArmies.Sort(new ByArmyBattleOrder(targetTile));
         }
 
@@ -91,6 +93,7 @@ namespace Wism.Client.Commands.Armies
             var origin = armies[0].Tile;
             return origin != null &&
                    origin.ContainsVisitingArmies(armies) &&
+                   armies.All(targetTile.CanArmyAttackTerrain) &&
                    targetTile.CanAttackHere(armies);
         }
 

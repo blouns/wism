@@ -86,8 +86,25 @@ namespace Wism.Client.MapObjects
             if (this.CanFly) return 1;
             if (this.Info.TerrainMovementCosts != null &&
                 this.Info.TerrainMovementCosts.TryGetValue(tile.Terrain.ShortName, out var cost) && cost > 0)
-                return cost;
+                return this.ShortName == "Navy" && tile.Terrain.ShortName == "Water" && cost == 1 && IsCoastalWater(tile) ? 2 : cost;
             return tile.Terrain.MovementCost;
+        }
+
+        private static bool IsCoastalWater(Tile tile)
+        {
+            var map = World.CurrentOrNull?.Map;
+            if (map == null) return false;
+            // Detached maps used by tools are not the live world's coastline.
+            if (tile.X < 0 || tile.Y < 0 || tile.X >= map.GetLength(0) || tile.Y >= map.GetLength(1) ||
+                !ReferenceEquals(map[tile.X, tile.Y], tile)) return false;
+            for (var x = System.Math.Max(0, tile.X - 1); x <= System.Math.Min(map.GetLength(0) - 1, tile.X + 1); x++)
+            for (var y = System.Math.Max(0, tile.Y - 1); y <= System.Math.Min(map.GetLength(1) - 1, tile.Y + 1); y++)
+            {
+                var terrain = map[x, y]?.Terrain;
+                if (terrain != null && !terrain.CanTraverse(false, true, false) &&
+                    (terrain.CanTraverse(true, false, false) || terrain.CanTraverse(false, false, true))) return true;
+            }
+            return false;
         }
 
         public int GetTerrainCombatModifier(Tile tile)

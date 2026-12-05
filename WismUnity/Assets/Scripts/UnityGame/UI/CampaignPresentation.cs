@@ -18,6 +18,8 @@ namespace Assets.Scripts.UI
         private GameObject canvasRoot;
         private Text heading;
         private Text message;
+        private RawImage illustration;
+        private RawImage banner;
         private Button proceed;
         private Button accept;
         private Button reject;
@@ -81,6 +83,9 @@ namespace Assets.Scripts.UI
                 case CampaignPage.Victory: Show(CampaignPage.Dominion); break;
                 case CampaignPage.Dominion: Show(CampaignPage.Inspection); break;
                 case CampaignPage.Inspection:
+                    VictoryEvaluator.InspectRealm(game, World.Current);
+                    Close();
+                    break;
                 case CampaignPage.Rejection: Close(); break;
             }
         }
@@ -133,6 +138,17 @@ namespace Assets.Scripts.UI
                 player.Clan.ShortName == game.VictoryOutcome?.WinnerClanShortName);
             heading.text = page == CampaignPage.Rejection ? "Peace is not an option" :
                 page == CampaignPage.Arrival || page == CampaignPage.Scroll || page == CampaignPage.Surrender ? "An offer of peace" : "The war is over";
+            bool illustrated = page == CampaignPage.Arrival || page == CampaignPage.Scroll || page == CampaignPage.Rejection;
+            illustration.gameObject.SetActive(illustrated);
+            if (illustrated)
+            {
+                string asset = page == CampaignPage.Arrival ? "PeaceArrival" : page == CampaignPage.Scroll ? "PeaceScroll" : "PeaceRejected";
+                float top = page == CampaignPage.Arrival ? 38 : page == CampaignPage.Scroll ? 34 : 48;
+                SetArtwork(illustration, asset, new Rect(32, top, 320, 280));
+            }
+            SetArtwork(banner, page == CampaignPage.Rejection ? "PeaceRejected" : "PeaceChoice",
+                page == CampaignPage.Rejection ? new Rect(427, 47, 190, 284) : new Rect(426, 29, 190, 282));
+            Place(message.rectTransform, 24, illustrated ? 408 : 100, illustrated ? 592 : 352, illustrated ? 96 : 280);
             switch (page)
             {
                 case CampaignPage.Arrival: message.text = "Your seneschal reports strangers at the gate!"; break;
@@ -177,13 +193,35 @@ namespace Assets.Scripts.UI
             panel.GetComponent<Image>().color = new Color32(128, 128, 128, 255);
             rect = (RectTransform)panel.transform;
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.sizeDelta = new Vector2(640, 356);
+            rect.sizeDelta = new Vector2(640, 604);
             heading = Label(rect, "Heading", 28, 24, 52);
-            message = Label(rect, "Message", 24, 92, 140);
-            proceed = MakeButton(rect, "CampaignContinue", "Continue", "campaign.continue", Continue, 190, 260, 260);
-            accept = MakeButton(rect, "AcceptSurrender", "Accept Surrender", "campaign.accept", () => Decide(true), 24, 260, 284);
-            reject = MakeButton(rect, "RejectSurrender", "Reject Surrender", "campaign.reject", () => Decide(false), 332, 260, 284);
+            illustration = Artwork(rect, "CampaignIllustration", 24, 84, 352, 308);
+            banner = Artwork(rect, "CampaignBanner", 400, 84, 208, 308);
+            message = Label(rect, "Message", 24, 408, 96);
+            proceed = MakeButton(rect, "CampaignContinue", "Continue", "campaign.continue", Continue, 190, 520, 260);
+            accept = MakeButton(rect, "AcceptSurrender", "Accept Surrender", "campaign.accept", () => Decide(true), 24, 520, 284);
+            reject = MakeButton(rect, "RejectSurrender", "Reject Surrender", "campaign.reject", () => Decide(false), 332, 520, 284);
             WismUiSurface.Ensure(canvasRoot, "campaign-ending", WismUiControlState.Normal);
+        }
+
+        private static RawImage Artwork(Transform parent, string name, float x, float y, float width, float height)
+        {
+            var image = new GameObject(name, typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+            image.transform.SetParent(parent, false);
+            image.raycastTarget = false;
+            Place(image.rectTransform, x, y, width, height);
+            return image;
+        }
+
+        private static void SetArtwork(RawImage image, string name, Rect pixels)
+        {
+            var texture = Resources.Load<Texture2D>("UI/Campaign/" + name);
+            image.texture = texture;
+            image.enabled = texture != null;
+            if (texture == null) return;
+            // Original artwork only: exclude captured chrome, captions and legacy controls.
+            image.uvRect = new Rect(pixels.x / texture.width, 1f - (pixels.y + pixels.height) / texture.height,
+                pixels.width / texture.width, pixels.height / texture.height);
         }
 
         private Text Label(Transform parent, string name, int size, float y, float height)

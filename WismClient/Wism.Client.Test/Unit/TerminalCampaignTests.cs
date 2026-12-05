@@ -129,7 +129,7 @@ public sealed class TerminalCampaignTests
     }
 
     [Test]
-    public void AcceptSurrender_TransfersNeutralDefendersAndPreservesArmiesThroughLoad()
+    public void AcceptSurrender_PreservesNeutralDefendersAndArmiesThroughLoad()
     {
         GameFactory.Create(TestGameFactory.CreateDefaultNewGameSettings("TestWorld"));
         var game = Game.Current;
@@ -137,6 +137,7 @@ public sealed class TerminalCampaignTests
         var city = World.Current.GetCities().First(item => item.Clan.ShortName == "Neutral" && item.MusterArmies().Count > 0);
         var defender = city.MusterArmies().First();
         var neutral = defender.Player;
+        var neutralCityOwner = city.Player;
         var armies = game.Players.SelectMany(player => player.GetArmies())
             .Concat(World.Current.GetCities().SelectMany(item => item.MusterArmies())).Distinct().ToArray();
         var standings = new[] { new VictoryClanStanding(winner.Clan.ShortName, winner.Clan.DisplayName, 50, 20, 500, true, false) }
@@ -146,13 +147,19 @@ public sealed class TerminalCampaignTests
 
         Assert.DoesNotThrow(() => VictoryEvaluator.AcceptSurrender(game, World.Current, offer));
         Assert.That(game.GameState, Is.EqualTo(GameState.GameOver));
-        Assert.That(defender.Player, Is.SameAs(winner));
-        Assert.That(neutral.GetArmies(), Does.Not.Contain(defender));
-        Assert.That(winner.GetArmies(), Is.EquivalentTo(armies));
-        Assert.That(World.Current.GetCities().All(item => item.Player == winner), Is.True);
+        Assert.That(defender.Player, Is.SameAs(neutral));
+        Assert.That(city.Player, Is.SameAs(neutralCityOwner));
+        Assert.That(winner.GetArmies(), Is.EquivalentTo(armies.Where(army => army.Clan.ShortName != "Neutral")));
+        Assert.That(World.Current.GetCities().All(item => item.Player == winner || item.Clan.ShortName == "Neutral"), Is.True);
         var count = winner.GetArmies().Count;
+        var neutralId = defender.Id;
+        var neutralKind = defender.ShortName;
         GameFactory.Load(JsonConvert.DeserializeObject<GameEntity>(JsonConvert.SerializeObject(game.Snapshot())));
         Assert.That(Game.Current.Players.Single(player => player.Clan.ShortName == winner.Clan.ShortName).GetArmies().Count, Is.EqualTo(count));
+        var restored = World.Current.FindCity(city.ShortName).MusterArmies().Single();
+        Assert.That(restored.Id, Is.EqualTo(neutralId));
+        Assert.That(restored.ShortName, Is.EqualTo(neutralKind));
+        Assert.That(restored.Clan.ShortName, Is.EqualTo("Neutral"));
         var before = StableState();
         Game.Current.EndTurn();
         Game.Current.StartTurn();

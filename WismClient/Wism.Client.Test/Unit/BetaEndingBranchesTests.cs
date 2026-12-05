@@ -367,9 +367,9 @@ public sealed partial class BetaEndingBranchesTests
         Assert.That(game.VictoryOutcome.SurrenderEligible, Is.False);
         Assert.That(game.VictoryOutcome.WinnerClanShortName, Is.EqualTo(Human));
         Assert.That(World.Current.GetCities().Count, Is.EqualTo(IlluriaCities));
-        Assert.That(World.Current.GetCities().All(city => city.Clan.ShortName == Human), Is.True,
-            "Accepting the surrender claims every city, including neutral cities.");
-        Assert.That(winner.GetCities().Count, Is.EqualTo(IlluriaCities));
+        Assert.That(World.Current.GetCities().All(city => city.Clan.ShortName == Human || city.Clan.ShortName == NeutralClan), Is.True,
+            "Neutral cities and their defenders do not surrender with the participating clans.");
+        Assert.That(winner.GetCities().Count, Is.EqualTo(IlluriaCities - CountNeutralCities()));
         foreach (var loser in game.Players.Where(player => player != winner))
         {
             Assert.That(loser.GetCities(), Is.Empty, loser.Clan.ShortName);
@@ -378,7 +378,8 @@ public sealed partial class BetaEndingBranchesTests
 
         var boardArmies = World.Current.Map.Cast<Tile>().SelectMany(tile => tile.GetAllArmies()).ToArray();
         Assert.That(boardArmies, Is.Not.Empty);
-        Assert.That(boardArmies.All(army => army.Player == winner), Is.True, "Every remaining army belongs to the winner.");
+        Assert.That(boardArmies.All(army => army.Player == winner || army.Clan.ShortName == NeutralClan), Is.True,
+            "Non-neutral armies adopt the winner; neutral defenders retain their allegiance.");
     }
 
     /// <summary>

@@ -47,6 +47,8 @@ namespace Assets.Scripts.CommandProcessors
             var prep = (PrepareForBattleCommand)command;
             var isHuman = prep.Player.IsHuman;
             var tile = World.Current.Map[prep.X, prep.Y];
+            if (prep.Armies.Exists(army => !tile.CanArmyAttackTerrain(army)) ||
+                !tile.CanAttackHere(prep.Armies)) return command.Execute();
 
             // 1) Build & sort attacker list
             var attackers = new List<Army>(prep.Armies);

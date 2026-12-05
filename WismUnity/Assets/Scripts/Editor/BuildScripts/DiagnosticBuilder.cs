@@ -11,6 +11,16 @@ namespace BuildScripts
     {
         public static void Build()
         {
+            BuildPlayer(BuildOptions.Development);
+        }
+
+        public static void BuildWindowsBeta()
+        {
+            BuildPlayer(BuildOptions.None);
+        }
+
+        private static void BuildPlayer(BuildOptions options)
+        {
             var args = Environment.GetCommandLineArgs();
             var index = Array.IndexOf(args, "-wism-build-output");
             if (index < 0 || index + 1 >= args.Length) throw new ArgumentException("-wism-build-output is required.");
@@ -21,9 +31,10 @@ namespace BuildScripts
                 scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
                 locationPathName = Path.Combine(directory, "WISM.exe"),
                 target = BuildTarget.StandaloneWindows64,
-                options = BuildOptions.Development
+                options = options
             });
-            if (report.summary.result != BuildResult.Succeeded) throw new Exception("Diagnostic player build failed: " + report.summary.result);
+            if (report.summary.result != BuildResult.Succeeded) throw new Exception("Windows player build failed: " + report.summary.result);
+            UnityEngine.Debug.Log("Windows player build options: " + options);
             // The runtime mod resolver uses the same neutral relative layout as the editor.
             var source = Path.GetFullPath("Assets/Plugins/WismClient/Mods");
             foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories).Where(p => !p.EndsWith(".meta")))

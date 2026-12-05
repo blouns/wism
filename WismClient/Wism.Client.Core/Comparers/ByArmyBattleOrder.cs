@@ -15,6 +15,11 @@ namespace Wism.Client.Comparers
 
         public override int Compare(Army x, Army y)
         {
+            if (ReferenceEquals(x, y)) return 0;
+            var xIsNavy = x.CanFloat && !x.CanWalk && !x.CanFly;
+            var yIsNavy = y.CanFloat && !y.CanWalk && !y.CanFly;
+            if (xIsNavy != yIsNavy) return xIsNavy ? 1 : -1;
+
             var compare = 0;
 
             // Heros stack to bottom

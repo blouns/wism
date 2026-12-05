@@ -123,9 +123,7 @@ namespace Wism.Client.AI.Framework
                 return false;
             }
 
-            var armiesWithApplicableMoves =
-                Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armies, nextTile);
-            if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armiesWithApplicableMoves, nextTile))
+            if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armies, nextTile))
             {
                 logger?.LogInformation(
                     $"[AI] No movement command queued because next step ({nextTile.X},{nextTile.Y}) costs more moves than the stack has remaining.");

@@ -86,7 +86,22 @@ namespace Wism.Client.Core.Armies
                 throw new ArgumentNullException(nameof(targetTile));
             }
 
-            return armiesWithMovesThatMatter.All(army => army.MovesRemaining >= army.GetEffectiveMovementCost(targetTile));
+            return this.GetArmiesWithApplicableMoves(armiesWithMovesThatMatter, targetTile)
+                .All(army => army.MovesRemaining >= this.GetMovementCost(armiesWithMovesThatMatter, army, targetTile));
+        }
+
+        public int GetMovementCost(List<Army> armies, Army army, Tile tile)
+        {
+            // Only the selected built-in mounted-flight rule changes carrier cost.
+            // Custom movement strategies retain their existing cost contract.
+            if (this.Strategies.Count == 3 &&
+                this.Strategies[0].GetType() == typeof(NavalMovementStrategy) &&
+                this.Strategies[1].GetType() == typeof(HeroFlightMovementStrategy) &&
+                this.Strategies[2].GetType() == typeof(StandardMovementStrategy) &&
+                armies.All(a => a.GetType() == typeof(Army) || a.GetType() == typeof(Hero)) &&
+                !this.Strategies[0].IsRelevant(armies, tile) && this.Strategies[1].IsRelevant(armies, tile) && army.CanFly)
+                return tile.HasCity() || tile.Terrain.ShortName == "Road" || tile.Terrain.ShortName == "Castle" ? 1 : 2;
+            return army.GetEffectiveMovementCost(tile);
         }
 
         /// <summary>
@@ -98,10 +113,17 @@ namespace Wism.Client.Core.Armies
         /// <returns></returns>
         public bool HasSufficientMovesPath(List<Army> armiesWithApplicableMoves, List<Tile> path, Tile targetTile)
         {
-            var movesRemaining = this.GetEffectiveMovesRemaining(armiesWithApplicableMoves);
-            var movesRequired = this.GetMovesToTarget(armiesWithApplicableMoves, path, targetTile);
-
-            return movesRemaining >= movesRequired;
+            var remaining = armiesWithApplicableMoves.ToDictionary(army => army, army => army.MovesRemaining);
+            for (var i = 1; i < path.Count; i++)
+            {
+                var tile = path[i];
+                if (this.GetArmiesWithApplicableMoves(armiesWithApplicableMoves, tile)
+                    .Any(army => remaining[army] < this.GetMovementCost(armiesWithApplicableMoves, army, tile))) return false;
+                foreach (var army in armiesWithApplicableMoves)
+                    remaining[army] = Math.Max(0, remaining[army] - this.GetMovementCost(armiesWithApplicableMoves, army, tile));
+                if (tile == targetTile) return true;
+            }
+            throw new ArgumentOutOfRangeException(nameof(targetTile));
         }
 
         public int GetEffectiveMovesRemaining(List<Army> armiesWithApplicableMoves)
@@ -119,7 +141,8 @@ namespace Wism.Client.Core.Armies
             {
                 var tile = path[i];
                 // Use effective cost for the slowest (highest-cost) army in the stack
-                moves += armiesWithApplicableMoves.Max(a => a.GetEffectiveMovementCost(tile));
+                moves += this.GetArmiesWithApplicableMoves(armiesWithApplicableMoves, tile)
+                    .Max(a => this.GetMovementCost(armiesWithApplicableMoves, a, tile));
                 if (tile == targetTile)
                 {
                     targetReached = true;

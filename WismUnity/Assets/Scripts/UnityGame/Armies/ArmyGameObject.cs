@@ -12,8 +12,10 @@ namespace Assets.Scripts.Armies
         {
             this.army = army ?? throw new System.ArgumentNullException(nameof(army));
             this.gameObject = gameObject ?? throw new System.ArgumentNullException(nameof(gameObject));
+            this.RenderedClanShortName = army.Clan.ShortName;
         }
 
+        public string RenderedClanShortName { get; }
         public GameObject GameObject { get => this.gameObject; set => this.gameObject = value; }
         public Army Army { get => this.army; set => this.army = value; }
     }

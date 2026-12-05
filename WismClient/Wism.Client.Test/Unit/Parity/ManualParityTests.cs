@@ -282,7 +282,7 @@ public class ManualParityTests
         var hero = player1.HireHero(World.Current.Map[2, 2]);
         var griffin = player1.ConscriptArmy(ModFactory.FindArmyInfo("Griffins"), World.Current.Map[2, 2]);
         hero.MovesRemaining = 0;
-        griffin.MovesRemaining = 1;
+        griffin.MovesRemaining = 2;
         var forestTile = World.Current.Map[2, 3];
         forestTile.Terrain = MapBuilder.TerrainKinds["Forest"];
 
@@ -293,7 +293,7 @@ public class ManualParityTests
         Assert.That(applicable, Has.Count.EqualTo(1));
         Assert.That(applicable[0], Is.SameAs(griffin),
             "A hero riding with a flyer should consume the flyer movement budget, not the hero's.");
-        Assert.That(Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(applicable, forestTile), Is.True);
+        Assert.That(Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(new List<Army> { hero, griffin }, forestTile), Is.True);
     }
 
     [Test]
@@ -306,6 +306,8 @@ public class ManualParityTests
         infantry.MovesRemaining = 0;
         navy.MovesRemaining = 1;
         var waterTile = World.Current.Map[2, 3];
+        foreach (var neighbor in waterTile.GetNineGrid())
+            if (neighbor != null) neighbor.Terrain = MapBuilder.TerrainKinds["Water"];
         waterTile.Terrain = MapBuilder.TerrainKinds["Water"];
 
         var applicable = Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(

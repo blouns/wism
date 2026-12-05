@@ -406,7 +406,29 @@ namespace Wism.Client.Core
 
             // Every check above precedes the first ownership or state change below.
             var winner = winners[0];
-            foreach (var player in game.Players.Where(player => player != winner).ToArray())
+            TransferParticipatingRealm(game, world, winner);
+
+            game.SetVictoryOutcome(offer.WithOutcome(VictoryOutcomeKind.InspectionMode, false));
+            game.Transition(GameState.GameOver);
+        }
+
+        public static void InspectRealm(Game game, World world)
+        {
+            if (game == null) throw new ArgumentNullException(nameof(game));
+            if (world == null) throw new ArgumentNullException(nameof(world));
+            if (game.GameState != GameState.GameOver) return;
+            var winner = game.Players.SingleOrDefault(player =>
+                player.Clan.ShortName == game.VictoryOutcome?.WinnerClanShortName);
+            if (winner == null || winner.IsDead || winner.Clan.ShortName == "Neutral") return;
+
+            // Inspection changes allegiance, not the recorded ending or the turn schedule.
+            TransferParticipatingRealm(game, world, winner);
+        }
+
+        private static void TransferParticipatingRealm(Game game, World world, Player winner)
+        {
+            foreach (var player in game.Players.Where(player => player != winner &&
+                player.Clan.ShortName != "Neutral").ToArray())
             {
                 foreach (var army in player.GetArmies().ToArray())
                 {
@@ -414,17 +436,14 @@ namespace Wism.Client.Core
                 }
             }
 
-            foreach (var city in world.GetCities().Where(city => city.Clan != winner.Clan).ToArray())
+            foreach (var city in world.GetCities().Where(city => city.Clan != winner.Clan &&
+                city.Clan.ShortName != "Neutral").ToArray())
             {
-                // Neutral defenders are not in the participating-player roster.
-                // Transfer them before claiming the realm's remaining cities.
-                foreach (var army in city.MusterArmies().Where(army => army.Player != winner).ToArray())
+                foreach (var army in city.MusterArmies().Where(army => army.Player != winner &&
+                    army.Clan.ShortName != "Neutral").ToArray())
                     army.Player.TransferArmyTo(army, winner);
                 winner.ClaimCity(city);
             }
-
-            game.SetVictoryOutcome(offer.WithOutcome(VictoryOutcomeKind.InspectionMode, false));
-            game.Transition(GameState.GameOver);
         }
 
         public static void RejectSurrender(Game game, VictoryOutcomeSnapshot offer)
