@@ -46,18 +46,15 @@ public sealed class EightClanEndgameTests
             CompleteTurn(provider, winner);
 
             Assert.That(victim.GetCities(), Is.Empty);
-            CompleteStartTurn(provider, victim);
+            Assert.That(victim.IsDead, Is.True);
 
             if (victim != victims[^1])
             {
                 Assert.That(Game.Current.GameState, Is.Not.EqualTo(GameState.GameOver));
                 Assert.That(Game.Current.Players.Count(player => !player.IsDead), Is.GreaterThan(1));
-                CompleteTurn(provider, victim);
             }
         }
 
-        AdvanceToWinner(provider, winner);
-        CompleteTurn(provider, winner);
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.Players.Count(player => !player.IsDead), Is.EqualTo(1));
         Assert.That(Game.Current.VictoryOutcome, Is.Not.Null);
@@ -79,13 +76,10 @@ public sealed class EightClanEndgameTests
             AdvanceToWinner(provider, winner);
             CaptureCity(provider, winner, city);
             CompleteTurn(provider, winner);
-            CompleteStartTurn(provider, victim);
-            if (Game.Current.GameState != GameState.GameOver)
-                CompleteTurn(provider, victim);
+            Assert.That(victim.IsDead, Is.True);
         }
 
-        AdvanceToWinner(provider, winner);
-        CompleteTurn(provider, winner);
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         var before = StableState();
         var stale = new EndTurnCommand(provider.GameController, winner);
         for (var i = 0; i < 20; i++)

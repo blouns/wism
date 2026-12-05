@@ -125,6 +125,20 @@ namespace Assets.Scripts.Managers
             return this.isInitialized;
         }
 
+        internal void RemoveEliminatedArmyVisuals(IEnumerable<int> armyIds)
+        {
+            foreach (var id in armyIds)
+            {
+                if (!this.armyDictionary.TryGetValue(id, out var visual)) continue;
+                if (visual.GameObject != null)
+                {
+                    visual.GameObject.SetActive(false);
+                    Destroy(visual.GameObject);
+                }
+                this.armyDictionary.Remove(id);
+            }
+        }
+
         public void CleanupArmies()
         {
             // Find and cleanup stale game objects

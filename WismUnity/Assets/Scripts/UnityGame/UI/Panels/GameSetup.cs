@@ -28,6 +28,7 @@ public class GameSetup : MonoBehaviour
 
     private string worldName;
     private Button startButton;
+    private GameStartPresentation startPresentation;
     private Text validationText;
     private ScrollRect validationScroll;
     private ClanInfo[] availableClans = new ClanInfo[0];
@@ -126,11 +127,13 @@ public class GameSetup : MonoBehaviour
 
     public void LoadButton()
     {
+        if (startPresentation != null && startPresentation.IsPresenting) return;
         LoadGame();
     }
 
     public void StartButton()
     {
+        if (startPresentation != null && startPresentation.IsPresenting) return;
         UnityNewGameEntity settings = GetGameSettings();
 
         if (!AreValidGameSettings(settings))
@@ -138,7 +141,10 @@ public class GameSetup : MonoBehaviour
             return;
         }
 
-        StartNewGame(settings);
+        if (startPresentation == null)
+            startPresentation = gameObject.AddComponent<GameStartPresentation>();
+        if (!startPresentation.Begin(() => StartNewGame(settings)))
+            StartNewGame(settings);
     }
 
     public void OnWorldChange()
@@ -173,6 +179,7 @@ public class GameSetup : MonoBehaviour
 
     public void ModSettingsButton()
     {
+        if (startPresentation != null && startPresentation.IsPresenting) return;
         if (!UnityModKitRuntimeSelection.HasSelection)
         {
             var report = UnityModKitSelection.Inspect(ModularGameProfileCatalog.DefaultProfileId,

@@ -111,10 +111,9 @@ public sealed partial class BetaEndingBranchesTests
     }
 
     [Test]
-    public void ClassicSurrender_AtHumanEndTurn_StillCountsAComputerThatJustLostItsLastCity()
+    public void ClassicSurrender_AtHumanEndTurn_ExcludesComputerEliminatedAtThatBoundary()
     {
-        // The offer is evaluated when the human ends a turn. A computer clan whose last
-        // city was just taken is only eliminated at the start of its own next turn.
+        // Elimination is resolved before the end-turn offer is evaluated.
         this.CreateIlluriaCampaign(Human);
         var human = Seat(Human);
         var victim = Seat("StormGiants");
@@ -125,10 +124,10 @@ public sealed partial class BetaEndingBranchesTests
 
         Assert.That(human.GetCities().Count, Is.EqualTo(41));
         Assert.That(victim.GetCities(), Is.Empty);
-        Assert.That(victim.IsDead, Is.False, "Elimination happens at the victim's next turn start.");
+        Assert.That(victim.IsDead, Is.True, "The attacker has completed the elimination boundary.");
         Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(Seat(Rival)));
         var offer = VictoryEvaluator.EvaluateClassicSurrender(World.Current, Game.Current.Players, human.Turn);
-        Assert.That(offer.ActiveClanCount, Is.EqualTo(Seats.Length));
+        Assert.That(offer.ActiveClanCount, Is.EqualTo(Seats.Length - 1));
         Assert.That(offer.SurrenderEligible, Is.True);
         Assert.That(offer.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.SurrenderOffered));
     }
@@ -235,9 +234,6 @@ public sealed partial class BetaEndingBranchesTests
             this.CaptureLastCityAndEliminate(human, victim);
         }
 
-        this.AdvanceTo(human);
-        this.EndTurn(human);
-
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         var outcome = Game.Current.VictoryOutcome;
         Assert.That(outcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.Conquest), "Conquest replaces the rejected offer.");
@@ -272,29 +268,24 @@ public sealed partial class BetaEndingBranchesTests
         this.AdvanceTo(rival);
         this.Capture(rival, human.GetCities().Single());
         this.EndTurn(rival);
-        this.AdvanceTo(human);
 
-        Assert.That(human.IsDead, Is.True, "A human with no cities is eliminated at their turn start.");
+        Assert.That(human.IsDead, Is.True, "The human is eliminated at the attacker's EndTurn.");
         Assert.That(human.GetArmies(), Is.Empty);
         Assert.That(fieldArmy.IsDead, Is.True, "Field armies leave the war with their clan.");
-        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready), "The eliminated seat still ends its turn.");
-        Assert.That(Game.Current.VictoryOutcome, Is.Null, "Six computer clans remain, so nothing has ended.");
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(Seat("StormGiants")));
+        Assert.That(Game.Current.VictoryOutcome, Is.Null, "Seven computer clans remain, so nothing has ended.");
 
-        this.EndTurn(human);
-        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(rival));
-        var lastSeat = Seat(Seats[^1]);
-        var round = this.AdvanceTo(lastSeat);
-        this.EndTurn(lastSeat);
-        Assert.That(round.Select(player => player.Clan.ShortName), Is.EqualTo(Seats.Skip(1)));
+        this.AdvanceTo(rival);
+        this.EndTurn(rival);
+        var round = this.AdvanceTo(rival);
+        Assert.That(round.Select(player => player.Clan.ShortName), Is.EqualTo(Seats.Skip(2).Concat(new[] { Rival })));
         Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(rival), "An eliminated human's seat is skipped.");
 
         foreach (var victim in Game.Current.Players.Where(player => player != human && player != rival).ToArray())
         {
             this.CaptureLastCityAndEliminate(rival, victim);
         }
-
-        this.AdvanceTo(rival);
-        this.EndTurn(rival);
 
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.Conquest));
@@ -343,9 +334,6 @@ public sealed partial class BetaEndingBranchesTests
         {
             this.CaptureLastCityAndEliminate(first, victim);
         }
-
-        this.AdvanceTo(first);
-        this.EndTurn(first);
 
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.Conquest));
@@ -491,21 +479,10 @@ public sealed partial class BetaEndingBranchesTests
         Assert.That(victim.GetCities(), Is.Empty);
         this.EndTurn(conqueror);
 
-        while (!victim.IsDead)
-        {
-            Assert.That(Game.Current.GameState, Is.Not.EqualTo(GameState.GameOver));
-            var current = Game.Current.GetCurrentPlayer();
-            Assert.That(current, Is.Not.SameAs(conqueror), victim.Clan.ShortName + " was skipped before elimination.");
-            this.StartTurn(current);
-            if (current != victim)
-            {
-                this.EndTurn(current);
-            }
-        }
-
-        Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(victim));
-        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready));
-        this.EndTurn(victim);
+        Assert.That(victim.IsDead, Is.True, "Capture is resolved at the attacker's ending boundary.");
+        Assert.That(victim.GetArmies(), Is.Empty);
+        Assert.That(Game.Current.GetCurrentPlayer(), Is.Not.SameAs(victim));
+        Assert.That(Game.Current.GetCurrentPlayer().IsDead, Is.False);
     }
 
     /// <summary>
