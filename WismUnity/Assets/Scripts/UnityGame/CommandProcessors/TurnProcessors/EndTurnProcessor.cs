@@ -53,9 +53,15 @@ namespace Assets.Scripts.CommandProcessors
                     throw new InvalidOperationException("Elimination presentation must finish before another turn ends.");
                 var game = Game.Current;
                 var living = game.Players.Where(player => !player.IsDead).ToArray();
+                var armyIds = living.ToDictionary(player => player,
+                    player => player.GetArmies().Select(army => army.Id).ToArray());
                 this.unityGame.ClearInfoPanel();
                 var result = endTurn.Execute();
                 if (result != ActionState.Succeeded) return result;
+                // Elimination removes models before rendering, including withdrawn living heroes.
+                this.unityGame.GetComponent<ArmyManager>().RemoveEliminatedArmyVisuals(
+                    living.Where(player => player.IsDead && player.Clan.ShortName != "Neutral")
+                        .SelectMany(player => armyIds[player]));
                 BeginEliminationPresentation(game, living);
             }
             else if (endTurn.Result != ActionState.Succeeded)

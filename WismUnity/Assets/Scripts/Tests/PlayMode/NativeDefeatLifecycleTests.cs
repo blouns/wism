@@ -27,6 +27,22 @@ public sealed partial class ArmyUiInputTests
         var computer = Game.Current.Players.Single(player => player != human);
         computer.IsHuman = false;
         PrepareNativeDefeat(human);
+        var armyManager = unity.GetComponent<ArmyManager>();
+        armyManager.DrawArmyGameObjects();
+        var defeatedVisuals = human.GetArmies().Select(army => armyManager.ArmyDictionary[army.Id]).ToArray();
+        Assert.That(defeatedVisuals.Any(visual => visual.GameObject.activeSelf), Is.True,
+            "The eliminated army must have a visible object before EndTurn.");
+        var survivor = computer.GetArmies().First();
+        var survivorVisual = armyManager.ArmyDictionary[survivor.Id];
+        var neutralCity = World.Current.GetCities().First(city => city.Clan.ShortName == "Neutral" && city.MusterArmies().Count > 0);
+        var neutral = neutralCity.MusterArmies().First();
+        var neutralOwner = neutral.Player;
+        var neutralCityOwner = neutralCity.Player;
+        var tilemap = armyManager.WorldTilemap.GetComponent<UnityEngine.Tilemaps.Tilemap>();
+        var neutralCell = tilemap.WorldToCell(armyManager.WorldTilemap.ConvertGameToUnityVector(neutralCity.X, neutralCity.Y));
+        var neutralVisual = tilemap.GetTile(neutralCell);
+        Assert.That(neutralVisual, Is.Not.Null);
+        Assert.That(neutralVisual.name.ToLowerInvariant(), Does.Contain("neutral"));
         var computerTurn = computer.Turn;
         var end = QueueNativeDefeatEndTurn(human);
         var messages = new[] { "Wretched", "As no further human resistance", "The war is over", "visit the sites of your old battles" };
@@ -35,6 +51,11 @@ public sealed partial class ArmyUiInputTests
             yield return TickUntilDefeatNotice(messages[page], end, human);
             Assert.That(DefeatNoticeText(), Does.Not.Contain("continue without you"));
             Assert.That(computer.Turn, Is.EqualTo(computerTurn));
+            foreach (var visual in defeatedVisuals)
+            {
+                Assert.That(armyManager.ArmyDictionary.ContainsKey(visual.Army.Id), Is.False);
+                Assert.That(visual.GameObject == null || !visual.GameObject.activeSelf, Is.True);
+            }
             if (capture) CaptureNativeDefeatNotice("terminal-loss-" + page);
             yield return AdvanceDefeatNotice();
         }
@@ -51,6 +72,13 @@ public sealed partial class ArmyUiInputTests
         Assert.That(Game.Current.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.Conquest));
         Assert.That(Game.Current.VictoryOutcome.WinnerClanShortName, Is.EqualTo(computer.Clan.ShortName));
         Assert.That(unity.CampaignResultText, Does.Contain(computer.Clan.DisplayName));
+        Assert.That(armyManager.ArmyDictionary[survivor.Id], Is.SameAs(survivorVisual));
+        Assert.That(survivorVisual.GameObject != null, Is.True);
+        Assert.That(computer.GetArmies().Contains(survivor), Is.True);
+        Assert.That(tilemap.GetTile(neutralCell), Is.SameAs(neutralVisual));
+        Assert.That(neutral.Player, Is.SameAs(neutralOwner));
+        Assert.That(neutralCity.Player, Is.SameAs(neutralCityOwner));
+        Assert.That(neutralCity.MusterArmies().Contains(neutral), Is.True);
         AssertConquestInspectionWithoutPeace();
     }
 
