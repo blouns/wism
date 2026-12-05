@@ -365,6 +365,7 @@ namespace Assets.Scripts.Managers
         private void OnDestroy()
         {
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement(clearNotification: false);
+            this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation(clearNotification: false);
             this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();
             this.socketTelemetryPublisher?.Dispose();
             if (this.ownedMinimapTexture != null)
@@ -492,6 +493,7 @@ namespace Assets.Scripts.Managers
         public void Reset()
         {
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement();
+            this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation();
             this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();
             this.GameMenu?.ResetForGame();
             this.CampaignPresentation?.ResetForGame();
@@ -688,6 +690,17 @@ namespace Assets.Scripts.Managers
                     // Standard game loop
                     case ExecutionMode.Running:
                         Draw();
+                        var ending = this.commandProcessors.OfType<EndTurnProcessor>().FirstOrDefault();
+                        if (ending?.HasPendingEliminationPresentation == true && this.GameManager.HasPendingLoad &&
+                            this.provider.CommandController.CommandExists(this.LastCommandId + 1) &&
+                            this.provider.CommandController.GetCommand(this.LastCommandId + 1) is LoadGameCommand)
+                        {
+                            ending.CancelPresentation();
+                            DoTasks();
+                            break;
+                        }
+                        if (ending?.AdvanceEliminationPresentation() == true)
+                            break;
                         if (this.CampaignPresentation != null && this.CampaignPresentation.PresentPendingOffer())
                             break;
                         if (Game.Current.GameState == GameState.GameOver)
@@ -700,7 +713,8 @@ namespace Assets.Scripts.Managers
                         }
                         GenerateAICommands();
                         RunTickCommands();
-                        this.CampaignPresentation?.PresentPendingOffer();
+                        if (this.commandProcessors.OfType<EndTurnProcessor>().FirstOrDefault()?.HasPendingEliminationPresentation != true)
+                            this.CampaignPresentation?.PresentPendingOffer();
                         if (Game.Current.GameState != GameState.GameOver)
                             this.armyManager.CleanupArmies();
                         TryCommitHumanTurnCheckpoint();
@@ -1220,6 +1234,7 @@ namespace Assets.Scripts.Managers
             Debug.LogError("WISM execution halted " + this.FaultSummary + Environment.NewLine + error);
             RecoveryStep(() => this.DebugManager?.LogInformation("Execution halted " + this.FaultSummary));
             RecoveryStep(() => this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement());
+            RecoveryStep(() => this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation());
             RecoveryStep(() => this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation());
             RecoveryStep(() => this.GameMenu?.ResetForGame());
             RecoveryStep(() => { if (this.SaveLoadPicker != null) this.SaveLoadPicker.Clear(); });

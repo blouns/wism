@@ -94,7 +94,6 @@ public sealed partial class GameSetupPointerMatrixTests
         {
             Time.timeScale = 0f;
             AudioListener.pause = true;
-            AudioListener.volume = .25f;
             Assert.That(presentation.Begin(() => completions++), Is.True);
             float deadline = Time.realtimeSinceStartup + 10f;
             while (presentation.IsPresenting && Time.realtimeSinceStartup < deadline) yield return null;
@@ -102,7 +101,7 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return null;
             Assert.That(completions, Is.EqualTo(1));
             Assert.That(AudioListener.pause, Is.True);
-            Assert.That(AudioListener.volume, Is.EqualTo(.25f));
+            Assert.That(AudioListener.volume, Is.EqualTo(volume));
             Assert.That(Game.IsInitialized(), Is.False, "Only the supplied completion owns scene loading.");
         }
         finally

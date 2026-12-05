@@ -63,10 +63,13 @@ public sealed partial class ArmyUiInputTests
         yield return TickUntilDefeatNotice("Wretched", end, human);
         yield return AdvanceDefeatNotice();
         yield return TickUntilDefeatNotice("As no further human resistance", end, human);
+        CaptureNativeDefeatNotice("ongoing-loss-no-human-resistance");
         yield return AdvanceDefeatNotice();
         yield return TickUntilDefeatNotice("will continue without you", end, human);
+        CaptureNativeDefeatNotice("ongoing-loss-continue-without-human");
         yield return AdvanceDefeatNotice();
         yield return TickUntilDefeatNotice("visit the sites of your old battles", end, human);
+        CaptureNativeDefeatNotice("ongoing-loss-old-battles");
         Assert.That(Game.Current.GameState, Is.Not.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.VictoryOutcome == null ||
             Game.Current.VictoryOutcome.OutcomeKind == VictoryOutcomeKind.None, Is.True);

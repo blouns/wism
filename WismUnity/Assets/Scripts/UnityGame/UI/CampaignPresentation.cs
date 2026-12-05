@@ -54,9 +54,13 @@ namespace Assets.Scripts.UI
 
         public void PresentVictory()
         {
-            // Dead human players still make this a human campaign, not an AI-only match.
-            if (!manager.InteractiveUI || !Game.Current.Players.Any(player => player.IsHuman)) return;
+            // A defeated human on the roster is not the audience for AI victory pages.
+            if (!manager.InteractiveUI) return;
             if (string.IsNullOrEmpty(Game.Current.VictoryOutcome?.WinnerClanShortName)) return;
+            // Conquest uses the factual terminal result and map inspection, not peace art.
+            if (Game.Current.VictoryOutcome.OutcomeKind == VictoryOutcomeKind.Conquest) return;
+            if (!Game.Current.Players.Any(player => player.IsHuman && !player.IsDead &&
+                player.Clan.ShortName == Game.Current.VictoryOutcome.WinnerClanShortName)) return;
             if (!ReferenceEquals(game, Game.Current)) ResetForGame();
             if (IsOpen) return;
             Begin();

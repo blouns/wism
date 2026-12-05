@@ -228,7 +228,17 @@ namespace Wism.Client.Core
             this.quitArmySet.Clear();
             var player = this.GetCurrentPlayer();
             player.EndTurn();
-            if (this.SelectNextPlayer())
+            if (!this.IgnoreGameOver)
+            {
+                foreach (var defeated in this.Players.Where(candidate =>
+                    !candidate.IsDead && candidate.GetCities().Count == 0).ToArray())
+                {
+                    defeated.Eliminate();
+                }
+            }
+
+            var nextSelected = this.SelectNextPlayer();
+            if (nextSelected && (this.IgnoreGameOver || this.Players.Count(candidate => !candidate.IsDead) > 1))
             {
                 this.Transition(GameState.StartingTurn);
             }

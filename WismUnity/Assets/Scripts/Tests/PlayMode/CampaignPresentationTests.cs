@@ -213,23 +213,9 @@ public sealed partial class ArmyUiInputTests
     [UnityTest]
     public IEnumerator CampaignPresentation_EliminatedHumanIsNotAnAiOnlyCampaign()
     {
-        yield return new WaitForLastCommand(manager.ControllerProvider);
-        var loser = Game.Current.GetCurrentPlayer();
-        var winner = Game.Current.Players.Single(player => player != loser);
-        foreach (var army in loser.GetArmies().ToArray()) army.Kill();
-        foreach (var city in loser.GetCities().ToArray()) winner.ClaimCity(city);
-        Game.Current.EndTurn();
-        Game.Current.StartTurn();
-        Game.Current.EndTurn();
-        Game.Current.StartTurn();
-        Assert.That(loser.IsDead, Is.True);
-        winner.IsHuman = false;
-        unity.InteractiveUI = true;
-        Game.Current.EndTurn();
-        yield return WaitFor(() => unity.CampaignPresentation.Page == CampaignPage.Victory);
-        var message = unity.GetComponentsInChildren<Text>().Single(text => text.name == "Message" && text.transform.parent.name == "CampaignPanel").text;
-        Assert.That(message, Does.Contain(winner.Clan.DisplayName));
-        Assert.That(message, Does.Not.Contain("You have won"));
+        // A dead human remains a human participant, but AI conquest is not a human
+        // victory presentation. Preserve the winner fact without an extra AI turn.
+        yield return RunTerminalHumanLoss(false);
     }
 
     [UnityTest] public IEnumerator CampaignPresentation_Viewport1024() => CampaignViewport(1024, 768);
