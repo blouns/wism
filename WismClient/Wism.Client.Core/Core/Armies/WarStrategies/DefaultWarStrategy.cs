@@ -34,6 +34,7 @@ namespace Wism.Client.Core.Armies.WarStrategies
         /// <returns>True if attacker wins; false otherwise.</returns>
         public bool Attack(List<Army> attackers, Tile tile)
         {
+            RequireLegalAttackers(attackers, tile);
             var defenders = GetDefenders(attackers, tile);
 
             // Attack armys one-at-a-time to the death!
@@ -92,6 +93,7 @@ namespace Wism.Client.Core.Armies.WarStrategies
                 throw new ArgumentNullException(nameof(target));
             }
 
+            RequireLegalAttackers(attackers, target);
             PrepareArmiesForAttack(attackers, target, out var defenders, out var compositeAFCM, out var compositeDFCM);
 
             // Attacking an empty city owned by a player always succeeds
@@ -119,6 +121,14 @@ namespace Wism.Client.Core.Armies.WarStrategies
         public bool BattleContinues(List<Army> defenders, List<Army> attacker)
         {
             return attacker.Count > 0 && defenders.Count > 0;
+        }
+
+        private static void RequireLegalAttackers(List<Army> attackers, Tile target)
+        {
+            if (attackers == null) throw new ArgumentNullException(nameof(attackers));
+            if (target == null) throw new ArgumentNullException(nameof(target));
+            if (attackers.Count == 0 || attackers.Any(army => !target.CanArmyAttackTerrain(army)))
+                throw new ArgumentException("Attacking force contains no legal force or a naval land attacker.", nameof(attackers));
         }
 
         private static void PrepareArmiesForAttack(List<Army> attackers, Tile target,

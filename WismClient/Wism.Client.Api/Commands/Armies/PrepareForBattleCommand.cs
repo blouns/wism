@@ -12,14 +12,20 @@ namespace Wism.Client.Commands.Armies
 {
     public class PrepareForBattleCommand : ArmyCommand
     {
+        private readonly List<MapObjects.Army> requestedArmies;
+
         public PrepareForBattleCommand(ArmyController armyController, List<MapObjects.Army> armies, int x, int y)
             : base(armyController, armies)
         {
             this.X = x;
             this.Y = y;
+            this.requestedArmies = new List<MapObjects.Army>(armies);
+            var participants = World.Current.Map[x, y].GetAttackParticipants(armies);
+            // Keep an illegal navy-only request intact so execution can refuse it without mutation.
+            this.Armies = participants.Count > 0 ? participants : new List<MapObjects.Army>(armies);
             this.Defenders = World.Current.Map[this.X, this.Y].MusterArmy();
             this.Defenders.Sort(new ByArmyBattleOrder(World.Current.Map[this.X, this.Y]));
-            armies.Sort(new ByArmyBattleOrder(World.Current.Map[this.X, this.Y]));
+            this.Armies.Sort(new ByArmyBattleOrder(World.Current.Map[this.X, this.Y]));
         }
 
         public int X { get; set; }
@@ -35,9 +41,22 @@ namespace Wism.Client.Commands.Armies
             }
 
             var targetTile = World.Current.Map[this.X, this.Y];
-            if (targetTile == null || !targetTile.CanAttackHere(this.Armies))
+            if (targetTile == null || this.Armies.Any(army => !targetTile.CanArmyAttackTerrain(army)) ||
+                !targetTile.CanAttackHere(this.Armies))
             {
                 return ActionState.Failed;
+            }
+
+            if (this.Armies.Count != this.requestedArmies.Count)
+            {
+                var selected = Game.Current.GetSelectedArmies();
+                if (Game.Current.GameState != GameState.SelectedArmy || selected == null ||
+                    selected.Count != this.requestedArmies.Count || this.requestedArmies.Except(selected).Any())
+                    return ActionState.Failed;
+
+                // Commit the carrier at sea, then select only the landing force.
+                Game.Current.DeselectArmies();
+                Game.Current.SelectArmies(this.Armies);
             }
 
             return this.ArmyController.PrepareForBattle();

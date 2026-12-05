@@ -21,12 +21,13 @@ public sealed partial class ArmyUiInputTests
         var carrier = Game.Current.GetCurrentPlayer().ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
         Assert.That(carrier.Tile, Is.SameAs(hero.Tile));
         hero.MovesRemaining = 0;
-        carrier.MovesRemaining = 2;
+        var returnCost = originalTile.HasCity() || originalTile.Terrain.ShortName == "Road" || originalTile.Terrain.ShortName == "Castle" ? 1 : 2;
+        carrier.MovesRemaining = 2 + returnCost;
         var stack = new List<Army> { hero, carrier };
         manager.SelectArmies(stack);
         yield return MountedDisplayCommandSucceeded();
         Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
-        yield return MountedDisplayShows("2");
+        yield return MountedDisplayShows((2 + returnCost).ToString());
 
         var target = hero.Tile.GetNineGrid().Cast<Tile>().FirstOrDefault(tile =>
             tile != null && hero.Tile.IsNeighbor(tile) && !tile.HasCity() && !tile.HasLocation() &&
@@ -37,26 +38,24 @@ public sealed partial class ArmyUiInputTests
         Assert.That(hero.Tile, Is.SameAs(target));
         Assert.That(carrier.Tile, Is.SameAs(target));
         Assert.That(hero.MovesRemaining, Is.Zero);
-        Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
+        Assert.That(carrier.MovesRemaining, Is.EqualTo(returnCost));
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack), "Zero rider budget must not force reselection.");
 
-        // Current arrival logic may deselect a zero-move rider; reselect without refilling.
-        manager.SelectArmies(stack);
-        yield return MountedDisplayCommandSucceeded();
-        yield return MountedDisplayShows("1");
+        yield return MountedDisplayShows(returnCost.ToString());
         manager.SelectArmies(new List<Army> { hero });
         yield return MountedDisplayCommandSucceeded();
         yield return MountedDisplayShows("0");
         manager.SelectArmies(stack);
         yield return MountedDisplayCommandSucceeded();
-        yield return MountedDisplayShows("1");
-        Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
+        yield return MountedDisplayShows(returnCost.ToString());
+        Assert.That(carrier.MovesRemaining, Is.EqualTo(returnCost));
         Assert.That(hero.MovesRemaining, Is.Zero);
 
-        // Spend the last point through the native queue; never refill after fixture setup.
+        // Spend the exact return cost through the native queue; never refill after fixture setup.
         Assert.That(carrier.CanFly, Is.True);
         Assert.That(target.IsNeighbor(originalTile), Is.True);
         Assert.That(originalTile.CanTraverseHere(stack), Is.True);
-        Assert.That(carrier.GetEffectiveMovementCost(originalTile), Is.EqualTo(1));
+        Assert.That(Game.Current.MovementCoordinator.GetMovementCost(stack, carrier, originalTile), Is.EqualTo(returnCost));
         var commands = manager.ControllerProvider.CommandController;
         var beforeReturnId = commands.GetLastCommand().Id;
         manager.MoveSelectedArmies(originalTile.X, originalTile.Y);
@@ -146,8 +145,10 @@ public sealed partial class ArmyUiInputTests
         var player = Game.Current.GetCurrentPlayer();
         var water = World.Current.Map.Cast<Tile>().FirstOrDefault(tile =>
             tile != null && tile.Terrain.ShortName == "Water" && !tile.HasCity() &&
-            !tile.HasLocation() && tile.GetAllArmies().Count == 0);
-        Assert.That(water, Is.Not.Null, "Fixture needs an empty water tile.");
+            !tile.HasLocation() && tile.GetAllArmies().Count == 0 && tile.X + 2 < World.Current.Map.GetLength(0) &&
+            new[] { World.Current.Map[tile.X + 1, tile.Y], World.Current.Map[tile.X + 2, tile.Y] }
+                .All(next => next.Terrain.ShortName == "Water" && !next.HasCity() && !next.HasLocation() && next.GetAllArmies().Count == 0));
+        Assert.That(water, Is.Not.Null, "Fixture needs three consecutive empty water tiles.");
         var navy = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Navy"), water);
         var infantry = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), hero.Tile);
         Assert.That(navy.Tile, Is.SameAs(water));
@@ -163,6 +164,47 @@ public sealed partial class ArmyUiInputTests
         Assert.That(navy.MovesRemaining, Is.EqualTo(6));
         Assert.That(infantry.MovesRemaining, Is.Zero);
         Assert.That(water.GetAllArmies(), Is.EquivalentTo(new[] { infantry, navy }));
+
+        var stack = new List<Army> { infantry, navy };
+        var destination = World.Current.Map[water.X + 2, water.Y];
+        var midpoint = World.Current.Map[water.X + 1, water.Y];
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, stack, destination, out var route, out _);
+        Assert.That(route, Is.Not.Null);
+        Assert.That(route.Count, Is.GreaterThanOrEqualTo(3), "Exercise repeated InProgress ticks, not a single step.");
+        var travelCost = route.Skip(1).Sum(tile => navy.GetEffectiveMovementCost(tile));
+        Assert.That(travelCost, Is.InRange(2, 4));
+        var rng = Newtonsoft.Json.JsonConvert.SerializeObject(Game.Current.Snapshot().Random);
+        manager.MoveSelectedArmies(destination.X, destination.Y);
+        var command = manager.ControllerProvider.CommandController.GetLastCommand() as Wism.Client.Commands.Armies.MoveOnceCommand;
+        Assert.That(command, Is.Not.Null);
+        Assert.That(command.Armies, Is.EquivalentTo(stack));
+        yield return MountedDisplayCommandSucceeded();
+        yield return WaitFor(() => unity.LastCommandId == command.Id && input.CanAcceptGameplayInput);
+        Assert.That(navy.Tile, Is.SameAs(destination));
+        Assert.That(infantry.Tile, Is.SameAs(destination));
+        Assert.That(navy.MovesRemaining, Is.EqualTo(6 - travelCost));
+        Assert.That(infantry.MovesRemaining, Is.Zero);
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
+        yield return MountedDisplayShows((6 - travelCost).ToString());
+
+        // Continue immediately through the native queue, with no intervening selection or refill.
+        var nextCost = navy.GetEffectiveMovementCost(midpoint);
+        manager.MoveSelectedArmies(midpoint.X, midpoint.Y);
+        var continuation = manager.ControllerProvider.CommandController.GetLastCommand() as Wism.Client.Commands.Armies.MoveOnceCommand;
+        Assert.That(continuation, Is.Not.Null);
+        Assert.That(continuation.Armies, Is.EquivalentTo(stack));
+        yield return MountedDisplayCommandSucceeded();
+        yield return WaitFor(() => unity.LastCommandId == continuation.Id && input.CanAcceptGameplayInput);
+        Assert.That(navy.MovesRemaining, Is.EqualTo(6 - travelCost - nextCost));
+        Assert.That(infantry.MovesRemaining, Is.Zero);
+        Assert.That(navy.Tile, Is.SameAs(midpoint));
+        Assert.That(infantry.Tile, Is.SameAs(midpoint));
+        Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(Game.Current.Snapshot().Random), Is.EqualTo(rng));
+        foreach (var army in stack)
+        {
+            Assert.That(World.Current.Map.Cast<Tile>().Sum(tile => tile.GetAllArmies().Count(a => a.Id == army.Id)), Is.EqualTo(1));
+            Assert.That(player.GetArmies().Count(a => a.Id == army.Id), Is.EqualTo(1));
+        }
     }
 
     private IEnumerator MountedDisplayCommandSucceeded()

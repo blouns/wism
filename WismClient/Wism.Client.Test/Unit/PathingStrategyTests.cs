@@ -277,7 +277,7 @@ public class PathingStrategyTests
     }
 
     [Test]
-    public void DijkstraUntraversableSource_ReturnsNoRoute()
+    public void DijkstraOccupiedWaterSource_CanReachLand()
     {
         IPathingStrategy pathingStrategy = new DijkstraPathingStrategy();
         string[,] matrix =
@@ -292,8 +292,8 @@ public class PathingStrategyTests
 
         pathingStrategy.FindShortestRoute(map, start, target, out var shortestRoute, out var distance);
 
-        Assert.That(shortestRoute, Is.Empty);
-        Assert.That(distance, Is.EqualTo(int.MaxValue));
+        Assert.That(shortestRoute, Is.EqualTo(new[] { start[0].Tile, map[0, 1], target }));
+        Assert.That(distance, Is.EqualTo(2f));
     }
 
     [Test]

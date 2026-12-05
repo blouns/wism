@@ -316,7 +316,9 @@ namespace Wism.Client.Core
                 throw new ArgumentNullException(nameof(armies));
             }
 
-            if (armies.Any(army => army.MovesRemaining < Math.Max(2, army.GetEffectiveMovementCost(this))))
+            armies = this.GetAttackParticipants(armies);
+            if (armies.Count == 0 ||
+                armies.Any(army => army.MovesRemaining < Math.Max(2, army.GetEffectiveMovementCost(this))))
             {
                 return false;
             }
@@ -329,6 +331,19 @@ namespace Wism.Client.Core
                                          defenders.Count == 0;
 
             return hasEnemyDefenders || canEnterEmptyEnemyCity;
+        }
+
+        public bool CanArmyAttackTerrain(Army army)
+        {
+            // Carriers stay at sea while their passengers assault land or cities.
+            var navy = army.CanFloat && !army.CanWalk && !army.CanFly;
+            return !navy || (!this.HasCity() && this.Terrain.CanTraverse(false, true, false));
+        }
+
+        public List<Army> GetAttackParticipants(List<Army> armies)
+        {
+            if (armies == null) throw new ArgumentNullException(nameof(armies));
+            return armies.Where(this.CanArmyAttackTerrain).ToList();
         }
 
         /// <summary>

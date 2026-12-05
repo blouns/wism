@@ -15,7 +15,7 @@ using Wism.Client.Modules;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
-    public IEnumerator MountedRange_EighteenQueuedStepsDebitCarrierAndStopAfterSplitRegroup()
+    public IEnumerator MountedRange_NineQueuedStepsDebitCarrierAndStopAfterSplitRegroup()
     {
         var player = Game.Current.GetCurrentPlayer();
         var origin = World.Current.Map[2, 2];
@@ -53,23 +53,25 @@ public sealed partial class ArmyUiInputTests
         var stack = new List<Army> { hero, carrier };
         var route = new[] { hill, forest, origin };
         var expectedRider = hero.MovesRemaining;
+        manager.SelectArmies(stack);
+        yield return new WaitForLastCommand(manager.ControllerProvider);
 
-        for (var step = 0; step < 18; step++)
+        for (var step = 0; step < 9; step++)
         {
-            if (step == 6 || step == 12)
+            if (step == 3 || step == 6)
             {
                 manager.SelectArmies(new List<Army> { hero });
                 yield return new WaitForLastCommand(manager.ControllerProvider);
                 manager.SelectArmies(new List<Army> { carrier });
                 yield return new WaitForLastCommand(manager.ControllerProvider);
-                Assert.That(carrier.MovesRemaining, Is.EqualTo(18 - step));
+                Assert.That(carrier.MovesRemaining, Is.EqualTo(18 - step * 2));
                 Assert.That(hero.MovesRemaining, Is.EqualTo(expectedRider));
+                manager.SelectArmies(stack);
+                yield return new WaitForLastCommand(manager.ControllerProvider);
             }
-            manager.SelectArmies(stack);
-            yield return new WaitForLastCommand(manager.ControllerProvider);
             var target = route[step % route.Length];
             Assert.That(carrier.Tile.IsNeighbor(target), Is.True);
-            Assert.That(carrier.GetEffectiveMovementCost(target), Is.EqualTo(1));
+            Assert.That(Game.Current.MovementCoordinator.GetMovementCost(stack, carrier, target), Is.EqualTo(2));
             Assert.That(Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(stack, target),
                 Is.EqualTo(new[] { carrier }));
             expectedRider = Math.Max(0, expectedRider - hero.GetEffectiveMovementCost(target));
@@ -79,11 +81,13 @@ public sealed partial class ArmyUiInputTests
             Assert.That(move.Result, Is.EqualTo(ActionState.Succeeded), $"Step {step + 1}");
             Assert.That(carrier.Tile, Is.SameAs(target));
             Assert.That(hero.Tile, Is.SameAs(target));
-            Assert.That(carrier.MovesRemaining, Is.EqualTo(17 - step), $"Step {step + 1}");
+            Assert.That(carrier.MovesRemaining, Is.EqualTo(16 - step * 2), $"Step {step + 1}");
             Assert.That(hero.MovesRemaining, Is.EqualTo(expectedRider), $"Step {step + 1}");
-            manager.SelectArmies(stack);
-            yield return new WaitForLastCommand(manager.ControllerProvider);
-            yield return MountedDisplayShows((17 - step).ToString());
+            if (step < 8)
+            {
+                Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(stack));
+                yield return MountedDisplayShows((16 - step * 2).ToString());
+            }
         }
 
         var stoppedAt = carrier.Tile;

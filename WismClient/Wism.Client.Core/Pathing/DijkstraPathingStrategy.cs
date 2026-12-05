@@ -199,7 +199,10 @@ namespace Wism.Client.Pathing
                         ((tile.HasArmies() && tile.Armies.Exists(army => army.Clan != this.armies[0].Clan)) ||
                          (tile.HasVisitingArmies() && tile.VisitingArmies.Exists(army => army.Clan != this.armies[0].Clan))))
                         return null;
+                    // Leaving an occupied tile is not entering it: passengers may land
+                    // after their carrier leaves. Destinations still require traversal.
                     if (tile.CanTraverseHere(this.armies, this.ignoreClan) ||
+                        ReferenceEquals(tile, this.armies[0].Tile) ||
                         (this.ignoreClan && x == this.target.X && y == this.target.Y))
                         this.nodes[x, y] = new IndexedPathNode { Distance = int.MaxValue, Value = tile, ArrayX = x, ArrayY = y };
                     return this.nodes[x, y];

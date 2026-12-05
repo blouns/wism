@@ -431,17 +431,27 @@ public sealed partial class ArmyUiInputTests
         Assert.That(navy.Tile, Is.SameAs(dock));
         var passenger = player.ConscriptArmy(Wism.Client.Modules.ModFactory.FindArmyInfo("HeavyInfantry"), map[city.X + 1, city.Y]);
         var passengers = new System.Collections.Generic.List<Wism.Client.MapObjects.Army> { passenger };
+        var navyBudget = navy.MovesRemaining;
+        var passengerBudget = passenger.MovesRemaining;
+        var embarkCost = passenger.GetEffectiveMovementCost(dock);
+        var passengerSailCost = passenger.GetEffectiveMovementCost(sea);
+        var landCost = passenger.GetEffectiveMovementCost(shore);
+        Assert.That(navy.GetEffectiveMovementCost(sea), Is.EqualTo(2), "Water adjacent to this grass shore costs two.");
 
         manager.SelectArmies(passengers);
         yield return WaitFor(() => Game.Current.GetSelectedArmies()?.Contains(passenger) == true);
         manager.MoveSelectedArmies(dock.X, dock.Y);
         yield return WaitFor(() => passenger.Tile == dock && Game.Current.GameState == GameState.SelectedArmy);
+        Assert.That(passenger.MovesRemaining, Is.EqualTo(passengerBudget - embarkCost));
+        Assert.That(navy.MovesRemaining, Is.EqualTo(navyBudget));
         manager.DeselectArmies();
         yield return WaitFor(() => !Game.Current.ArmiesSelected());
         manager.SelectArmies(new System.Collections.Generic.List<Wism.Client.MapObjects.Army> { navy, passenger });
         yield return WaitFor(() => Game.Current.GetSelectedArmies()?.Count == 2);
         manager.MoveSelectedArmies(sea.X, sea.Y);
         yield return WaitFor(() => navy.Tile == sea && passenger.Tile == sea && Game.Current.GameState == GameState.SelectedArmy);
+        Assert.That(navy.MovesRemaining, Is.EqualTo(navyBudget - 2));
+        Assert.That(passenger.MovesRemaining, Is.EqualTo(passengerBudget - embarkCost - passengerSailCost));
         manager.DeselectArmies();
         yield return WaitFor(() => !Game.Current.ArmiesSelected());
         manager.SelectArmies(passengers);
@@ -449,6 +459,8 @@ public sealed partial class ArmyUiInputTests
         manager.MoveSelectedArmies(shore.X, shore.Y);
         yield return WaitFor(() => passenger.Tile == shore && Game.Current.GameState == GameState.SelectedArmy);
         Assert.That(navy.Tile, Is.SameAs(sea));
+        Assert.That(navy.MovesRemaining, Is.EqualTo(navyBudget - 2));
+        Assert.That(passenger.MovesRemaining, Is.EqualTo(passengerBudget - embarkCost - passengerSailCost - landCost));
         Assert.That(shore.GetAllArmies(), Is.EquivalentTo(passengers));
     }
 

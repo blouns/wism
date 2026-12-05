@@ -55,6 +55,9 @@ public class TerrainAffinityTests
     public void NavyUsesItsOwnMovementTable(string terrain, int cost)
     {
         var tile = World.Current.Map[2, 3];
+        if (terrain == "Water")
+            foreach (var neighbor in tile.GetNineGrid())
+                if (neighbor != null) neighbor.Terrain = MapBuilder.TerrainKinds["Water"];
         // Shore is a supported mod terrain name, not a tile in the shipped map.
         tile.Terrain = terrain == "Shore"
             ? Terrain.Create(new TerrainInfo { ShortName = "Shore", AllowFloat = true, Movement = 4 })

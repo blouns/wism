@@ -38,17 +38,19 @@ public class HeroFlightBudgetTests
         route[1].Terrain = MapBuilder.TerrainKinds["Forest"];
         origin.Terrain = MapBuilder.TerrainKinds["Grass"];
         var expectedHero = hero.MovesRemaining;
-        for (var step = 0; step < budget; step++)
+        var steps = budget / 2;
+        for (var step = 0; step < steps; step++)
         {
             Assert.That(new SelectArmyCommand(controller, stack).Execute(), Is.EqualTo(ActionState.Succeeded));
             var next = route[step % route.Length];
             Assert.That(carrier.Tile.IsNeighbor(next), Is.True);
             var applicable = Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(stack, next);
             Assert.That(applicable, Is.EqualTo(new[] { carrier }));
-            Assert.That(carrier.GetEffectiveMovementCost(next), Is.EqualTo(1));
-            expectedHero = System.Math.Max(0, expectedHero - hero.GetEffectiveMovementCost(next));
+            Assert.That(carrier.GetEffectiveMovementCost(next), Is.EqualTo(1), "Standalone flight retains its one-point cost.");
+            Assert.That(Game.Current.MovementCoordinator.GetMovementCost(stack, carrier, next), Is.EqualTo(2));
+            expectedHero = System.Math.Max(0, expectedHero - Game.Current.MovementCoordinator.GetMovementCost(stack, hero, next));
             Assert.That(controller.TryMove(stack, next), Is.EqualTo(MoveResult.Moved));
-            Assert.That(carrier.MovesRemaining, Is.EqualTo(budget - step - 1));
+            Assert.That(carrier.MovesRemaining, Is.EqualTo(budget - (step + 1) * 2));
             // Current implementation debits riders too, then clamps; this is NOT a proposed new rule.
             Assert.That(hero.MovesRemaining, Is.EqualTo(expectedHero));
             Game.Current.DeselectArmies();
@@ -57,10 +59,10 @@ public class HeroFlightBudgetTests
         Assert.That(hero.MovesRemaining, Is.Zero);
         Assert.That(new SelectArmyCommand(controller, stack).Execute(), Is.EqualTo(ActionState.Succeeded));
         var stoppedAt = carrier.Tile;
-        Assert.That(controller.TryMove(stack, route[budget % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
+        Assert.That(controller.TryMove(stack, route[steps % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
         Assert.That(stack.All(a => a.Tile == stoppedAt && a.MovesRemaining == 0), Is.True);
         Assert.That(new SelectArmyCommand(controller, new List<Army> { carrier }).Execute(), Is.EqualTo(ActionState.Succeeded));
-        Assert.That(controller.TryMove(new List<Army> { carrier }, route[budget % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
+        Assert.That(controller.TryMove(new List<Army> { carrier }, route[steps % route.Length]), Is.EqualTo(MoveResult.InsuffientMoves));
         Assert.That(carrier.MovesRemaining, Is.Zero, "Split/reselect must not refill a carrier.");
         Game.Current.EndTurn();
         Assert.That(carrier.MovesRemaining, Is.EqualTo(budget), "Current engine resets at owner's EndTurn.");
@@ -75,11 +77,12 @@ public class HeroFlightBudgetTests
         var hero = player.HireHero(World.Current.Map[2, 2]);
         var carrier = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), hero.Tile);
         hero.MovesRemaining = 0;
-        carrier.MovesRemaining = 2;
+        carrier.MovesRemaining = 3;
         var controller = TestUtilities.CreateArmyController();
         var stack = new List<Army> { hero, carrier };
         var next = World.Current.Map[2, 3];
         next.Terrain = MapBuilder.TerrainKinds["Hill"];
+        Assert.That(Game.Current.MovementCoordinator.GetMovementCost(stack, carrier, next), Is.EqualTo(2));
         new SelectArmyCommand(controller, stack).Execute();
         Assert.That(controller.TryMove(stack, next), Is.EqualTo(MoveResult.Moved));
         Assert.That(carrier.MovesRemaining, Is.EqualTo(1));
