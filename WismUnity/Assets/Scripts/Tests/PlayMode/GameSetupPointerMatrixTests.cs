@@ -957,6 +957,8 @@ public sealed partial class GameSetupPointerMatrixTests
         Assert.That(Find<Button>("StartButton").IsInteractable(), Is.True, world);
         yield return Click(Find<Button>("StartButton").GetComponent<RectTransform>());
         yield return WaitFor(() => SceneManager.GetActiveScene().name == world && Game.IsInitialized(), "Start " + world);
+        // Allow normal LateUpdate docking after the world canvas becomes ready.
+        yield return null;
         Assert.That(Game.Current.Players.Select(player => player.Clan.ShortName), Is.EqualTo(expected.Players.Select(player => player.ClanName)));
         foreach (var player in expected.Players)
         {
