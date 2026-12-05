@@ -27,12 +27,14 @@ public sealed partial class ArmyUiInputTests
         var computer = Game.Current.Players.Single(player => player != human);
         computer.IsHuman = false;
         PrepareNativeDefeat(human);
+        var survivor = computer.ConscriptArmy(
+            Wism.Client.Modules.Infos.ArmyInfo.GetArmyInfo("HeavyInfantry"), computer.GetCities().First().Tile);
+        Assert.That(survivor, Is.Not.Null);
         var armyManager = unity.GetComponent<ArmyManager>();
         armyManager.DrawArmyGameObjects();
         var defeatedVisuals = human.GetArmies().Select(army => armyManager.ArmyDictionary[army.Id]).ToArray();
         Assert.That(defeatedVisuals.Any(visual => visual.GameObject.activeSelf), Is.True,
             "The eliminated army must have a visible object before EndTurn.");
-        var survivor = computer.GetArmies().First();
         var survivorVisual = armyManager.ArmyDictionary[survivor.Id];
         var neutralCity = World.Current.GetCities().First(city => city.Clan.ShortName == "Neutral" && city.MusterArmies().Count > 0);
         var neutral = neutralCity.MusterArmies().First();
