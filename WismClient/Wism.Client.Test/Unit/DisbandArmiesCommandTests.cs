@@ -237,10 +237,16 @@ public class DisbandArmiesCommandTests
     [Test]
     public void WrongTurn_RejectsPreviouslyValidPreview()
     {
+        GameFactory.Create(TestGameFactory.CreateDefaultNewGameSettings(TestUtilities.DefaultTestWorld));
+        this.player = Game.Current.GetCurrentPlayer();
+        this.tile = World.Current.Map[2, 2];
+        Assert.That(Game.Current.Players.All(player => !player.IsDead && player.GetCities().Count == 1), Is.True);
         var command = this.Command(new List<Army> { this.Conscript() });
         Assert.That(command.Preview().CanExecute, Is.True);
         Game.Current.EndTurn();
         Game.Current.Transition(GameState.Ready);
+        Assert.That(this.player.IsDead, Is.False);
+        Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready));
         Assert.That(Game.Current.GetCurrentPlayer(), Is.Not.SameAs(this.player));
         this.AssertRejected(command, DisbandRejectionReason.WrongPlayer);
     }

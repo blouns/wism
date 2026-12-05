@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 using Wism.Client.Core;
+using Wism.Client.Factories;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules.Infos;
+using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.Unit;
 
@@ -13,7 +15,9 @@ public class GameTests
     public void EndTurn_Multiplayer_NextPlayersTurn()
     {
         // Assemble
-        Game.CreateDefaultGame();
+        System.Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
+        Wism.Client.Factories.GameFactory.Create(TestGameFactory.CreateDefaultNewGameSettings(TestUtilities.DefaultTestWorld));
+        Assert.That(Game.Current.Players.TrueForAll(player => !player.IsDead && player.GetCities().Count == 1), Is.True);
         var player1 = Game.Current.Players[0];
         var player2 = Game.Current.Players[1];
 
@@ -30,11 +34,15 @@ public class GameTests
     {
         // Assemble
         Game.CreateDefaultGame();
-        var player1 = Game.Current.Players[0];
+        var snapshot = Game.Current.Snapshot();
+        snapshot.CurrentPlayerIndex = 1;
+        snapshot.GameState = GameState.StartingTurn;
+        GameFactory.Load(snapshot);
         var player2 = Game.Current.Players[1];
-        Game.Current.EndTurn();
+        Assert.That(player2.GetCities(), Is.Empty);
+        Assert.That(player2.IsDead, Is.False);
 
-        // Act
+        // A loaded cityless seat must still be eliminated without an earlier EndTurn.
         Game.Current.StartTurn();
 
         // Assert
@@ -51,9 +59,18 @@ public class GameTests
         var player2 = Game.Current.Players[1];
         var tile = World.Current.Map[3, 3];
         var army = player2.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), tile);
-        Game.Current.EndTurn();
+        var armyId = army.Id;
+        var snapshot = Game.Current.Snapshot();
+        snapshot.CurrentPlayerIndex = 1;
+        snapshot.GameState = GameState.StartingTurn;
+        GameFactory.Load(snapshot);
+        player2 = Game.Current.Players[1];
+        tile = World.Current.Map[3, 3];
+        army = player2.GetArmies().Find(item => item.Id == armyId);
+        Assert.That(army, Is.Not.Null);
+        Assert.That(player2.IsDead, Is.False);
 
-        // Act
+        // Resolve the loaded army instance, not a stale pre-load object.
         Game.Current.StartTurn();
 
         // Assert
@@ -67,7 +84,9 @@ public class GameTests
     public void EndTurn_CommitsStaleVisitingArmiesBeforeNextPlayerActs()
     {
         // Assemble
-        Game.CreateDefaultGame();
+        System.Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
+        Wism.Client.Factories.GameFactory.Create(TestGameFactory.CreateDefaultNewGameSettings(TestUtilities.DefaultTestWorld));
+        Assert.That(Game.Current.Players.TrueForAll(player => !player.IsDead && player.GetCities().Count == 1), Is.True);
         var player = Game.Current.Players[0];
         var tile = World.Current.Map[2, 2];
         var army = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), tile);

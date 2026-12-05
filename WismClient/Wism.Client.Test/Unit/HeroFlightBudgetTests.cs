@@ -22,6 +22,9 @@ public class HeroFlightBudgetTests
     [TestCase(18)]
     public void MountedTravel_StopsAtCarrierBudgetDespiteReselection(int budget)
     {
+        System.Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
+        Wism.Client.Factories.GameFactory.Create(TestGameFactory.CreateDefaultNewGameSettings(TestUtilities.DefaultTestWorld));
+        Assert.That(Game.Current.Players.All(player => !player.IsDead && player.GetCities().Count == 1), Is.True);
         var player = Game.Current.GetCurrentPlayer();
         var origin = World.Current.Map[2, 2];
         var hero = player.HireHero(origin);
@@ -34,6 +37,7 @@ public class HeroFlightBudgetTests
         var stack = new List<Army> { hero, carrier };
         var controller = TestUtilities.CreateArmyController();
         var route = new[] { World.Current.Map[2, 3], World.Current.Map[3, 2], origin };
+        Assert.That(route.All(tile => !tile.HasCity()), Is.True, "Mounted terrain costs must not be replaced by city costs.");
         route[0].Terrain = MapBuilder.TerrainKinds["Hill"];
         route[1].Terrain = MapBuilder.TerrainKinds["Forest"];
         origin.Terrain = MapBuilder.TerrainKinds["Grass"];
