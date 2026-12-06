@@ -215,7 +215,8 @@ namespace Wism.ModKit.Warlords
                     ["X"] = city.X,
                     ["Y"] = city.Y,
                     ["SourceRecordIndex"] = city.Index,
-                    ["SourceFileOffset"] = city.FileOffset
+                    ["SourceFileOffset"] = city.FileOffset,
+                    ["SourceSpecialSpawnDirection"] = city.SpecialSpawnDirection
                 });
             }
 
@@ -223,9 +224,12 @@ namespace Wism.ModKit.Warlords
                 ("ShortName", Policy), ("DisplayName", Install), ("X", Install), ("Y", Install), ("Defense", Install),
                 ("ClanName", Install), ("Income", Install), ("ProductionInfos.ArmyInfoName", Policy),
                 ("ProductionInfos.TurnsToProduce", Install), ("ProductionInfos.Strength", Install),
-                ("ProductionInfos.Moves", Install), ("ProductionInfos.Upkeep", Install + " (gold cost array; WISM treats it as Upkeep)"));
+                ("ProductionInfos.Moves", Install), ("ProductionInfos.Upkeep", Install + " (gold cost array; WISM treats it as Upkeep)"),
+                ("SourceSpecialSpawnDirection", Install + " (+0x4F direction index for slot-5 naval deployment; not used by WISM yet)"));
 
-            // Clans.
+            // Clans. The treasury words are the balance before the first income credit; WISM credits
+            // city income at the start of every turn, including the first, so they map to StartingGold.
+            var treasury = source.ReadStartingTreasury();
             var clanRows = new JArray();
             foreach (var slot in clanSlots.Where(clanIdBySlot.ContainsKey))
             {
@@ -236,6 +240,11 @@ namespace Wism.ModKit.Warlords
                     ["Capitol"] = capitals.TryGetValue(slot, out var capital) ? capital : "None"
                 };
                 Merge(row, adapter.ClanManual.TryGetValue(slot, out var manual) ? manual : null);
+                if (treasury != null && slot >= 0 && slot < treasury.Length)
+                {
+                    row["StartingGold"] = treasury[slot];
+                }
+
                 clanRows.Add(row);
             }
 
@@ -248,7 +257,8 @@ namespace Wism.ModKit.Warlords
             Merge(neutral, adapter.NeutralClanManual);
             clanRows.Add(neutral);
             provenance["Clan.json"] = Fields(("ShortName", Policy), ("DisplayName", Install), ("Capitol", Install),
-                ("PrimaryColor", Manual), ("SecondaryColor", Manual), ("StartingGold", Manual));
+                ("PrimaryColor", Manual), ("SecondaryColor", Manual),
+                ("StartingGold", treasury != null ? Install + " (treasury before the first income credit)" : Manual));
 
             // Armies.
             var armyRows = new JArray();

@@ -95,6 +95,33 @@ public sealed class WarlordsModKitImporterTests
         Assert.That(((JArray)map["Tiles"]).Count, Is.EqualTo(MapWidth * MapHeight));
     }
 
+    [Test]
+    public void Import_StartingGoldComesFromTheTreasuryTable()
+    {
+        var source = this.WriteSource(out var build);
+        var output = Path.Combine(this.root, "out");
+
+        Import(source, output, build);
+
+        var clans = JArray.Parse(File.ReadAllText(Path.Combine(output, "Clan.json")));
+        Assert.That(clans.Select(c => (int)c["StartingGold"]).Take(3), Is.EqualTo(new[] { 400, 25, 100 }));
+        var provenance = JObject.Parse(File.ReadAllText(Path.Combine(output, "provenance.json")));
+        Assert.That((string)provenance["files"]["Clan.json"]["StartingGold"], Does.StartWith("read-from-install"));
+    }
+
+    [Test]
+    public void Import_WithoutTreasuryTable_KeepsManualStartingGold()
+    {
+        var source = this.WriteSource(out var build);
+        build.StartingTreasury = null;
+        var output = Path.Combine(this.root, "out");
+
+        Import(source, output, build);
+
+        var provenance = JObject.Parse(File.ReadAllText(Path.Combine(output, "provenance.json")));
+        Assert.That((string)provenance["files"]["Clan.json"]["StartingGold"], Is.EqualTo("derived-from-manual"));
+    }
+
     [TestCase("../escape")]
     [TestCase("")]
     [TestCase("has space")]
@@ -274,6 +301,12 @@ public sealed class WarlordsModKitImporterTests
         var heroNames = 0x800;
         var armyNames = 0x880;
         var clanNames = 0x980;
+        var treasury = 0xA00;
+        foreach (var (slot, gold) in new[] { (0, 400), (1, 25), (2, 7), (3, 100) })
+        {
+            image[treasury + slot * 0x14] = (byte)(gold & 0xFF);
+            image[treasury + slot * 0x14 + 1] = (byte)(gold >> 8);
+        }
 
         WriteCity(image, cities + 0 * 0x64, 0, 0, "Alpha", 6, 0, new[] { 2 });
         WriteCity(image, cities + 1 * 0x64, 2, 1, "Bravo Keep", 5, 1, new[] { 2, 5 });
@@ -328,6 +361,7 @@ public sealed class WarlordsModKitImporterTests
             Items = new TableLayout(items, 2, 0x1E),
             MovementProfiles = new TableLayout(profiles, 16, 0x18),
             ProductionSlotTypes = new TableLayout(slotTypes, 10, 2),
+            StartingTreasury = new TableLayout(treasury, 4, 0x14),
             HeroNames = new StringListLayout(heroNames, 2),
             ArmyNames = new StringListLayout(armyNames, 16),
             ClanNames = new StringListLayout(clanNames, 4)

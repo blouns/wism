@@ -90,9 +90,9 @@ namespace Wism.ModKit.Warlords
 
         public static WarlordsSource FromBytes(WarlordsBuild build, byte[] image, byte[] map)
         {
-            foreach (var table in new[] { build.Cities, build.Sites, build.Items, build.MovementProfiles, build.ProductionSlotTypes })
+            foreach (var table in new[] { build.Cities, build.Sites, build.Items, build.MovementProfiles, build.ProductionSlotTypes, build.StartingTreasury })
             {
-                if (table.End > image.Length)
+                if (table != null && table.End > image.Length)
                 {
                     throw new InvalidDataException($"Executable image is too short for a table at 0x{table.Offset:X}.");
                 }
@@ -207,6 +207,24 @@ namespace Wism.ModKit.Warlords
         public int[] ReadProductionSlotTypes()
         {
             var table = this.Build.ProductionSlotTypes;
+            var values = new int[table.Count];
+            for (var i = 0; i < table.Count; i++)
+            {
+                values[i] = this.U16(table.Offset + i * table.Stride);
+            }
+
+            return values;
+        }
+
+        /// <summary>Treasury words by clan slot, or null when the build has no treasury table.</summary>
+        public int[] ReadStartingTreasury()
+        {
+            var table = this.Build.StartingTreasury;
+            if (table == null)
+            {
+                return null;
+            }
+
             var values = new int[table.Count];
             for (var i = 0; i < table.Count; i++)
             {

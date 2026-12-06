@@ -57,6 +57,12 @@ namespace Wism.ModKit.Warlords
         public TableLayout Items { get; set; }
         public TableLayout MovementProfiles { get; set; }
         public TableLayout ProductionSlotTypes { get; set; }
+
+        /// <summary>
+        /// Optional per-clan treasury words (u16 at the start of each record), as initialized in the image,
+        /// before the first turn's income credit. Null when the build has no verified treasury table.
+        /// </summary>
+        public TableLayout StartingTreasury { get; set; }
         public StringListLayout HeroNames { get; set; }
         public StringListLayout ArmyNames { get; set; }
         public StringListLayout ClanNames { get; set; }
@@ -87,6 +93,7 @@ namespace Wism.ModKit.Warlords
                 Items = new TableLayout(0x49D7E, 14, 0x1E),
                 MovementProfiles = new TableLayout(0x4B3B4, 16, 0x18),
                 ProductionSlotTypes = new TableLayout(0x4BF76, 10, 2),
+                StartingTreasury = new TableLayout(0x49CE0, 8, 0x14),
                 HeroNames = new StringListLayout(0x4A300, 63),
                 ArmyNames = new StringListLayout(0x4C04C, 16),
                 ClanNames = new StringListLayout(0x4F99F, 8)
