@@ -147,7 +147,7 @@ namespace Wism.Client.AI.Services
             if (this.minimumOwnedCityDefenders <= 0 || city == null || player == null || city.Player != player)
                 return 0;
 
-            var cities = player.GetCities().Count;
+            var cities = player.CityCount;
             // Opening forces may explore and expand freely. A mature but small
             // or recovering realm still uses the lighter established-city target.
             if (player.Turn <= 8) return 0;

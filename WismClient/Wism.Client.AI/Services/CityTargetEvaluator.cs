@@ -59,7 +59,7 @@ namespace Wism.Client.AI.Services
 
             if (owner != null)
             {
-                if (owner.GetCities().Count == 1)
+                if (owner.CityCount == 1)
                 {
                     value += 12.0;
                 }
@@ -85,7 +85,7 @@ namespace Wism.Client.AI.Services
 
         private static bool IsOpeningExpansion(Player player)
         {
-            return player != null && player.GetCities().Count < OpeningExpansionCityCount;
+            return player != null && player.CityCount < OpeningExpansionCityCount;
         }
 
         public int GetDistanceToCity(Tile origin, City city)

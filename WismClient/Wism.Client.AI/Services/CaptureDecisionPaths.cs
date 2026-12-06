@@ -13,6 +13,8 @@ namespace Wism.Client.AI.Services
     internal sealed class CaptureDecisionPaths : IPathingStrategy, IDisposable
     {
         private readonly Dictionary<Query, Route> routes = new Dictionary<Query, Route>();
+        // Lookup-only key; never stored in routes or trees.
+        private readonly Query probe = new Query();
         private Action release;
         private bool disposed;
         internal IPathingStrategy Inner { get; }
@@ -28,20 +30,21 @@ namespace Wism.Client.AI.Services
         {
             if (disposed) throw new ObjectDisposedException(nameof(CaptureDecisionPaths));
             // Preserve the underlying strategy's validation and exception behavior.
-            if (map == null || armies == null || armies.Count == 0 || armies.Any(a => a == null))
+            if (map == null || armies == null || armies.Count == 0 || ContainsNull(armies))
             {
                 Inner.FindShortestRoute(map, armies, target, out fastestRoute, out distance, ignoreClan);
                 return;
             }
 
-            var query = new Query(map, armies, target, ignoreClan);
-            if (!routes.TryGetValue(query, out var saved))
+            // Hits are the common case; probe with a reused key and only copy the stack into an owned key on a miss.
+            probe.Reset(map, armies, target, ignoreClan);
+            if (!routes.TryGetValue(probe, out var saved))
             {
                 IList<Tile> path;
                 if (!TryTreeRoute(map, armies, target, ignoreClan, out path, out distance))
                     Inner.FindShortestRoute(map, armies, target, out path, out distance, ignoreClan);
                 saved = new Route(path == null ? null : path.ToArray(), distance);
-                routes.Add(query, saved);
+                routes.Add(new Query(map, armies, target, ignoreClan), saved);
             }
             distance = saved.Distance;
             // MoveOnceCommand owns and may mutate its path. Never share the cached list.
@@ -117,6 +120,13 @@ namespace Wism.Client.AI.Services
             return true;
         }
 
+        private static bool ContainsNull(List<Army> armies)
+        {
+            for (var i = 0; i < armies.Count; i++)
+                if (armies[i] == null) return true;
+            return false;
+        }
+
         public void Dispose()
         {
             if (disposed) return;
@@ -151,16 +161,36 @@ namespace Wism.Client.AI.Services
 
         private sealed class Query : IEquatable<Query>
         {
-            private readonly Tile[,] map;
-            private readonly Army[] armies;
-            private readonly Tile target;
-            private readonly bool ignoreClan;
-            private readonly int hash;
+            private Tile[,] map;
+            // Owned keys size the array exactly; the probe reuses a larger buffer, so compare by count.
+            private Army[] armies;
+            private int count;
+            private Tile target;
+            private bool ignoreClan;
+            private int hash;
+
+            internal Query()
+            {
+                armies = Array.Empty<Army>();
+            }
 
             internal Query(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan)
             {
-                this.map = map;
                 this.armies = armies.ToArray();
+                Init(map, armies.Count, target, ignoreClan);
+            }
+
+            internal void Reset(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan)
+            {
+                if (this.armies.Length < armies.Count) this.armies = new Army[Math.Max(armies.Count, 8)];
+                armies.CopyTo(this.armies);
+                Init(map, armies.Count, target, ignoreClan);
+            }
+
+            private void Init(Tile[,] map, int count, Tile target, bool ignoreClan)
+            {
+                this.map = map;
+                this.count = count;
                 this.target = target;
                 this.ignoreClan = ignoreClan;
                 unchecked
@@ -168,7 +198,7 @@ namespace Wism.Client.AI.Services
                     hash = RuntimeHelpers.GetHashCode(map);
                     hash = hash * 31 + (target == null ? 0 : RuntimeHelpers.GetHashCode(target));
                     hash = hash * 31 + (ignoreClan ? 1 : 0);
-                    foreach (var army in this.armies) hash = hash * 31 + RuntimeHelpers.GetHashCode(army);
+                    for (var i = 0; i < count; i++) hash = hash * 31 + RuntimeHelpers.GetHashCode(armies[i]);
                 }
             }
 
@@ -176,8 +206,8 @@ namespace Wism.Client.AI.Services
             {
                 if (other == null || !ReferenceEquals(map, other.map) ||
                     !ReferenceEquals(target, other.target) || ignoreClan != other.ignoreClan ||
-                    armies.Length != other.armies.Length) return false;
-                for (var i = 0; i < armies.Length; i++)
+                    count != other.count) return false;
+                for (var i = 0; i < count; i++)
                     if (!ReferenceEquals(armies[i], other.armies[i])) return false;
                 return true;
             }
@@ -186,8 +216,8 @@ namespace Wism.Client.AI.Services
             internal bool Matches(Tile[,] otherMap, List<Army> otherArmies, Tile otherTarget, bool otherIgnoreClan)
             {
                 if (!ReferenceEquals(map, otherMap) || !ReferenceEquals(target, otherTarget) ||
-                    ignoreClan != otherIgnoreClan || armies.Length != otherArmies.Count) return false;
-                for (var i = 0; i < armies.Length; i++)
+                    ignoreClan != otherIgnoreClan || count != otherArmies.Count) return false;
+                for (var i = 0; i < count; i++)
                     if (!ReferenceEquals(armies[i], otherArmies[i])) return false;
                 return true;
             }

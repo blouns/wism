@@ -116,7 +116,7 @@ namespace Wism.Client.AI.Strategic
                 return "DefensiveRecovery";
             }
 
-            if (player.GetCities().Count < OpeningExpansionCityCount &&
+            if (player.CityCount < OpeningExpansionCityCount &&
                 world.GetCities().Any(city => IsNeutral(city)))
             {
                 return "OpeningExpansion";
@@ -196,7 +196,7 @@ namespace Wism.Client.AI.Strategic
                          .OrderBy(city => DistanceToNearestArmy(player, city.Tile))
                          .ThenByDescending(city => city.Income)
                          .ThenBy(city => city.ShortName)
-                         .Take(player.GetCities().Count < OpeningExpansionCityCount ? 2 : 1))
+                         .Take(player.CityCount < OpeningExpansionCityCount ? 2 : 1))
             {
                 var assigned = AssignNearestArmies(player, city.Tile, assignedArmyIds, 2);
                 yield return CreateObjective(
@@ -215,7 +215,7 @@ namespace Wism.Client.AI.Strategic
             foreach (var city in world.GetCities()
                          .Where(city => city != null && city.Tile != null && city.Clan != null && city.Clan != player.Clan && !IsNeutral(city))
                          .OrderBy(city => DistanceToNearestArmy(player, city.Tile))
-                         .ThenByDescending(city => city.Clan.Player != null && city.Clan.Player.GetCities().Count == 1)
+                         .ThenByDescending(city => city.Clan.Player != null && city.Clan.Player.CityCount == 1)
                          .ThenByDescending(city => city.Income + city.Defense)
                          .ThenBy(city => city.ShortName)
                          .Take(2))

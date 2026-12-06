@@ -106,6 +106,44 @@ namespace Wism.Client.Test.AI
             }
         }
 
+        [Test]
+        public void RepeatedHitsAllocateOnlyTheCallerOwnedRoute()
+        {
+            var cache = Create();
+            using ((IDisposable)cache)
+            {
+                var subset = armies.Take(1).ToList();
+                cache.FindShortestRoute(map, subset, target, out var subsetRoute, out var subsetCost, true);
+                cache.FindShortestRoute(map, armies, target, out var route, out _, true);
+                // A shorter key after a longer lookup must still match exactly and only itself.
+                cache.FindShortestRoute(map, subset, target, out var again, out var againCost, true);
+                Assert.That(probe.PathQueries, Is.EqualTo(2));
+                Assert.That(again, Is.EqualTo(subsetRoute));
+                Assert.That(againCost, Is.EqualTo(subsetCost));
+
+                var routeTiles = route.ToArray();
+                const int Hits = 200;
+                for (var i = 0; i < 20; i++)
+                {
+                    cache.FindShortestRoute(map, armies, target, out _, out _, true);
+                    GC.KeepAlive(new List<Tile>(routeTiles));
+                }
+
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < Hits; i++) GC.KeepAlive(new List<Tile>(routeTiles));
+                var ownedCopyBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < Hits; i++) cache.FindShortestRoute(map, armies, target, out _, out _, true);
+                var hitBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                TestContext.Out.WriteLine($"hit bytes/call={hitBytes / Hits}; owned copy bytes/call={ownedCopyBytes / Hits}");
+                Assert.That(probe.PathQueries, Is.EqualTo(2));
+                Assert.That(hitBytes, Is.LessThanOrEqualTo(ownedCopyBytes + (Hits * 8)),
+                    "A cache hit should allocate only the list it hands to the caller");
+            }
+        }
+
         [TestCase("order")]
         [TestCase("subset")]
         [TestCase("target")]
