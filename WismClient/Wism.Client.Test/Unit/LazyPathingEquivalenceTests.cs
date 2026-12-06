@@ -311,6 +311,82 @@ public sealed class LazyPathingEquivalenceTests
         Assert.That(reached, Is.LessThan(targets.Count - 20), "The box and blockers must exclude targets");
     }
 
+    [Test]
+    public void ReusedSearchStorageKeepsInterleavedTreesAndSearchesExact()
+    {
+        var random = new Random(77);
+        var terrain = new[] { "Grass", "Road", "Forest", "Hill", "Mountain", "Water" };
+        var map = new Tile[14, 12];
+        for (int x = 0; x < 14; x++)
+            for (int y = 0; y < 12; y++)
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(ModFactory.FindTerrainInfo(terrain[random.Next(terrain.Length)])) };
+        World.CreateWorld(map);
+        var player = Game.Current.GetCurrentPlayer();
+        var enemy = Game.Current.Players.First(value => value != player);
+        map[6, 6].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        enemy.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[6, 6]);
+        var stacks = new List<List<Army>>();
+        foreach (var point in new[] { (1, 1), (12, 10), (7, 2) })
+        {
+            map[point.Item1, point.Item2].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            stacks.Add(new List<Army> { player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[point.Item1, point.Item2]) });
+        }
+
+        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree",
+            new[] { typeof(Tile[,]), typeof(List<Army>), typeof(bool) });
+        var strategy = new DijkstraPathingStrategy();
+        var targets = map.Cast<Tile>().OrderBy(_ => random.Next()).Take(40).ToList();
+        for (var round = 0; round < 3; round++)
+        {
+            foreach (var ignoreClan in new[] { false, true })
+            {
+                // Two live trees and standalone searches interleave; a released tree's storage feeds the next round.
+                var trees = stacks.Take(2).Select(armies => factory == null ? null : factory.Invoke(strategy, new object[] { map, new List<Army>(armies), ignoreClan })).ToList();
+                foreach (var target in targets)
+                {
+                    for (var s = 0; s < stacks.Count; s++)
+                    {
+                        new EagerDijkstraReference().FindShortestRoute(map, stacks[s], target, out var expected, out var expectedCost, ignoreClan);
+                        strategy.FindShortestRoute(map, stacks[s], target, out var actual, out var actualCost, ignoreClan);
+                        Assert.That(actualCost, Is.EqualTo(expectedCost));
+                        Assert.That(actual, Is.EqualTo(expected), $"Standalone {s} to {target.X},{target.Y}");
+                        if (s >= trees.Count || trees[s] == null) continue;
+                        var findRoute = (FindContinuingRoute)Delegate.CreateDelegate(typeof(FindContinuingRoute), trees[s], "TryFindRoute");
+                        if (!findRoute(target, out var shared, out var sharedCost)) continue;
+                        Assert.That(sharedCost, Is.EqualTo(expectedCost));
+                        Assert.That(shared, Is.EqualTo(expected), $"Tree {s} to {target.X},{target.Y}");
+                    }
+                }
+
+                foreach (var tree in trees)
+                    tree?.GetType().GetMethod("Release")?.Invoke(tree, null);
+            }
+        }
+    }
+
+    [Test]
+    public void RepeatedStandaloneSearchDoesNotAllocateMapSizedGraph()
+    {
+        var map = new Tile[40, 40];
+        for (int x = 0; x < 40; x++)
+            for (int y = 0; y < 40; y++)
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass")) };
+        World.CreateWorld(map);
+        var armies = new List<Army> { Game.Current.GetCurrentPlayer().ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[0, 0]) };
+        var strategy = new DijkstraPathingStrategy();
+        for (var i = 0; i < 3; i++)
+            strategy.FindShortestRoute(map, armies, map[39, 39], out _, out _, false);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        strategy.FindShortestRoute(map, armies, map[39, 39], out var route, out _, false);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        TestContext.Out.WriteLine($"Standalone search allocated {allocated} bytes");
+        Assert.That(route.Count, Is.EqualTo(40));
+        // A fresh graph alone needs a node reference per cell (12.8 KB) plus a node object per settled cell.
+        Assert.That(allocated, Is.LessThan(map.Length * 8));
+    }
+
     private delegate bool FindContinuingRoute(Tile target, out IList<Tile> route, out float cost);
 
     private static FindContinuingRoute CreateContinuingSearch(Tile[,] map, List<Army> armies, bool ignoreClan)

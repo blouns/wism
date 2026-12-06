@@ -70,6 +70,8 @@ namespace Wism.Client.Pathing
             var neighbors = new NeighborBuffer();
 
             var graph = new LazyGraph(map, armiesToMove, target, ignoreClan, admitTile);
+            try
+            {
 
             // Distance from source to source is zero
             var sourceX = armiesToMove[0].X;
@@ -120,6 +122,12 @@ namespace Wism.Client.Pathing
                 {
                     UpdateNeighborIfShorter(queue, currentNode, neighbors[i], armiesToMove, graph);
                 }
+            }
+            }
+            finally
+            {
+                // The route holds tiles only; no node escapes this search.
+                graph.ReturnStorage();
             }
             }
             finally
@@ -196,6 +204,7 @@ namespace Wism.Client.Pathing
             private readonly NeighborBuffer neighbors = new NeighborBuffer();
             private PathNode pendingExpansion;
             private bool started;
+            private bool released;
 
             internal SourceTree(Tile[,] map, List<Army> armies, bool ignoreClan, Predicate<Tile> admitTile = null)
             {
@@ -213,7 +222,8 @@ namespace Wism.Client.Pathing
             {
                 fastestRoute = null;
                 distance = int.MaxValue;
-                if (target == null || !this.IsTargetIndependent(target))
+                // A released tree no longer owns its nodes; the caller's independent search stays exact.
+                if (this.released || target == null || !this.IsTargetIndependent(target))
                 {
                     return false;
                 }
@@ -287,8 +297,11 @@ namespace Wism.Client.Pathing
             // Returns the pooled queue buffer. Only for a tree that will never be queried again.
             public void Release()
             {
+                this.released = true;
                 this.queue.Release();
                 this.pendingExpansion = null;
+                this.graph?.ReturnStorage();
+                this.graph = null;
             }
 
             private void ExpandNeighbors(PathNode currentNode)
@@ -333,6 +346,72 @@ namespace Wism.Client.Pathing
             public int ArrayY { get; set; }
             public int? MovementCost { get; set; }
             public bool Visited;
+
+            // Same state as a newly constructed node for this tile.
+            public void Reset(Tile tile, int x, int y)
+            {
+                this.Value = tile;
+                this.Distance = int.MaxValue;
+                this.Previous = null;
+                this.Neighbors = null;
+                this.ArrayX = x;
+                this.ArrayY = y;
+                this.MovementCost = null;
+                this.Visited = false;
+            }
+        }
+
+        // Map-sized node storage, reused by the next search once its search has finished. A generation
+        // stamp replaces clearing: a slot is evaluated only if stamped with the current generation.
+        private sealed class GraphStorage
+        {
+            // Bounds retained memory; a capture planning scope keeps at most 32 source trees.
+            private const int MaxSpares = 32;
+            [ThreadStatic] private static List<GraphStorage> spares;
+
+            public readonly PathNode[] Nodes;
+            public readonly IndexedPathNode[] Objects;
+            public readonly int[] Evaluated;
+            public int Generation;
+
+            private GraphStorage(int length)
+            {
+                this.Nodes = new PathNode[length];
+                this.Objects = new IndexedPathNode[length];
+                this.Evaluated = new int[length];
+            }
+
+            public static GraphStorage Rent(int length)
+            {
+                var pool = spares;
+                if (pool != null)
+                {
+                    for (var i = pool.Count - 1; i >= 0; i--)
+                    {
+                        var spare = pool[i];
+                        if (spare.Nodes.Length != length) continue;
+                        pool.RemoveAt(i);
+                        if (spare.Generation == int.MaxValue)
+                        {
+                            Array.Clear(spare.Evaluated, 0, length);
+                            spare.Generation = 0;
+                        }
+
+                        spare.Generation++;
+                        return spare;
+                    }
+                }
+
+                return new GraphStorage(length) { Generation = 1 };
+            }
+
+            public static void Return(GraphStorage storage)
+            {
+                var pool = spares ?? (spares = new List<GraphStorage>());
+                // Oldest first, so a new map size displaces storage sized for an earlier one.
+                if (pool.Count == MaxSpares) pool.RemoveAt(0);
+                pool.Add(storage);
+            }
         }
 
         // Every searched node belongs to one search's LazyGraph, so a flag matches the former per-search set.
@@ -365,7 +444,10 @@ namespace Wism.Client.Pathing
             private readonly Predicate<Tile> admitTile;
             // Flattened x-major (index = x * height + y); multi-dimensional indexing is measurably slower here.
             private readonly PathNode[] nodes;
-            private readonly bool[] evaluated;
+            private readonly IndexedPathNode[] objects;
+            private readonly int[] evaluated;
+            private readonly int generation;
+            private GraphStorage storage;
             private readonly int width;
             private readonly int height;
             private readonly bool targetFree;
@@ -384,8 +466,11 @@ namespace Wism.Client.Pathing
                 this.targetFree = targetFree;
                 this.width = map.GetLength(0);
                 this.height = map.GetLength(1);
-                this.nodes = new PathNode[this.width * this.height];
-                this.evaluated = new bool[this.width * this.height];
+                this.storage = GraphStorage.Rent(this.width * this.height);
+                this.nodes = this.storage.Nodes;
+                this.objects = this.storage.Objects;
+                this.evaluated = this.storage.Evaluated;
+                this.generation = this.storage.Generation;
                 this.memoizeMovementCost = (admitTile == null || CostNeutralTileAdmission.IsCostNeutral(admitTile)) &&
                     HasBuiltInCosts(armies);
             }
@@ -504,10 +589,18 @@ namespace Wism.Client.Pathing
                 return euclidean - (float)Math.Floor(euclidean);
             }
 
+            // Only when no node of this graph will be read again.
+            public void ReturnStorage()
+            {
+                var owned = this.storage;
+                this.storage = null;
+                if (owned != null) GraphStorage.Return(owned);
+            }
+
             // Reads an already evaluated node without evaluating it; evaluation order affects memoization.
             public PathNode Peek(int x, int y)
             {
-                if (x < 0 || y < 0 || x >= this.Width || y >= this.Height || !this.evaluated[x * this.height + y]) return null;
+                if (x < 0 || y < 0 || x >= this.Width || y >= this.Height || this.evaluated[x * this.height + y] != this.generation) return null;
                 return this.nodes[x * this.height + y];
             }
 
@@ -516,8 +609,10 @@ namespace Wism.Client.Pathing
                 get
                 {
                     var index = x * this.height + y;
-                    if (this.evaluated[index]) return this.nodes[index];
-                    this.evaluated[index] = true;
+                    if (this.evaluated[index] == this.generation) return this.nodes[index];
+                    this.evaluated[index] = this.generation;
+                    // Pooled slots may hold an earlier search's node.
+                    this.nodes[index] = null;
                     var tile = this.map[x, y];
                     // Naval traversal can inspect resident armies' virtual CanFloat property.
                     // Disable before invoking it; no full-world scan or cross-query state.
@@ -534,7 +629,12 @@ namespace Wism.Client.Pathing
                     if (tile.CanTraverseHere(this.armies, this.ignoreClan) ||
                         ReferenceEquals(tile, this.armies[0].Tile) ||
                         (this.ignoreClan && !this.targetFree && x == this.target.X && y == this.target.Y))
-                        this.nodes[index] = new IndexedPathNode { Distance = int.MaxValue, Value = tile, ArrayX = x, ArrayY = y };
+                    {
+                        var node = this.objects[index] ?? (this.objects[index] = new IndexedPathNode());
+                        node.Reset(tile, x, y);
+                        this.nodes[index] = node;
+                    }
+
                     return this.nodes[index];
                 }
             }
