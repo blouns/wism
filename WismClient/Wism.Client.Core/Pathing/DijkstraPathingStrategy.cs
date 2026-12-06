@@ -9,6 +9,28 @@ using Wism.Client.MapObjects;
 
 namespace Wism.Client.Pathing
 {
+    /// <summary>
+    ///     Marks an admission predicate that only reads tiles (at most pruning dead armies, which the
+    ///     graph already does) and never changes movement costs, so per-tile costs may be memoized.
+    /// </summary>
+    public static class CostNeutralTileAdmission
+    {
+        public static Predicate<Tile> Wrap(Predicate<Tile> admit)
+        {
+            if (admit == null) throw new ArgumentNullException(nameof(admit));
+            return new Holder(admit).Admit;
+        }
+
+        internal static bool IsCostNeutral(Predicate<Tile> admit) => admit?.Target is Holder;
+
+        private sealed class Holder
+        {
+            private readonly Predicate<Tile> inner;
+            public Holder(Predicate<Tile> inner) => this.inner = inner;
+            public bool Admit(Tile tile) => this.inner(tile);
+        }
+    }
+
     public class DijkstraPathingStrategy : IConstrainedPathingStrategy
     {
         public void FindShortestRoute(Tile[,] map, List<Army> armiesToMove, Tile target, out IList<Tile> fastestRoute,
@@ -133,6 +155,17 @@ namespace Wism.Client.Pathing
         /// </summary>
         public SourceTree CreateSourceTree(Tile[,] map, List<Army> armiesToMove, bool ignoreClan)
         {
+            return this.CreateSourceTree(map, armiesToMove, ignoreClan, null);
+        }
+
+        /// <summary>
+        /// As <see cref="CreateSourceTree(Tile[,], List{Army}, bool)"/>, but every answer equals the constrained
+        /// <see cref="FindShortestRoute(Tile[,], List{Army}, Tile, out IList{Tile}, out float, bool, Predicate{Tile})"/>
+        /// with the same <paramref name="admitTile"/>, which must not depend on the target or on evaluation order.
+        /// </summary>
+        public SourceTree CreateSourceTree(Tile[,] map, List<Army> armiesToMove, bool ignoreClan,
+            Predicate<Tile> admitTile)
+        {
             if (map == null || armiesToMove == null || armiesToMove.Count == 0 ||
                 map.GetLength(0) == 1 || map.GetLength(1) == 1)
             {
@@ -144,7 +177,7 @@ namespace Wism.Client.Pathing
                 if (army == null) return null;
             }
 
-            return new SourceTree(map, armiesToMove, ignoreClan);
+            return new SourceTree(map, armiesToMove, ignoreClan, admitTile);
         }
 
         /// <summary>
@@ -157,17 +190,19 @@ namespace Wism.Client.Pathing
             private readonly Tile[,] map;
             private readonly List<Army> armies;
             private readonly bool ignoreClan;
+            private readonly Predicate<Tile> admitTile;
             private LazyGraph graph;
             private readonly PathNodeQueue queue = new PathNodeQueue();
             private readonly NeighborBuffer neighbors = new NeighborBuffer();
             private PathNode pendingExpansion;
             private bool started;
 
-            internal SourceTree(Tile[,] map, List<Army> armies, bool ignoreClan)
+            internal SourceTree(Tile[,] map, List<Army> armies, bool ignoreClan, Predicate<Tile> admitTile = null)
             {
                 this.map = map;
                 this.armies = armies;
                 this.ignoreClan = ignoreClan;
+                this.admitTile = admitTile;
             }
 
             /// <summary>
@@ -198,7 +233,7 @@ namespace Wism.Client.Pathing
                             return true;
                         }
 
-                        this.graph = new LazyGraph(this.map, this.armies, null, this.ignoreClan, null, targetFree: true);
+                        this.graph = new LazyGraph(this.map, this.armies, null, this.ignoreClan, this.admitTile, targetFree: true);
                         var source = this.graph[sourceX, sourceY];
                         if (source == null)
                         {
@@ -346,7 +381,8 @@ namespace Wism.Client.Pathing
                 this.targetFree = targetFree;
                 this.nodes = new PathNode[map.GetLength(0), map.GetLength(1)];
                 this.evaluated = new bool[map.GetLength(0), map.GetLength(1)];
-                this.memoizeMovementCost = admitTile == null && HasBuiltInCosts(armies);
+                this.memoizeMovementCost = (admitTile == null || CostNeutralTileAdmission.IsCostNeutral(admitTile)) &&
+                    HasBuiltInCosts(armies);
             }
 
             // Custom callbacks may change costs mid-search. Never memoize those routes.

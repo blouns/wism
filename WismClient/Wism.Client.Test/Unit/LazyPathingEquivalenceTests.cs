@@ -216,12 +216,89 @@ public sealed class LazyPathingEquivalenceTests
         Assert.That(shared.ExpandedNodes, Is.LessThan(independent.ExpandedNodes / 2));
     }
 
+    [TestCase("LightInfantry", 3)]
+    [TestCase("LightInfantry", 6)]
+    [TestCase("Pegasus", 4)]
+    [TestCase("Navy", 5)]
+    public void ConstrainedSourceTreeAndCostNeutralAdmissionMatchIndependentConstrainedSearch(string kind, int budget)
+    {
+        // Mirrors GarrisonPolicy's approach admission: a room check plus a box around the mover.
+        var wrap = Type.GetType("Wism.Client.Pathing.CostNeutralTileAdmission, Wism.Client.Core")?.GetMethod("Wrap");
+        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree",
+            new[] { typeof(Tile[,]), typeof(List<Army>), typeof(bool), typeof(Predicate<Tile>) });
+        Assert.That(wrap, Is.Not.Null, "Cost-neutral admission is required");
+        Assert.That(factory, Is.Not.Null, "Constrained source trees are required");
+
+        var random = new Random(4242 + budget);
+        var terrain = new[] { "Grass", "Road", "Forest", "Hill", "Mountain", "Water" };
+        var map = new Tile[15, 13];
+        for (int x = 0; x < 15; x++)
+            for (int y = 0; y < 13; y++)
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(ModFactory.FindTerrainInfo(terrain[random.Next(terrain.Length)])) };
+        World.CreateWorld(map);
+        var player = Game.Current.GetCurrentPlayer();
+        var enemy = Game.Current.Players.First(value => value != player);
+        var source = map[7, 6];
+        source.Terrain = Terrain.Create(ModFactory.FindTerrainInfo(kind == "Navy" ? "Water" : "Grass"));
+        if (kind == "Navy")
+        {
+            // A ragged lake gives the ship several water targets with mixed coastal neighbours.
+            for (int x = 3; x <= 11; x++)
+                for (int y = 3; y <= 9; y++)
+                    if (random.Next(4) != 0)
+                        map[x, y].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+        }
+
+        var mover = player.ConscriptArmy(ModFactory.FindArmyInfo(kind), source);
+        var armies = new List<Army> { mover };
+        foreach (var point in new[] { (5, 5), (9, 7), (8, 4), (6, 8) })
+        {
+            map[point.Item1, point.Item2].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            enemy.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[point.Item1, point.Item2]);
+        }
+
+        // A full friendly tile fails HasRoom; a dead resident must be pruned identically by every search.
+        var full = map[8, 6];
+        full.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        for (var i = 0; i < 8; i++) player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), full);
+        var dead = map[6, 6];
+        dead.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), dead).Kill();
+
+        Predicate<Tile> admit = tile => tile == mover.Tile || (tile.HasRoom(1) &&
+            Math.Abs(tile.X - mover.Tile.X) <= budget && Math.Abs(tile.Y - mover.Tile.Y) <= budget);
+        var neutral = (Predicate<Tile>)wrap.Invoke(null, new object[] { admit });
+        var strategy = new DijkstraPathingStrategy();
+        var tree = factory.Invoke(strategy, new object[] { map, new List<Army>(armies), false, neutral });
+        Assert.That(tree, Is.Not.Null);
+        var findRoute = (FindContinuingRoute)Delegate.CreateDelegate(typeof(FindContinuingRoute), tree, "TryFindRoute");
+
+        var targets = map.Cast<Tile>().OrderBy(_ => random.Next()).ToList();
+        targets.Insert(0, targets[targets.Count - 1]);
+        var reached = 0;
+        foreach (var target in targets)
+        {
+            new CurrentDijkstraReference().FindShortestRoute(map, armies, target, out var expected, out var expectedCost, false, admit);
+            strategy.FindShortestRoute(map, armies, target, out var memoized, out var memoizedCost, false, neutral);
+            Assert.That(findRoute(target, out var shared, out var sharedCost), Is.True);
+            Assert.That(memoizedCost, Is.EqualTo(expectedCost), $"Memoized cost to {target.X},{target.Y}");
+            Assert.That(memoized, Is.EqualTo(expected), $"Memoized route to {target.X},{target.Y}");
+            Assert.That(sharedCost, Is.EqualTo(expectedCost), $"Shared cost to {target.X},{target.Y}");
+            Assert.That(shared, Is.EqualTo(expected), $"Shared route to {target.X},{target.Y}");
+            if (expected.Count > 0) reached++;
+        }
+
+        Assert.That(reached, Is.GreaterThan(3), "The box must admit several reachable targets");
+        Assert.That(reached, Is.LessThan(targets.Count - 20), "The box and blockers must exclude targets");
+    }
+
     private delegate bool FindContinuingRoute(Tile target, out IList<Tile> route, out float cost);
 
     private static FindContinuingRoute CreateContinuingSearch(Tile[,] map, List<Army> armies, bool ignoreClan)
     {
         var strategy = new DijkstraPathingStrategy();
-        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree");
+        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree",
+            new[] { typeof(Tile[,]), typeof(List<Army>), typeof(bool) });
         if (factory == null)
         {
             return (Tile target, out IList<Tile> route, out float cost) =>

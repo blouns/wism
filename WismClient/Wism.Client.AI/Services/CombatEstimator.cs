@@ -10,6 +10,10 @@ namespace Wism.Client.AI.Services
 {
     public class CombatEstimator
     {
+        // Per-thread scratch lists: estimates never escape these lists and EstimateAttack is not re-entrant.
+        [ThreadStatic] private static List<Army> attackerScratch;
+        [ThreadStatic] private static List<Army> defenderScratch;
+
         public CombatEstimate EstimateAttack(List<Army> attackers, Tile targetTile)
         {
             if (attackers == null || attackers.Count == 0 || targetTile == null)
@@ -17,9 +21,29 @@ namespace Wism.Client.AI.Services
                 return CombatEstimate.NoAttack;
             }
 
+            var orderedAttackers = attackerScratch ?? (attackerScratch = new List<Army>());
+            var defenders = defenderScratch ?? (defenderScratch = new List<Army>());
+            attackerScratch = null;
+            defenderScratch = null;
+            try
+            {
+                return this.EstimateAttack(attackers, targetTile, orderedAttackers, defenders);
+            }
+            finally
+            {
+                orderedAttackers.Clear();
+                defenders.Clear();
+                attackerScratch = orderedAttackers;
+                defenderScratch = defenders;
+            }
+        }
+
+        private CombatEstimate EstimateAttack(List<Army> attackers, Tile targetTile, List<Army> orderedAttackers,
+            List<Army> defenders)
+        {
             var attackerClan = attackers[0].Clan;
-            // MusterArmy returns a fresh list; filter it in place, preserving order.
-            var defenders = targetTile.MusterArmy();
+            // Same list as MusterArmy, then filtered in place, preserving order.
+            targetTile.MusterArmyInto(defenders);
             var kept = 0;
             for (var i = 0; i < defenders.Count; i++)
             {
@@ -37,7 +61,7 @@ namespace Wism.Client.AI.Services
                 return new CombatEstimate(emptyEnemyCity ? 1.0 : 0.0, attackers.Count, 0);
             }
 
-            var orderedAttackers = new List<Army>(attackers);
+            orderedAttackers.AddRange(attackers);
             var orderedDefenders = defenders;
             orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
             orderedDefenders.Sort(new ByArmyBattleOrder(targetTile));

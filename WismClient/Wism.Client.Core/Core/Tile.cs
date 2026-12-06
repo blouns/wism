@@ -455,6 +455,15 @@ namespace Wism.Client.Core
         /// <returns>Cities to defend current tile</returns>
         public List<Army> MusterArmy()
         {
+            return this.MusterArmyInto(null);
+        }
+
+        /// <summary>
+        ///     Same contents and order as <see cref="MusterArmy" />, written into a caller-owned
+        ///     buffer (cleared first) so hot read-only callers avoid a list per call.
+        /// </summary>
+        public List<Army> MusterArmyInto(List<Army> buffer)
+        {
             List<Army> allArmies;
 
             if (this.HasCity())
@@ -470,7 +479,7 @@ namespace Wism.Client.Core
                     }
                 }
 
-                allArmies = new List<Army>(count);
+                allArmies = Prepare(buffer, count);
                 for (var i = 0; i < tiles.Length; i++)
                 {
                     // Already pruned above: null or non-empty.
@@ -483,7 +492,7 @@ namespace Wism.Client.Core
             }
             else
             {
-                allArmies = new List<Army>();
+                allArmies = Prepare(buffer, 0);
                 if (this.HasArmies())
                 {
                     allArmies.AddRange(this.Armies);
@@ -493,6 +502,17 @@ namespace Wism.Client.Core
             allArmies.Sort(new ByArmyBattleOrder(this));
 
             return allArmies;
+        }
+
+        private static List<Army> Prepare(List<Army> buffer, int count)
+        {
+            if (buffer == null)
+            {
+                return new List<Army>(count);
+            }
+
+            buffer.Clear();
+            return buffer;
         }
 
         private static List<Army> PruneDeadArmies(List<Army> armies)
