@@ -552,10 +552,34 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return true;
         }
 
-        var defenderTiles = city.GetTiles()
-            .Where(tile => tile != null)
-            .Where(tile => tile.MusterArmy().Any(army => army.Clan != armies[0].Clan))
-            .ToList();
+        // MusterArmy on any tile of this city returns the whole city's armies, so the enemy check
+        // is shared by those tiles; HasArmies performs the same pruning MusterArmy would.
+        var attackerClan = armies[0].Clan;
+        bool? cityHasEnemy = null;
+        var defenderTiles = new List<Tile>();
+        foreach (var tile in city.GetTiles())
+        {
+            if (tile == null)
+            {
+                continue;
+            }
+
+            bool hasEnemy;
+            if (tile.HasCity() && ReferenceEquals(tile.City, city))
+            {
+                cityHasEnemy ??= CityHasArmyOtherThan(city, attackerClan);
+                hasEnemy = cityHasEnemy.Value;
+            }
+            else
+            {
+                hasEnemy = tile.MusterArmy().Any(army => army.Clan != attackerClan);
+            }
+
+            if (hasEnemy)
+            {
+                defenderTiles.Add(tile);
+            }
+        }
         if (defenderTiles.Count == 0)
         {
             return true;
@@ -578,6 +602,32 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         }
 
         return false;
+    }
+
+    private static bool CityHasArmyOtherThan(City city, Clan clan)
+    {
+        var tiles = city.GetTiles();
+        var found = false;
+        for (var i = 0; i < tiles.Length; i++)
+        {
+            // Prune every tile, as MusterArmy does, before reading.
+            if (!tiles[i].HasArmies() || found)
+            {
+                continue;
+            }
+
+            var tileArmies = tiles[i].Armies;
+            for (var j = 0; j < tileArmies.Count; j++)
+            {
+                if (tileArmies[j].Clan != clan)
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        return found;
     }
 
     private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city)

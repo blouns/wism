@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using Wism.Client.Core;
 using Wism.Client.Core.Armies;
@@ -246,6 +247,13 @@ namespace Wism.Client.Pathing
 
                     return true;
                 }
+            }
+
+            // Returns the pooled queue buffer. Only for a tree that will never be queried again.
+            public void Release()
+            {
+                this.queue.Release();
+                this.pendingExpansion = null;
             }
 
             private void ExpandNeighbors(PathNode currentNode)
@@ -552,15 +560,19 @@ namespace Wism.Client.Pathing
             public float Distance { get; }
         }
 
+        // Binary heap over a pooled array. Hole-based sifts make exactly the comparisons of the former
+        // swap-based List implementation, so every pop order (including ties) is unchanged.
         private sealed class PathNodeQueue
         {
             private const int MaxRetainedCapacity = 1 << 16;
+            private const int InitialCapacity = 64;
 
             [ThreadStatic] private static PathNodeQueue spare;
 
-            private readonly List<PathNodeQueueEntry> entries = new List<PathNodeQueueEntry>();
+            private PathNodeQueueEntry[] entries = Array.Empty<PathNodeQueueEntry>();
+            private int count;
 
-            public int Count => this.entries.Count;
+            public int Count => this.count;
 
             // Reuses one per-thread buffer for standalone searches; nested searches get a fresh queue.
             public static PathNodeQueue Rent()
@@ -572,81 +584,114 @@ namespace Wism.Client.Pathing
 
             public static void Return(PathNodeQueue queue)
             {
-                queue.entries.Clear();
-                if (queue.entries.Capacity <= MaxRetainedCapacity)
+                queue.Clear();
+                if (queue.entries.Length <= MaxRetainedCapacity)
                 {
                     spare = queue;
                 }
+                else
+                {
+                    queue.Release();
+                }
+            }
+
+            // Returns the buffer to the shared pool; the queue stays usable and starts empty.
+            public void Release()
+            {
+                this.Clear();
+                if (this.entries.Length > 0)
+                {
+                    ArrayPool<PathNodeQueueEntry>.Shared.Return(this.entries);
+                    this.entries = Array.Empty<PathNodeQueueEntry>();
+                }
+            }
+
+            private void Clear()
+            {
+                Array.Clear(this.entries, 0, this.count);
+                this.count = 0;
+            }
+
+            private void Grow()
+            {
+                var old = this.entries;
+                var grown = ArrayPool<PathNodeQueueEntry>.Shared.Rent(Math.Max(InitialCapacity, old.Length * 2));
+                Array.Copy(old, grown, this.count);
+                if (old.Length > 0)
+                {
+                    Array.Clear(old, 0, this.count);
+                    ArrayPool<PathNodeQueueEntry>.Shared.Return(old);
+                }
+
+                this.entries = grown;
             }
 
             public void Enqueue(PathNode node, float distance)
             {
-                this.entries.Add(new PathNodeQueueEntry(node, distance));
-                SiftUp(this.entries.Count - 1);
+                if (this.count == this.entries.Length)
+                {
+                    this.Grow();
+                }
+
+                var items = this.entries;
+                var index = this.count++;
+                while (index > 0)
+                {
+                    var parent = (index - 1) / 2;
+                    if (items[parent].Distance <= distance)
+                    {
+                        break;
+                    }
+
+                    items[index] = items[parent];
+                    index = parent;
+                }
+
+                items[index] = new PathNodeQueueEntry(node, distance);
             }
 
             public PathNodeQueueEntry Dequeue()
             {
-                var result = this.entries[0];
-                var lastIndex = this.entries.Count - 1;
-                this.entries[0] = this.entries[lastIndex];
-                this.entries.RemoveAt(lastIndex);
-                if (this.entries.Count > 0)
+                var items = this.entries;
+                var result = items[0];
+                var lastIndex = --this.count;
+                var moving = items[lastIndex];
+                items[lastIndex] = default;
+                if (lastIndex > 0)
                 {
-                    SiftDown(0);
+                    var movingDistance = moving.Distance;
+                    var index = 0;
+                    while (true)
+                    {
+                        var left = index * 2 + 1;
+                        var right = left + 1;
+                        var smallest = index;
+                        var smallestDistance = movingDistance;
+
+                        if (left < lastIndex && items[left].Distance < smallestDistance)
+                        {
+                            smallest = left;
+                            smallestDistance = items[left].Distance;
+                        }
+
+                        if (right < lastIndex && items[right].Distance < smallestDistance)
+                        {
+                            smallest = right;
+                        }
+
+                        if (smallest == index)
+                        {
+                            break;
+                        }
+
+                        items[index] = items[smallest];
+                        index = smallest;
+                    }
+
+                    items[index] = moving;
                 }
 
                 return result;
-            }
-
-            private void SiftUp(int index)
-            {
-                while (index > 0)
-                {
-                    var parent = (index - 1) / 2;
-                    if (this.entries[parent].Distance <= this.entries[index].Distance)
-                    {
-                        break;
-                    }
-
-                    Swap(parent, index);
-                    index = parent;
-                }
-            }
-
-            private void SiftDown(int index)
-            {
-                while (true)
-                {
-                    var left = index * 2 + 1;
-                    var right = left + 1;
-                    var smallest = index;
-
-                    if (left < this.entries.Count && this.entries[left].Distance < this.entries[smallest].Distance)
-                    {
-                        smallest = left;
-                    }
-
-                    if (right < this.entries.Count && this.entries[right].Distance < this.entries[smallest].Distance)
-                    {
-                        smallest = right;
-                    }
-
-                    if (smallest == index)
-                    {
-                        break;
-                    }
-
-                    Swap(index, smallest);
-                    index = smallest;
-                }
-            }
-
-            private void Swap(int left, int right)
-            {
-                var temp = this.entries[left];
-                this.entries[left] = this.entries[right];
-                this.entries[right] = temp;
             }
         }
     }

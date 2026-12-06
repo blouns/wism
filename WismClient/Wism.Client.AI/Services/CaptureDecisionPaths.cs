@@ -93,6 +93,7 @@ namespace Wism.Client.AI.Services
             {
                 // A search interrupted mid-relaxation cannot be resumed exactly.
                 if (treeIndex >= 0) trees.RemoveAt(treeIndex);
+                tree.Release();
                 throw;
             }
 
@@ -100,7 +101,11 @@ namespace Wism.Client.AI.Services
             {
                 if (treeIndex > 0) trees.RemoveAt(treeIndex);
                 trees.Insert(0, new KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>(key, tree));
-                if (trees.Count > MaxTrees) trees.RemoveAt(trees.Count - 1);
+                if (trees.Count > MaxTrees)
+                {
+                    trees[trees.Count - 1].Value.Release();
+                    trees.RemoveAt(trees.Count - 1);
+                }
             }
             return true;
         }
@@ -110,6 +115,7 @@ namespace Wism.Client.AI.Services
             if (disposed) return;
             disposed = true;
             routes.Clear();
+            foreach (var entry in trees) entry.Value.Release();
             trees.Clear();
             var callback = release;
             release = null;
