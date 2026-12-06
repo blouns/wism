@@ -60,16 +60,7 @@ namespace Wism.Client.Core
                 throw new ArgumentException("message", nameof(terrainId));
             }
 
-            var modifiers = ModFactory.FindClanTerrainMappingInfos(this.ShortName);
-            foreach (var value in modifiers)
-            {
-                if (value.TerrainName == terrainId)
-                {
-                    return value.Modifier;
-                }
-            }
-
-            return 0;
+            return ModFactory.FindClanTerrainModifier(this.ShortName, terrainId);
         }
 
         public int GetTerrainModifier(Tile tile)

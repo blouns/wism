@@ -29,6 +29,29 @@ public class ArmyTests
     private ArmyController armyController;
 
     [Test]
+    public void CombatModifiers_RepeatedBattleOrderQueriesDoNotAllocate()
+    {
+        var player1 = Game.Current.Players[0];
+        var tile = World.Current.Map[2, 2];
+        player1.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), tile);
+        var army = tile.Armies[0];
+        var expected = army.Clan.GetTerrainModifier(tile);
+        Assert.That(army.GetAttackModifier(tile), Is.EqualTo(expected));
+        Assert.That(army.GetDefenseModifier(), Is.EqualTo(expected));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            sum += army.GetAttackModifier(tile) + army.GetDefenseModifier();
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(sum, Is.EqualTo(200 * expected));
+        Assert.That(allocated, Is.EqualTo(0), "battle-order sorting calls these per comparison");
+    }
+
+    [Test]
     public void StackViewingOrder_HeroOnlyTest()
     {
         // Assemble

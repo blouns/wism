@@ -286,6 +286,22 @@ namespace Wism.Client.Modules
             return terrainModifiers;
         }
 
+        // First mapping for the clan and terrain, in mod-file order; 0 when none.
+        public static int FindClanTerrainModifier(string clanName, string terrainName)
+        {
+            var infos = clanTerrainMappingInfos ?? LoadClanTerrainMappingInfos(ModPath);
+            for (var i = 0; i < infos.Count; i++)
+            {
+                var info = infos[i];
+                if (info.ClanName == clanName && info.TerrainName == terrainName)
+                {
+                    return info.Modifier;
+                }
+            }
+
+            return 0;
+        }
+
         public static IList<Army> LoadArmies(string path)
         {
             IList<Army> armies = new List<Army>();

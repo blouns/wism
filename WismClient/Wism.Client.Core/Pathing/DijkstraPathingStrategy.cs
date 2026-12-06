@@ -42,7 +42,6 @@ namespace Wism.Client.Pathing
             distance = int.MaxValue;
 
             var queue = new PathNodeQueue();
-            var visited = new HashSet<PathNode>();
             var neighbors = new NeighborBuffer();
 
             var graph = new LazyGraph(map, armiesToMove, target, ignoreClan, admitTile);
@@ -68,12 +67,12 @@ namespace Wism.Client.Pathing
             {
                 var currentEntry = queue.Dequeue();
                 var currentNode = currentEntry.Node;
-                if (visited.Contains(currentNode) || currentEntry.Distance > currentNode.Distance)
+                if (IsVisited(currentNode) || currentEntry.Distance > currentNode.Distance)
                 {
                     continue;
                 }
 
-                visited.Add(currentNode);
+                MarkVisited(currentNode);
                 diagnostics?.PathExpanded();
 
                 if (currentNode.Value == target)
@@ -102,7 +101,7 @@ namespace Wism.Client.Pathing
                 PrepareNeighbors(graph, currentNode, neighbors);
                 for (var i = 0; i < neighbors.Count; i++)
                 {
-                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbors[i], armiesToMove, graph);
+                    UpdateNeighborIfShorter(queue, currentNode, neighbors[i], armiesToMove, graph);
                 }
             }
             }
@@ -141,7 +140,6 @@ namespace Wism.Client.Pathing
             private readonly bool ignoreClan;
             private LazyGraph graph;
             private readonly PathNodeQueue queue = new PathNodeQueue();
-            private readonly HashSet<PathNode> visited = new HashSet<PathNode>();
             private readonly NeighborBuffer neighbors = new NeighborBuffer();
             private PathNode pendingExpansion;
             private bool started;
@@ -203,12 +201,12 @@ namespace Wism.Client.Pathing
                     {
                         var currentEntry = this.queue.Dequeue();
                         var currentNode = currentEntry.Node;
-                        if (this.visited.Contains(currentNode) || currentEntry.Distance > currentNode.Distance)
+                        if (IsVisited(currentNode) || currentEntry.Distance > currentNode.Distance)
                         {
                             continue;
                         }
 
-                        this.visited.Add(currentNode);
+                        MarkVisited(currentNode);
                         diagnostics?.PathExpanded();
                         if (currentNode.Value == target &&
                             (currentNode.Previous != null || currentNode.Value == this.armies[0].Tile))
@@ -246,7 +244,7 @@ namespace Wism.Client.Pathing
                 PrepareNeighbors(this.graph, currentNode, this.neighbors);
                 for (var i = 0; i < this.neighbors.Count; i++)
                 {
-                    UpdateNeighborIfShorter(this.queue, this.visited, currentNode, this.neighbors[i], this.armies, this.graph);
+                    UpdateNeighborIfShorter(this.queue, currentNode, this.neighbors[i], this.armies, this.graph);
                 }
             }
 
@@ -273,7 +271,7 @@ namespace Wism.Client.Pathing
             private PathNode FindSettled(Tile target)
             {
                 var node = this.graph?.Peek(target.X, target.Y);
-                return node != null && node.Value == target && this.visited.Contains(node) ? node : null;
+                return node != null && node.Value == target && IsVisited(node) ? node : null;
             }
         }
 
@@ -282,7 +280,12 @@ namespace Wism.Client.Pathing
             public int ArrayX { get; set; }
             public int ArrayY { get; set; }
             public int? MovementCost { get; set; }
+            public bool Visited;
         }
+
+        // Every searched node belongs to one search's LazyGraph, so a flag matches the former per-search set.
+        private static bool IsVisited(PathNode node) => ((IndexedPathNode)node).Visited;
+        private static void MarkVisited(PathNode node) => ((IndexedPathNode)node).Visited = true;
 
         // Replaces per-node Neighbors lists; null entries are skipped exactly as AddNeighbor did.
         private sealed class NeighborBuffer
@@ -365,14 +368,23 @@ namespace Wism.Client.Pathing
                 if (!this.memoizeMovementCost) return current.GetDistanceTo(neighbor, armiesToMove);
 
                 // Keep PathNode's float conversion, fractional diagonal bias and addition order.
-                double a = neighbor.Value.X - current.Value.X;
-                double b = neighbor.Value.Y - current.Value.Y;
-                var euclidean = Convert.ToSingle(Math.Sqrt(a * a + b * b));
-                var diagonalBias = euclidean - (float)Math.Floor(euclidean);
+                var dx = neighbor.Value.X - current.Value.X;
+                var dy = neighbor.Value.Y - current.Value.Y;
+                var diagonalBias = dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1
+                    ? (dx != 0 && dy != 0 ? UnitDiagonalBias : 0f)
+                    : ComputeDiagonalBias(dx, dy);
                 var indexed = (IndexedPathNode)neighbor;
                 if (!indexed.MovementCost.HasValue)
                     indexed.MovementCost = PathNode.GetMovementCost(neighbor.Value, armiesToMove);
                 return diagonalBias + indexed.MovementCost.Value;
+            }
+
+            private static readonly float UnitDiagonalBias = ComputeDiagonalBias(1, 1);
+
+            private static float ComputeDiagonalBias(double a, double b)
+            {
+                var euclidean = Convert.ToSingle(Math.Sqrt(a * a + b * b));
+                return euclidean - (float)Math.Floor(euclidean);
             }
 
             // Reads an already evaluated node without evaluating it; evaluation order affects memoization.
@@ -500,13 +512,12 @@ namespace Wism.Client.Pathing
 
         private static void UpdateNeighborIfShorter(
             PathNodeQueue queue,
-            HashSet<PathNode> visited,
             PathNode currentNode,
             PathNode neighborNode,
             List<Army> armiesToMove,
             LazyGraph graph)
         {
-            if (neighborNode == null || visited.Contains(neighborNode))
+            if (neighborNode == null || IsVisited(neighborNode))
             {
                 return;
             }

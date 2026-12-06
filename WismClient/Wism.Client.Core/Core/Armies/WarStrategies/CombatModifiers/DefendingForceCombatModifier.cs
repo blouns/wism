@@ -13,18 +13,16 @@ namespace Wism.Client.Core.Armies.WarStrategies.CombatModifiers
     /// </summary>
     internal class DefendingForceCombatModifer : ICombatModifier
     {
-        private readonly List<ICombatModifier> modifiers = new List<ICombatModifier>
-        {
-            new HeroPresentAFCM(),
-            new FlyingArmyPresentAFCM(),
-            new SpecialArmyPresentAFCM(),
-            new CommandItemPresentAFCM(),
-            new TerrainAFCM()
-        };
-
         public int Calculate(Army defender, Tile tile, int modifier = 0)
         {
-            return modifier + this.modifiers.Sum(m => m.Calculate(defender, tile, 0));
+            var modifiers = AttackingForceCombatModifier.StandardModifiers;
+            var sum = 0;
+            for (var i = 0; i < modifiers.Length; i++)
+            {
+                sum += modifiers[i].Calculate(defender, tile, 0);
+            }
+
+            return modifier + sum;
         }
     }
 }
