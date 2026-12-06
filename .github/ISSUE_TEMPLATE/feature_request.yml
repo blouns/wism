@@ -1,0 +1,33 @@
+name: Feature request
+description: Propose a player-facing improvement or a focused contributor feature.
+title: "[Feature]: "
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. For broken existing behavior, use the bug report form. A request does not imply a delivery commitment or permission to redistribute third-party assets.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or player need
+      description: Describe the situation and who it affects. Include the current release or source version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the smallest useful improvement and what successful behavior would look like.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and tradeoffs
+      description: Note current workarounds, simpler alternatives, and any effect on rules, balance, saves, accessibility, or performance.
+  - type: textarea
+    id: references
+    attributes:
+      label: References or examples
+      description: Link relevant public issues or examples. Do not upload copyrighted assets without permission or include private information.

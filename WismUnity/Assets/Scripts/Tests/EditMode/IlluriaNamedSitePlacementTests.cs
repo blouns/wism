@@ -24,7 +24,7 @@ public sealed class IlluriaNamedSitePlacementTests
         new Site { ShortName="EmperorsCrypt", Kind="Ruins", Palette="Tomb", Word="0x8A07", X=7, Y=34 },
         new Site { ShortName="HarvestStone", Kind="Ruins", Palette="Ruins", Word="0x8A07", X=18, Y=53 },
         new Site { ShortName="OldWoodsTower", Kind="Ruins", Palette="Ruins", Word="0x8C07", X=12, Y=54 },
-        new Site { ShortName="DruidsTemple", Kind="Ruins", Palette="Temple", Word="0x8A07", X=29, Y=24 },
+        new Site { ShortName="DruidsTemple", Kind="Ruins", Palette="Tomb", Word="0x8A07", X=29, Y=24 },
         new Site { ShortName="RuinsofKabor", Kind="Ruins", Palette="Ruins", Word="0x8C07", X=49, Y=11 },
         new Site { ShortName="NirnsCrypt", Kind="Ruins", Palette="Tomb", Word="0x8A07", X=44, Y=57 },
         new Site { ShortName="NirnsDeep", Kind="Ruins", Palette="Ruins", Word="0x8C07", X=45, Y=71 },
@@ -105,6 +105,45 @@ public sealed class IlluriaNamedSitePlacementTests
                 Assert.That(marker.CompareTag("Location"),Is.True,e.ShortName);
                 Assert.That(marker.GetComponent<SpriteRenderer>(),Is.Not.Null,e.ShortName);
             }
+        }
+        finally {EditorSceneManager.CloseScene(scene,true);}
+    }
+    [Test]
+    public void DruidsTempleUsesTombArtWithUnchangedRuinsSemantics()
+    {
+        var root=Directory.GetParent(Application.dataPath).Parent.FullName;
+        foreach (var path in new[] {"WismClient/Wism.Client.Core/mod/Worlds/Illuria/Location.json",
+            "WismUnity/Assets/Plugins/WismClient/Mods/Worlds/Illuria/Location.json"})
+        {
+            var site=JArray.Parse(File.ReadAllText(Path.Combine(root,path))).Single(x=>x.Value<string>("ShortName")=="DruidsTemple");
+            Assert.That(site.Value<string>("Kind"),Is.EqualTo("Ruins"),path);
+            Assert.That(site.Value<string>("Terrain"),Is.EqualTo("Ruins"),path);
+            Assert.That(site.Value<string>("SearchOrStatusTreatment"),Is.EqualTo("Ruins"),path);
+            Assert.That((site.Value<int>("X"),site.Value<int>("Y")),Is.EqualTo((29,24)),path);
+            Assert.That(site.Value<string>("VisualTerrain"),Is.EqualTo("Tomb"),path);
+            Assert.That(site.Value<string>("VisualClass"),Is.EqualTo("Tomb/Crypt"),path);
+        }
+
+        var temple=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/Editor/Temple.prefab");
+        var tomb=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/Editor/Tomb.prefab");
+        Assert.That(temple!=null && tomb!=null,Is.True);
+        var scene=EditorSceneManager.OpenScene("Assets/Scenes/Illuria.unity",OpenSceneMode.Additive);
+        try
+        {
+            var transforms=scene.GetRootGameObjects().SelectMany(g=>g.GetComponentsInChildren<Transform>(true)).ToArray();
+            var map=transforms.Where(t=>t.name=="WorldTilemap").Select(t=>t.GetComponent<Tilemap>()).Single(t=>t!=null);
+            var markers=transforms.Select(t=>t.GetComponent("LocationEntry")).Where(c=>c!=null).ToArray();
+            string Name(Component m)=>new SerializedObject(m).FindProperty("locationShortName").stringValue;
+            GameObject Source(Component m)=>PrefabUtility.GetCorrespondingObjectFromSource(m.gameObject);
+            var druids=markers.Single(m=>Name(m)=="DruidsTemple");
+            Assert.That(Source(druids),Is.SameAs(tomb),"Marker art must match the tile art.");
+            Assert.That(map.GetTile(new Vector3Int(29,155-24,0))?.GetType().Name,Is.EqualTo("TombTile"));
+            // The four real temples keep temple art; tomb art now covers the seven crypt/tomb sites plus this one.
+            Assert.That(markers.Where(m=>Source(m)==temple).Select(Name),
+                Is.EquivalentTo(new[] {"TempleofIris","TempleofEmrik","TempleofMiridine","TempleofLurinth"}));
+            Assert.That(markers.Where(m=>Source(m)==tomb).Select(Name),
+                Is.EquivalentTo(Expected.Where(e=>e.Palette=="Tomb").Select(e=>e.ShortName)));
+            Assert.That(Expected.Count(e=>e.Palette=="Tomb"),Is.EqualTo(8));
         }
         finally {EditorSceneManager.CloseScene(scene,true);}
     }
