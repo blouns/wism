@@ -90,9 +90,11 @@ namespace Wism.Client.Factories
             // Load late-bound Locations (after world creation) 
             if (snapshot.Locations != null)
             {
+                LocationBuilder builder = null;
                 foreach (var locationEntity in snapshot.Locations)
                 {
-                    var location = LocationFactory.Load(locationEntity, world);
+                    builder = builder ?? LocationFactory.CreateBuilder(world);
+                    var location = LocationFactory.Load(locationEntity, world, builder);
                 }
             }
 
@@ -134,11 +136,13 @@ namespace Wism.Client.Factories
             if (worldEntity.Locations != null)
             {
                 var locations = new List<Location>();
+                LocationBuilder builder = null;
 
                 foreach (var locationEntity in worldEntity.Locations)
                 {
+                    builder = builder ?? LocationFactory.CreateBuilder(world);
                     locations.Add(
-                        LocationFactory.Create(locationEntity, world));
+                        LocationFactory.Create(locationEntity, world, builder));
                 }
 
                 MapBuilder.AllocateBoons(locations);

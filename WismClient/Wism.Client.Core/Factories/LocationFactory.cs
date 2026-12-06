@@ -11,13 +11,18 @@ namespace Wism.Client.Factories
     {
         internal static Location Load(LocationEntity locationEntity, World world)
         {
+            return Load(locationEntity, world, null);
+        }
+
+        // Pass one builder for all locations of a world load: each builder re-reads the location mod file.
+        internal static Location Load(LocationEntity locationEntity, World world, LocationBuilder builder)
+        {
             if (locationEntity is null)
             {
                 throw new ArgumentNullException(nameof(locationEntity));
             }
 
-            var path = ResolveLocationModulePath(world.Name);
-            var builder = new LocationBuilder(path);
+            builder = builder ?? CreateBuilder(world);
             builder.AddLocation(world, locationEntity.X, locationEntity.Y, locationEntity.LocationShortName);
 
             var location = world.Map[locationEntity.X, locationEntity.Y].Location;
@@ -35,16 +40,30 @@ namespace Wism.Client.Factories
 
         internal static Location Create(LocationEntity locationEntity, World world)
         {
+            return Create(locationEntity, world, null);
+        }
+
+        internal static Location Create(LocationEntity locationEntity, World world, LocationBuilder builder)
+        {
             if (locationEntity is null)
             {
                 throw new ArgumentNullException(nameof(locationEntity));
             }
 
-            var path = ResolveLocationModulePath(world.Name);
-            var builder = new LocationBuilder(path);
+            builder = builder ?? CreateBuilder(world);
             builder.AddLocation(world, locationEntity.X, locationEntity.Y, locationEntity.LocationShortName);
 
             return world.Map[locationEntity.X, locationEntity.Y].Location;
+        }
+
+        // Counts builder (location mod file) reads on this thread so tests can guard one read per world load.
+        [ThreadStatic]
+        internal static int BuildersCreatedOnThread;
+
+        internal static LocationBuilder CreateBuilder(World world)
+        {
+            BuildersCreatedOnThread++;
+            return new LocationBuilder(ResolveLocationModulePath(world.Name));
         }
 
         private static string ResolveLocationModulePath(string worldName)

@@ -307,6 +307,28 @@ public class PersistanceTests
         }
     }
 
+    [Test]
+    public void Load_RestoresLocationsFromOneLocationModRead()
+    {
+        var crypt = MapBuilder.FindLocation("CryptKeeper");
+        crypt.Boon = new ArtifactBoon(new Artifact(ModFactory.FindArtifactInfo("Firesword")));
+        crypt.Monster = "Goose";
+        World.Current.AddLocation(crypt, World.Current.Map[2, 3]);
+        var temple = MapBuilder.FindLocation("TempleCat");
+        temple.Searched = true;
+        World.Current.AddLocation(temple, World.Current.Map[3, 3]);
+        var snapshot = Game.Current.Snapshot();
+        var buildersBefore = LocationFactory.BuildersCreatedOnThread;
+
+        GameFactory.Load(snapshot);
+
+        var loaded = World.Current.GetLocations();
+        EntityValidator.ValidateLocations(loaded, snapshot.World.Locations);
+        Assert.That(loaded.Find(l => l.ShortName == "TempleCat").Searched, Is.True);
+        Assert.That(loaded.Find(l => l.ShortName == "CryptKeeper").Monster, Is.EqualTo("Goose"));
+        // Performance guard: one location-mod read per world load, not one per location.
+        Assert.That(LocationFactory.BuildersCreatedOnThread - buildersBefore, Is.EqualTo(1));
+    }
     [TestCase(false)]
     [TestCase(true)]
     public void Load_BlessingsReferenceRestoredWorldAndCanBeSavedAgain(bool replaceWorld)
