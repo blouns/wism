@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
 using UnityEditor;
+using UnityEditor.Analytics;
 using UnityEditor.Build.Reporting;
 
 namespace BuildScripts
@@ -29,8 +30,22 @@ namespace BuildScripts
             "Assets/Scenes/Illuria.unity"
         };
 
+        private static void AssertDistributionSettings()
+        {
+            if (PlayerSettings.bundleVersion != "0.9.0-beta.1" ||
+                AnalyticsSettings.enabled || AnalyticsSettings.initializeOnStartup)
+                throw new InvalidOperationException("Windows distribution requires version 0.9.0-beta.1 and Analytics disabled.");
+            // Check the serialized opt-outs as well; preserve the cloud project linkage.
+            if (File.ReadAllLines("ProjectSettings/ProjectSettings.asset")
+                    .Count(line => line == "  submitAnalytics: 0") != 1 ||
+                File.ReadAllLines("ProjectSettings/UnityConnectSettings.asset")
+                    .Count(line => line == "  m_Enabled: 0") != 1)
+                throw new InvalidOperationException("Windows distribution requires analytics submission and Unity Connect disabled.");
+        }
+
         private static void BuildPlayer(BuildOptions options, bool illuriaOnly = false)
         {
+            if (illuriaOnly) AssertDistributionSettings();
             var args = Environment.GetCommandLineArgs();
             var index = Array.IndexOf(args, "-wism-build-output");
             if (index < 0 || index + 1 >= args.Length) throw new ArgumentException("-wism-build-output is required.");
@@ -57,9 +72,13 @@ namespace BuildScripts
                     Path.Combine(directory, "Assets/Plugins/WismClient/Mods"));
                 if (!sceneHashes.SequenceEqual(scenes.Select(HashScene)))
                     throw new IOException("Build scene inputs changed during the build.");
+                AssertDistributionSettings();
                 var receipt = new
                 {
                     schemaVersion = 1,
+                    applicationVersion = PlayerSettings.bundleVersion,
+                    analyticsEnabled = AnalyticsSettings.enabled,
+                    analyticsInitializeOnStartup = AnalyticsSettings.initializeOnStartup,
                     buildResult = report.summary.result.ToString(),
                     buildGuid = report.summary.guid.ToString(),
                     target = BuildTarget.StandaloneWindows64.ToString(),

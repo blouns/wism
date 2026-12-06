@@ -2,9 +2,25 @@ using System;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Analytics;
 
 public sealed class IlluriaDistributionBuildTests
 {
+    [Test]
+    public void WindowsBetaVersionAndAnalyticsOptOutMatchDistributionContract()
+    {
+        Assert.That(PlayerSettings.bundleVersion, Is.EqualTo("0.9.0-beta.1"));
+        Assert.That(AnalyticsSettings.enabled, Is.False);
+        Assert.That(AnalyticsSettings.initializeOnStartup, Is.False);
+        var builder = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(assembly => assembly.GetType("BuildScripts.DiagnosticBuilder"))
+            .Single(type => type != null);
+        var guard = builder.GetMethod("AssertDistributionSettings", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(guard, Is.Not.Null);
+        Assert.DoesNotThrow(() => guard.Invoke(null, null));
+    }
+
     [Test]
     public void WindowsBetaContainsOnlySplashSetupAndIlluriaScenes()
     {
