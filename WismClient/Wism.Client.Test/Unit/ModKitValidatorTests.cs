@@ -235,6 +235,40 @@ public sealed class ModKitValidatorTests
         Assert.That(report.Issues.Where(i => i.Severity == ModKitValidationSeverity.Error).Select(i => i.Code), Does.Contain(code));
     }
 
+    [TestCase(null, 3, 3)]
+    [TestCase(8, 3, 3)]
+    [TestCase(1, 3, 2)]
+    [TestCase(2, 5, 2)]
+    [TestCase(null, 1, 1)]
+    public void LaunchClanCount_ComesFromPlayableClans(int? requested, int playable, int expected)
+    {
+        Assert.That(LaunchClanCount.Resolve(requested, playable), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void LaunchClanCount_SkipsNeutralAndUnplayableClans()
+    {
+        var modRoot = CreateGreenModRoot(null);
+        Write(modRoot, "Clan.json",
+            "[{\"shortName\":\"Sirians\"},{\"shortName\":\"Watchers\",\"playable\":false},{\"shortName\":\"Elvallie\"},{\"shortName\":\"Neutral\"}]");
+
+        Assert.That(LaunchClanCount.PlayableClanShortNames(modRoot), Is.EqualTo(new[] { "Sirians", "Elvallie" }));
+    }
+
+    [TestCase(9, true)]
+    [TestCase(0, true)]
+    [TestCase(1, false)]
+    public void Validator_ChecksProfileLaunchClansAgainstClanJson(int clans, bool invalid)
+    {
+        var modRoot = CreateGreenModRoot(null);
+        Write(modRoot, "Profiles/classic-warlords/profile.json",
+            "{\"schemaVersion\":1,\"version\":\"1.0.0\",\"id\":\"classic-warlords\",\"displayName\":\"Classic Warlords\",\"baseWorld\":\"TestWorld\",\"modeId\":\"classic\",\"enabledPacks\":[],\"modRoot\":\"mod\",\"launch\":{\"clans\":" + clans + "}}");
+
+        var codes = ModKitValidator.ValidateModRoot(modRoot).Issues.Select(i => i.Code);
+
+        Assert.That(codes.Contains("profile-launch-clans-invalid"), Is.EqualTo(invalid));
+    }
+
     private static string CreateGreenModRoot(string modRootJson)
     {
         var overlay = ("FeaturePacks/pack-flavor/overlays/mod-overlay.json", "{\"clans\":[{\"shortName\":\"Sirians\",\"displayName\":\"Flavored\"}]}");

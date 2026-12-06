@@ -122,6 +122,19 @@ namespace Wism.Client.Modules.Profiles
                 {
                     ValidateWorldExists(report, modRoot, profile.Launch.World, profilePath, "profile-launch-world-missing");
                 }
+
+                if (profile.Launch?.Clans != null)
+                {
+                    var playable = LaunchClanCount.PlayableClanShortNames(modRoot).Count;
+                    if (profile.Launch.Clans.Value < 1 || profile.Launch.Clans.Value > playable)
+                    {
+                        report.Add(
+                            ModKitValidationSeverity.Error,
+                            "profile-launch-clans-invalid",
+                            $"Profile launch asks for {profile.Launch.Clans.Value} clans, but Clan.json has {playable} playable clans.",
+                            profilePath);
+                    }
+                }
             }
         }
 
