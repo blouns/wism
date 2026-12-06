@@ -203,6 +203,7 @@ namespace Wism.Client.Pathing
             private readonly PathNodeQueue queue = new PathNodeQueue();
             private readonly NeighborBuffer neighbors = new NeighborBuffer();
             private PathNode pendingExpansion;
+            private int popCount;
             private bool started;
             private bool released;
 
@@ -244,6 +245,7 @@ namespace Wism.Client.Pathing
                         }
 
                         this.graph = new LazyGraph(this.map, this.armies, null, this.ignoreClan, this.admitTile, targetFree: true);
+                        if (this.ignoreClan) this.graph.TrackClanOutcomes();
                         var source = this.graph[sourceX, sourceY];
                         if (source == null)
                         {
@@ -254,36 +256,7 @@ namespace Wism.Client.Pathing
                         this.queue.Enqueue(source, source.Distance);
                     }
 
-                    var settled = this.FindSettled(target);
-                    if (settled == null && this.pendingExpansion != null)
-                    {
-                        this.ExpandNeighbors(this.pendingExpansion);
-                        this.pendingExpansion = null;
-                    }
-
-                    while (settled == null && this.queue.Count > 0)
-                    {
-                        var currentEntry = this.queue.Dequeue();
-                        var currentNode = currentEntry.Node;
-                        if (IsVisited(currentNode) || currentEntry.Distance > currentNode.Distance)
-                        {
-                            continue;
-                        }
-
-                        MarkVisited(currentNode);
-                        diagnostics?.PathExpanded();
-                        if (currentNode.Value == target &&
-                            (currentNode.Previous != null || currentNode.Value == this.armies[0].Tile))
-                        {
-                            settled = currentNode;
-                            // Match the standalone early exit; relax this node only when a later query needs it.
-                            this.pendingExpansion = currentNode;
-                            break;
-                        }
-
-                        this.ExpandNeighbors(currentNode);
-                    }
-
+                    var settled = this.Advance(target, false, diagnostics);
                     if (settled != null && (settled.Previous != null || settled.Value == this.armies[0].Tile))
                     {
                         fastestRoute = BuildRoute(settled);
@@ -292,6 +265,106 @@ namespace Wism.Client.Pathing
 
                     return true;
                 }
+            }
+
+            /// <summary>
+            /// Answers a same-stack query that respects clans (ignoreClan false) from this ignore-clan tree, exactly
+            /// as an independent search would, or returns false when the caller must search. Until the first
+            /// expansion that evaluates a tile whose node would differ under the clan rule, both searches perform
+            /// the same evaluations, relaxations and pops, so a target popped no later than that expansion has the
+            /// same route and distance. Tiles evaluated before it are left exactly as the clan search leaves them.
+            /// </summary>
+            public bool TryFindClanRoute(Tile target, out IList<Tile> fastestRoute, out float distance)
+            {
+                fastestRoute = null;
+                distance = int.MaxValue;
+                if (this.released || !this.started || !this.ignoreClan || this.graph == null || target == null ||
+                    this.graph.FirstDivergence < 0)
+                {
+                    return false;
+                }
+
+                var diagnostics = Wism.Client.Diagnostics.PerformanceProbe.Current;
+                // Counted only when answered; a declined query is counted by the caller's own search.
+                var answered = this.TryAdvanceClan(target, diagnostics, out fastestRoute, out distance);
+                if (answered) diagnostics?.PathStarted(this.map.Length);
+                return answered;
+            }
+
+            private bool TryAdvanceClan(Tile target, Wism.Client.Diagnostics.PerformanceProbe diagnostics,
+                out IList<Tile> fastestRoute, out float distance)
+            {
+                fastestRoute = null;
+                distance = int.MaxValue;
+                using (Wism.Client.Diagnostics.PerformanceProbe.Measure("pathfinding"))
+                {
+                    var settled = this.Advance(target, true, diagnostics);
+                    if (settled != null)
+                    {
+                        if (((IndexedPathNode)settled).PopIndex > this.graph.FirstDivergence) return false;
+                        fastestRoute = new List<Tile>();
+                        if (settled.Previous != null || settled.Value == this.armies[0].Tile)
+                        {
+                            fastestRoute = BuildRoute(settled);
+                            distance = settled.Distance;
+                        }
+
+                        return true;
+                    }
+
+                    // Both searches exhausted the same reachable set without finding the target.
+                    if (this.queue.Count == 0 && this.pendingExpansion == null && this.graph.FirstDivergence == int.MaxValue)
+                    {
+                        fastestRoute = new List<Tile>();
+                        return true;
+                    }
+
+                    return false;
+                }
+            }
+
+            // Continues the search until the target is popped. When clanBound, stops as soon as no later pop
+            // could precede the first clan divergence.
+            private PathNode Advance(Tile target, bool clanBound, Wism.Client.Diagnostics.PerformanceProbe diagnostics)
+            {
+                var settled = this.FindSettled(target);
+                if (settled != null)
+                {
+                    return settled;
+                }
+
+                if (this.pendingExpansion != null)
+                {
+                    if (clanBound && this.graph.FirstDivergence < this.popCount) return null;
+                    this.ExpandNeighbors(this.pendingExpansion);
+                    this.pendingExpansion = null;
+                }
+
+                while (this.queue.Count > 0)
+                {
+                    if (clanBound && this.graph.FirstDivergence < this.popCount) return null;
+                    var currentEntry = this.queue.Dequeue();
+                    var currentNode = currentEntry.Node;
+                    if (IsVisited(currentNode) || currentEntry.Distance > currentNode.Distance)
+                    {
+                        continue;
+                    }
+
+                    MarkVisited(currentNode);
+                    ((IndexedPathNode)currentNode).PopIndex = this.popCount++;
+                    diagnostics?.PathExpanded();
+                    if (currentNode.Value == target &&
+                        (currentNode.Previous != null || currentNode.Value == this.armies[0].Tile))
+                    {
+                        // Match the standalone early exit; relax this node only when a later query needs it.
+                        this.pendingExpansion = currentNode;
+                        return currentNode;
+                    }
+
+                    this.ExpandNeighbors(currentNode);
+                }
+
+                return null;
             }
 
             // Returns the pooled queue buffer. Only for a tree that will never be queried again.
@@ -306,6 +379,7 @@ namespace Wism.Client.Pathing
 
             private void ExpandNeighbors(PathNode currentNode)
             {
+                this.graph.CurrentExpansion = ((IndexedPathNode)currentNode).PopIndex;
                 PrepareNeighbors(this.graph, currentNode, this.neighbors);
                 for (var i = 0; i < this.neighbors.Count; i++)
                 {
@@ -346,6 +420,7 @@ namespace Wism.Client.Pathing
             public int ArrayY { get; set; }
             public int? MovementCost { get; set; }
             public bool Visited;
+            public int PopIndex;
 
             // Same state as a newly constructed node for this tile.
             public void Reset(Tile tile, int x, int y)
@@ -665,6 +740,8 @@ namespace Wism.Client.Pathing
                         (!HasBuiltInArmies(tile.Armies) || !HasBuiltInArmies(tile.VisitingArmies)))
                         this.memoizeMovementCost = false;
                     if (this.admitTile != null && !this.admitTile(tile)) return null;
+                    // Before this search's own traversal check, which may prune residents.
+                    var clanOutcome = this.trackClan ? this.ClanOutcome(tile) : ClanSame;
                     if (!this.ignoreClan &&
                         ((tile.HasArmies() && HasOtherClan(tile.Armies, this.armies[0].Clan)) ||
                          (tile.HasVisitingArmies() && HasOtherClan(tile.VisitingArmies, this.armies[0].Clan))))
@@ -680,8 +757,69 @@ namespace Wism.Client.Pathing
                         this.nodes[index] = node;
                     }
 
+                    if (clanOutcome != ClanSame &&
+                        (clanOutcome == ClanDivergent || (clanOutcome == ClanNode) != (this.nodes[index] != null)))
+                    {
+                        this.FirstDivergence = this.CurrentExpansion;
+                        this.trackClan = false;
+                    }
+
                     return this.nodes[index];
                 }
+            }
+
+            // Clan-outcome tracking for an ignore-clan source tree (see SourceTree.TryFindClanRoute).
+            // CurrentExpansion is the pop index whose relaxation evaluates tiles; -1 for the source.
+            private const int ClanSame = 0, ClanNode = 1, ClanNoNode = 2, ClanDivergent = 3;
+            private bool trackClan;
+            public int CurrentExpansion = -1;
+            public int FirstDivergence = int.MaxValue;
+
+            // Only the built-in traversal rules, with no admission rule, are known to depend on clans solely
+            // through cities and resident armies.
+            public void TrackClanOutcomes()
+            {
+                if (this.ignoreClan && this.admitTile == null && this.cacheOpenTileTraversal) this.trackClan = true;
+                else this.FirstDivergence = -1;
+            }
+
+            // The node a clan-respecting search would create for this tile, without changing the tile.
+            private int ClanOutcome(Tile tile)
+            {
+                if (tile == null) return ClanDivergent;
+                // No city and no residents: the built-in rules ignore the clan flag and nothing is excluded.
+                if (tile.City == null && tile.Armies == null && tile.VisitingArmies == null) return ClanSame;
+                // Pruning would change these lists; custom armies may run code. Let the clan search do it.
+                if (!HasPlainResidents(tile.Armies) || !HasPlainResidents(tile.VisitingArmies)) return ClanDivergent;
+                try
+                {
+                    var clan = this.armies[0].Clan;
+                    if ((tile.Armies != null && HasOtherClan(tile.Armies, clan)) ||
+                        (tile.VisitingArmies != null && HasOtherClan(tile.VisitingArmies, clan)))
+                        return ClanNoNode;
+                    return tile.CanTraverseHere(this.armies, false) || ReferenceEquals(tile, this.armies[0].Tile)
+                        ? ClanNode
+                        : ClanNoNode;
+                }
+                catch
+                {
+                    return ClanDivergent;
+                }
+            }
+
+            // Non-empty, with only live built-in armies: HasArmies would not modify it.
+            private static bool HasPlainResidents(List<Army> occupants)
+            {
+                if (occupants == null) return true;
+                if (occupants.Count == 0) return false;
+                for (var i = 0; i < occupants.Count; i++)
+                {
+                    var army = occupants[i];
+                    if (army == null || army.IsDead || (army.GetType() != typeof(Army) && army.GetType() != typeof(Hero)))
+                        return false;
+                }
+
+                return true;
             }
 
             // Same order and predicate as List.Exists, without a closure allocation per evaluated tile.

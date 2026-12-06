@@ -387,6 +387,110 @@ public sealed class LazyPathingEquivalenceTests
         Assert.That(allocated, Is.LessThan(map.Length * 8));
     }
 
+    [TestCase("LightInfantry", 31)]
+    [TestCase("LightInfantry", 32)]
+    [TestCase("Pegasus", 33)]
+    [TestCase("Navy", 34)]
+    [TestCase("Mounted", 35)]
+    public void ClanRoutesAnsweredByIgnoreClanTreeMatchIndependentClanSearch(string kind, int seed)
+    {
+        // Answers come only from the ignore-clan tree's pops before any city, foreign stack or dead resident changes
+        // the clan search, so every answer must equal an independent clan-respecting search.
+        var random = new Random(seed);
+        var terrain = new[] { "Grass", "Road", "Forest", "Hill", "Mountain", "Water" };
+        var map = new Tile[16, 14];
+        for (int x = 0; x < 16; x++)
+            for (int y = 0; y < 14; y++)
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(ModFactory.FindTerrainInfo(terrain[random.Next(terrain.Length)])) };
+        World.CreateWorld(map);
+        var player = Game.Current.GetCurrentPlayer();
+        var enemy = Game.Current.Players.First(value => value != player);
+        var source = map[4, 7];
+        if (kind == "Navy")
+        {
+            for (int x = 1; x <= 14; x++)
+                for (int y = 2; y <= 12; y++)
+                    if (random.Next(5) != 0)
+                        map[x, y].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+            source.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+            // Own and foreign ships: the naval rule boards only same-clan ships unless clans are ignored.
+            map[9, 4].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+            player.ConscriptArmy(ModFactory.FindArmyInfo("Navy"), map[9, 4]);
+            map[11, 9].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+            enemy.ConscriptArmy(ModFactory.FindArmyInfo("Navy"), map[11, 9]);
+        }
+        else
+        {
+            source.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        }
+
+        var mover = player.ConscriptArmy(ModFactory.FindArmyInfo(kind == "Mounted" ? "Pegasus" : kind), source);
+        var armies = new List<Army> { mover };
+        if (kind == "Mounted") armies.Add(player.HireHero(source));
+
+        foreach (var (corner, owner) in new[] { (map[1, 1], player), (map[12, 5], enemy) })
+        {
+            var city = City.Create(new Wism.Client.Modules.Infos.CityInfo
+            {
+                ShortName = "Clan" + corner.X, DisplayName = "Clan" + corner.X, Income = 20,
+                ProductionInfos = Array.Empty<Wism.Client.Modules.Infos.ProductionInfo>()
+            });
+            World.Current.AddCity(city, corner);
+            owner.ClaimCity(city);
+        }
+
+        foreach (var point in new[] { (14, 12), (9, 1) })
+        {
+            map[point.Item1, point.Item2].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            enemy.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[point.Item1, point.Item2]);
+        }
+
+        map[7, 11].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[7, 11]);
+        map[13, 8].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[13, 8]).Kill();
+
+        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree",
+            new[] { typeof(Tile[,]), typeof(List<Army>), typeof(bool) });
+        var tree = factory!.Invoke(new DijkstraPathingStrategy(), new object[] { map, new List<Army>(armies), true });
+        Assert.That(tree, Is.Not.Null);
+        Assert.That(tree!.GetType().GetMethod("TryFindClanRoute"), Is.Not.Null, "Clan routes from ignore-clan trees are required");
+        var findRoute = (FindContinuingRoute)Delegate.CreateDelegate(typeof(FindContinuingRoute), tree, "TryFindRoute");
+        var findClanRoute = (FindContinuingRoute)Delegate.CreateDelegate(typeof(FindContinuingRoute), tree, "TryFindClanRoute");
+
+        var targets = map.Cast<Tile>().OrderBy(_ => random.Next()).ToList();
+        int answered = 0, declined = 0, reached = 0;
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var target = targets[i];
+            // Ignore-clan queries advance the tree between clan queries, as attack-position lookups do.
+            if (i % 3 == 0)
+            {
+                new EagerDijkstraReference().FindShortestRoute(map, armies, target, out var expectedIgnore, out var expectedIgnoreCost, true);
+                if (findRoute(target, out var sharedIgnore, out var sharedIgnoreCost))
+                {
+                    Assert.That(sharedIgnoreCost, Is.EqualTo(expectedIgnoreCost));
+                    Assert.That(sharedIgnore, Is.EqualTo(expectedIgnore), $"Ignore-clan route to {target.X},{target.Y}");
+                }
+            }
+
+            new EagerDijkstraReference().FindShortestRoute(map, armies, target, out var expected, out var expectedCost, false);
+            if (!findClanRoute(target, out var shared, out var sharedCost))
+            {
+                declined++;
+                continue;
+            }
+
+            answered++;
+            if (expected.Count > 0) reached++;
+            Assert.That(sharedCost, Is.EqualTo(expectedCost), $"Clan cost to {target.X},{target.Y}");
+            Assert.That(shared, Is.EqualTo(expected), $"Clan route to {target.X},{target.Y}");
+        }
+
+        TestContext.Out.WriteLine($"answered={answered} reached={reached} declined={declined}");
+        Assert.That(reached, Is.GreaterThan(5), "Nearby clan targets must be answered from the shared tree");
+        Assert.That(declined, Is.GreaterThan(5), "Targets beyond the first clan difference must be declined");
+    }
     private delegate bool FindContinuingRoute(Tile target, out IList<Tile> route, out float cost);
 
     [TestCase("LightInfantry")]

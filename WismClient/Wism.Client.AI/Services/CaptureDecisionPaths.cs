@@ -82,6 +82,9 @@ namespace Wism.Client.AI.Services
                 break;
             }
 
+            if (entry == null && !ignoreClan && TryClanRouteFromIgnoreClanTree(map, armies, target, out path, out distance))
+                return true;
+
             var tree = entry?.Tree;
             if (tree == null)
             {
@@ -118,6 +121,38 @@ namespace Wism.Client.AI.Services
                 trees.RemoveAt(oldest);
             }
             return true;
+        }
+
+        // Clan-respecting queries usually follow an ignore-clan query from the same stack (attack position, then
+        // route to it). The ignore-clan tree answers exactly while the clan rule has not yet changed its search.
+        private bool TryClanRouteFromIgnoreClanTree(Tile[,] map, List<Army> armies, Tile target,
+            out IList<Tile> path, out float distance)
+        {
+            path = null;
+            distance = int.MaxValue;
+            for (var i = 0; i < trees.Count; i++)
+            {
+                var entry = trees[i];
+                if (!entry.Key.Matches(map, armies, null, true)) continue;
+                try
+                {
+                    if (!entry.Tree.TryFindClanRoute(target, out path, out distance)) return false;
+                }
+                catch
+                {
+                    // The interrupted tree cannot resume exactly; the clan search below keeps this query exact.
+                    trees.RemoveAt(i);
+                    entry.Tree.Release();
+                    path = null;
+                    distance = int.MaxValue;
+                    return false;
+                }
+
+                entry.LastUse = ++treeClock;
+                return true;
+            }
+
+            return false;
         }
 
         private static bool ContainsNull(List<Army> armies)
