@@ -375,14 +375,29 @@ namespace Wism.Client.AI.Services
                 return 0;
             }
 
-            return Game.Current.Players
-                .Where(other => other != null && other != player && !other.IsDead)
-                .SelectMany(other => other.GetArmies())
-                .Count(army =>
-                    army != null &&
-                    !army.IsDead &&
-                    army.Tile != null &&
-                    GetManhattanDistance(origin, army.Tile) <= OwnedCityThreatRadius);
+            var count = 0;
+            foreach (var other in Game.Current.Players)
+            {
+                if (other == null || other == player || other.IsDead)
+                {
+                    continue;
+                }
+
+                var armies = other.ArmiesView;
+                for (var i = 0; i < armies.Count; i++)
+                {
+                    var army = armies[i];
+                    if (army != null &&
+                        !army.IsDead &&
+                        army.Tile != null &&
+                        GetManhattanDistance(origin, army.Tile) <= OwnedCityThreatRadius)
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
         }
 
         private static int GetManhattanDistance(Tile a, Tile b)

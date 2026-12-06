@@ -684,14 +684,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return false;
         }
 
-        var ownerCityCount = owner.GetCities().Count;
+        var ownerCityCount = owner.CityCount;
         if (ownerCityCount > 1)
         {
             return false;
         }
 
-        return player.GetCities().Count >= ownerCityCount + 2 ||
-               player.GetArmies().Count >= owner.GetArmies().Count * 2;
+        return player.CityCount >= ownerCityCount + 2 ||
+               player.ArmyCount >= owner.ArmyCount * 2;
     }
 
     private bool CanCaptureDirectly(List<Army> armies, City city)

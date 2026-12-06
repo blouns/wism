@@ -177,13 +177,36 @@ namespace Wism.Client.AI.Tactical
 
         private static int CountNearbyEnemies(City city, Player player)
         {
-            var cityTiles = city.GetTiles().Where(tile => tile != null).ToList();
-            return Game.Current.Players
-                .Where(other => other != player && !other.IsDead)
-                .SelectMany(other => other.GetArmies())
-                .Where(army => army.Tile != null)
-                .Count(enemy => cityTiles.Any(tile =>
-                    AiUtilities.GetManhattanDistance(tile, enemy.Tile) <= ThreatDistance));
+            var cityTiles = city.GetTiles();
+            var count = 0;
+            foreach (var other in Game.Current.Players)
+            {
+                if (other == player || other.IsDead)
+                {
+                    continue;
+                }
+
+                var armies = other.ArmiesView;
+                for (var i = 0; i < armies.Count; i++)
+                {
+                    var enemyTile = armies[i].Tile;
+                    if (enemyTile == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var tile in cityTiles)
+                    {
+                        if (tile != null && AiUtilities.GetManhattanDistance(tile, enemyTile) <= ThreatDistance)
+                        {
+                            count++;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return count;
         }
 
         private static int GetMobilityPriority(Army army)
