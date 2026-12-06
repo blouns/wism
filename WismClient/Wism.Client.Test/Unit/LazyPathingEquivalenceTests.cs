@@ -389,6 +389,131 @@ public sealed class LazyPathingEquivalenceTests
 
     private delegate bool FindContinuingRoute(Tile target, out IList<Tile> route, out float cost);
 
+    [TestCase("LightInfantry")]
+    [TestCase("Pegasus")]
+    [TestCase("Navy")]
+    [TestCase("HeroPegasus")]
+    public void OpenTileTraversalMatchesUncachedSearchIncludingEmptyResidentPruning(string kind)
+    {
+        foreach (var ignoreClan in new[] { false, true })
+        {
+            var cached = RunOpenTileScenario(kind, ignoreClan, false);
+            var uncached = RunOpenTileScenario(kind, ignoreClan, true);
+            Assert.That(cached.Routes, Is.EqualTo(uncached.Routes), $"{kind} ignoreClan={ignoreClan} routes");
+            Assert.That(cached.Costs, Is.EqualTo(uncached.Costs), $"{kind} ignoreClan={ignoreClan} costs");
+            Assert.That(cached.Reference, Is.EqualTo(uncached.Routes.Take(cached.Reference.Count)), $"{kind} ignoreClan={ignoreClan} eager reference");
+            // Empty resident lists are pruned to null when the naval rule inspects them; both arms must prune alike.
+            Assert.That(cached.Pruned, Is.EqualTo(uncached.Pruned), $"{kind} ignoreClan={ignoreClan} pruning");
+            if (kind == "LightInfantry") Assert.That(uncached.Pruned, Is.Not.Empty, "Scenario must exercise empty-resident pruning.");
+        }
+    }
+
+    private sealed class EquivalentCompositeTraversal : Wism.Client.Core.Armies.TerrainTraversalStrategies.CompositeTraversalStrategy
+    {
+        public EquivalentCompositeTraversal() : base(CreateDefault().Strategies)
+        {
+        }
+    }
+
+    private static (List<string> Routes, List<float> Costs, List<string> Reference, List<string> Pruned) RunOpenTileScenario(
+        string kind, bool ignoreClan, bool disableCache)
+    {
+        Game.CreateDefaultGame();
+        if (disableCache) Game.Current.TraversalStrategy = new EquivalentCompositeTraversal();
+        var random = new Random(4242);
+        var terrain = new[] { "Grass", "Road", "Forest", "Hill", "Mountain", "Water", "Swamp" };
+        var map = new Tile[16, 14];
+        for (int x = 0; x < 16; x++)
+            for (int y = 0; y < 14; y++)
+            {
+                var info = ModFactory.FindTerrainInfo(terrain[random.Next(terrain.Length)]) ?? ModFactory.FindTerrainInfo("Grass");
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(info) };
+            }
+        World.CreateWorld(map);
+        var player = Game.Current.GetCurrentPlayer();
+        var enemy = Game.Current.Players.First(value => value != player);
+        var source = map[2, 2];
+        source.Terrain = Terrain.Create(ModFactory.FindTerrainInfo(kind == "Navy" ? "Water" : "Grass"));
+        var armies = new List<Army>();
+        if (kind == "HeroPegasus")
+        {
+            armies.Add(player.HireHero(source));
+            armies.Add(player.ConscriptArmy(ModFactory.FindArmyInfo("Pegasus"), source));
+        }
+        else
+        {
+            armies.Add(player.ConscriptArmy(ModFactory.FindArmyInfo(kind), source));
+        }
+
+        map[9, 7].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        enemy.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[9, 7]);
+        map[5, 10].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+        player.ConscriptArmy(ModFactory.FindArmyInfo("Navy"), map[5, 10]);
+        var empties = new List<Tile>();
+        for (var i = 0; i < 40; i++)
+        {
+            var tile = map[random.Next(16), random.Next(14)];
+            if (tile.Armies == null) { tile.Armies = new List<Army>(); empties.Add(tile); }
+        }
+
+        var targets = map.Cast<Tile>().OrderBy(_ => random.Next()).Take(30).ToList();
+        var routes = new List<string>();
+        var costs = new List<float>();
+        var strategy = new DijkstraPathingStrategy();
+        foreach (var target in targets)
+        {
+            strategy.FindShortestRoute(map, armies, target, out var route, out var cost, ignoreClan);
+            routes.Add(Describe(route));
+            costs.Add(cost);
+        }
+
+        var tree = CreateContinuingSearch(map, armies, ignoreClan);
+        foreach (var target in targets)
+        {
+            tree(target, out var route, out _);
+            routes.Add(Describe(route));
+        }
+
+        var pruned = empties.Where(tile => tile.Armies == null).Select(tile => $"{tile.X},{tile.Y}").ToList();
+        var reference = new List<string>();
+        foreach (var target in targets)
+        {
+            new EagerDijkstraReference().FindShortestRoute(map, armies, target, out var route, out _, ignoreClan);
+            reference.Add(Describe(route));
+        }
+        return (routes, costs, reference, pruned);
+    }
+
+    private static string Describe(IList<Tile> route) =>
+        route == null ? "null" : string.Join(";", route.Select(tile => $"{tile.X},{tile.Y}"));
+    [Test]
+    public void OpenTilesShareOneTraversalCheckPerTerrainInSearchGraph()
+    {
+        var map = new Tile[30, 30];
+        var grass = ModFactory.FindTerrainInfo("Grass");
+        var forest = ModFactory.FindTerrainInfo("Forest");
+        for (int x = 0; x < 30; x++)
+            for (int y = 0; y < 30; y++)
+                map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create((x + y) % 3 == 0 ? forest : grass) };
+        World.CreateWorld(map);
+        var armies = new List<Army> { Game.Current.GetCurrentPlayer().ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), map[0, 0]) };
+        var factory = typeof(DijkstraPathingStrategy).GetMethod("CreateSourceTree",
+            new[] { typeof(Tile[,]), typeof(List<Army>), typeof(bool) });
+        Assert.That(factory, Is.Not.Null);
+        var tree = factory!.Invoke(new DijkstraPathingStrategy(), new object[] { map, armies, false });
+        var findRoute = (FindContinuingRoute)Delegate.CreateDelegate(typeof(FindContinuingRoute), tree!, "TryFindRoute");
+        Assert.That(findRoute(map[29, 29], out var route, out _), Is.True);
+        Assert.That(route.Count, Is.GreaterThan(29));
+
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var graph = tree!.GetType().GetField("graph", flags)!.GetValue(tree);
+        var cached = graph!.GetType().GetField("openTerrainCount", flags);
+        // Hundreds of open tiles were admitted; with a per-terrain answer only two full traversal checks are needed.
+        Assert.That(cached, Is.Not.Null, "Open-tile traversal is evaluated per tile instead of per terrain.");
+        Assert.That(cached!.GetValue(graph), Is.EqualTo(2));
+        tree.GetType().GetMethod("Release")!.Invoke(tree, null);
+    }
+
     private static FindContinuingRoute CreateContinuingSearch(Tile[,] map, List<Army> armies, bool ignoreClan)
     {
         var strategy = new DijkstraPathingStrategy();

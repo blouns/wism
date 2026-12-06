@@ -473,6 +473,50 @@ namespace Wism.Client.Pathing
                 this.generation = this.storage.Generation;
                 this.memoizeMovementCost = (admitTile == null || CostNeutralTileAdmission.IsCostNeutral(admitTile)) &&
                     HasBuiltInCosts(armies);
+                this.cacheOpenTileTraversal = HasBuiltInTraversal(Game.CurrentOrNull) && HasBuiltInArmies(armies);
+            }
+
+            // With the built-in traversal rules, entering a tile with no city and no resident armies depends only on
+            // the fixed stack and the terrain info: the standard rule reads the city and terrain flags, hero flight
+            // reads the stack, and the naval rule reads terrain flags and (null) residents without pruning anything.
+            private readonly bool cacheOpenTileTraversal;
+            private const int MaxOpenTerrains = 32;
+            private Wism.Client.Modules.Infos.TerrainInfo[] openTerrains;
+            private bool[] openTerrainResults;
+            private int openTerrainCount;
+
+            private bool CanTraverseTile(Tile tile)
+            {
+                if (!this.cacheOpenTileTraversal || tile.City != null || tile.Armies != null || tile.Terrain == null)
+                    return tile.CanTraverseHere(this.armies, this.ignoreClan);
+
+                var info = tile.Terrain.Info;
+                for (var i = 0; i < this.openTerrainCount; i++)
+                    if (ReferenceEquals(this.openTerrains[i], info)) return this.openTerrainResults[i];
+
+                var result = tile.CanTraverseHere(this.armies, this.ignoreClan);
+                // Terrain infos are shared per kind; a bounded table keeps the scan short even if they are not.
+                if (this.openTerrainCount == MaxOpenTerrains) return result;
+                if (this.openTerrains == null)
+                {
+                    this.openTerrains = new Wism.Client.Modules.Infos.TerrainInfo[MaxOpenTerrains];
+                    this.openTerrainResults = new bool[MaxOpenTerrains];
+                }
+
+                this.openTerrains[this.openTerrainCount] = info;
+                this.openTerrainResults[this.openTerrainCount++] = result;
+                return result;
+            }
+
+            private static bool HasBuiltInTraversal(Game game)
+            {
+                var traversal = game?.TraversalStrategy as CompositeTraversalStrategy;
+                if (traversal == null || traversal.GetType() != typeof(CompositeTraversalStrategy)) return false;
+                var traversals = traversal.Strategies;
+                return traversals != null && traversals.Count == 3 &&
+                    traversals[0]?.GetType() == typeof(StandardTraversalStrategy) &&
+                    traversals[1]?.GetType() == typeof(HeroFlightTraversalStrategy) &&
+                    traversals[2]?.GetType() == typeof(NavalTraversalStrategy);
             }
 
             // Custom callbacks may change costs mid-search. Never memoize those routes.
@@ -626,7 +670,7 @@ namespace Wism.Client.Pathing
                         return null;
                     // Leaving an occupied tile is not entering it: passengers may land
                     // after their carrier leaves. Destinations still require traversal.
-                    if (tile.CanTraverseHere(this.armies, this.ignoreClan) ||
+                    if (this.CanTraverseTile(tile) ||
                         ReferenceEquals(tile, this.armies[0].Tile) ||
                         (this.ignoreClan && !this.targetFree && x == this.target.X && y == this.target.Y))
                     {
