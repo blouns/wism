@@ -81,6 +81,18 @@ namespace Wism.Client.Modules.Profiles
                 wismVersion ?? CurrentWismVersion);
 
             if (report.Selection != null
+                && !string.Equals(NormalizeRootId(report.Selection.ModRootId), NormalizeRootId(savedSelection.ModRootId), StringComparison.OrdinalIgnoreCase))
+            {
+                report.Status = ModKitCompatibilityStatus.ModRootMismatch;
+                report.Add(
+                    ModKitValidationSeverity.Error,
+                    "save-mod-root-mismatch",
+                    $"Saved game was made with mod root '{DescribeRootId(savedSelection.ModRootId)}', but the installed mod root is '{DescribeRootId(report.Selection.ModRootId)}'.",
+                    modRoot);
+                return report;
+            }
+
+            if (report.Selection != null
                 && !string.Equals(report.Selection.ContentFingerprint, savedSelection.ContentFingerprint, StringComparison.OrdinalIgnoreCase))
             {
                 report.Status = ModKitCompatibilityStatus.FingerprintMismatch;
@@ -119,8 +131,19 @@ namespace Wism.Client.Modules.Profiles
                 PackIds = selection.PackIds,
                 PackVersions = selection.Packs.Select(pack => pack.Version ?? string.Empty).ToArray(),
                 World = world,
-                ContentFingerprint = ComputeFingerprint(modRoot, selection, world)
+                ContentFingerprint = ComputeFingerprint(modRoot, selection, world),
+                ModRootId = ModRootManifest.ReadId(modRoot)
             };
+        }
+
+        private static string NormalizeRootId(string id)
+        {
+            return string.IsNullOrWhiteSpace(id) ? string.Empty : id.Trim();
+        }
+
+        private static string DescribeRootId(string id)
+        {
+            return string.IsNullOrWhiteSpace(id) ? "(bundled)" : id.Trim();
         }
 
         private static void ApplyCompatibility(
@@ -237,6 +260,7 @@ namespace Wism.Client.Modules.Profiles
 
         private static IEnumerable<string> BuildFingerprintFiles(string modRoot, ModularGameProfileSelection selection, string world)
         {
+            yield return Path.Combine(modRoot, ModRootManifest.FileName);
             yield return Path.Combine(modRoot, "Clan.json");
             yield return Path.Combine(modRoot, "Army.json");
             yield return Path.Combine(modRoot, "Artifact.json");

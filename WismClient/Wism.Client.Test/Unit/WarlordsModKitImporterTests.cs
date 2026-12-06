@@ -77,8 +77,9 @@ public sealed class WarlordsModKitImporterTests
         {
             "Army.json", "Artifact.json", "Clan.json", "ClanTerrainModifier.json", "Hero.json", "Terrain.json",
             "Worlds/Illuria/City.json", "Worlds/Illuria/Location.json", "Worlds/Illuria/Map.json",
-            "Worlds/Illuria/SiteAnchor.json", "Profiles/warlords-classic/profile.json", "provenance.json"
+            "Worlds/Illuria/SiteAnchor.json", "Profiles/warlords-classic/profile.json", "provenance.json", "modroot.json"
         }));
+        Assert.That(Wism.Client.Modules.Profiles.ModRootManifest.ReadId(output), Is.EqualTo("warlords-classic"));
 
         var clans = JArray.Parse(File.ReadAllText(Path.Combine(output, "Clan.json")));
         Assert.That(clans.Select(c => (string)c["ShortName"]), Is.EqualTo(new[] { "Sirians", "StormGiants", "OrcsOfKor", "Neutral" }));
@@ -92,6 +93,23 @@ public sealed class WarlordsModKitImporterTests
         Assert.That((int)map["MapXUpperBound"], Is.EqualTo(MapWidth));
         Assert.That((int)map["MapYUpperBound"], Is.EqualTo(MapHeight));
         Assert.That(((JArray)map["Tiles"]).Count, Is.EqualTo(MapWidth * MapHeight));
+    }
+
+    [TestCase("../escape")]
+    [TestCase("")]
+    [TestCase("has space")]
+    public void Import_RejectsUnsafeModId(string modId)
+    {
+        var source = this.WriteSource(out var build);
+        var output = Path.Combine(this.root, "out");
+
+        var result = WarlordsModImporter.Import(new WarlordsImportOptions
+        {
+            SourceFolder = source, OutputFolder = output, ModId = modId, Builds = new[] { build }, Adapter = TestAdapter()
+        });
+
+        Assert.That(result.Succeeded, Is.False);
+        Assert.That(Directory.Exists(output), Is.False);
     }
 
     [Test]

@@ -67,6 +67,12 @@ namespace Wism.ModKit.Warlords
                 return result;
             }
 
+            if (!IsValidModId(options.ModId))
+            {
+                result.Errors.Add("Mod id '" + options.ModId + "' is invalid. Use 1-64 ASCII letters, digits, '-', '_' or '.'.");
+                return result;
+            }
+
             WarlordsSource source;
             try
             {
@@ -446,7 +452,21 @@ namespace Wism.ModKit.Warlords
                 ["buildId"] = build.Id,
                 ["sourceFiles"] = sourceFiles,
                 ["redistribution"] = "Generated locally from the player's own Warlords files. Do not redistribute.",
-                ["files"] = provenance
+                ["files"] = provenance,
+                ["sourceMovementProfiles"] = new JArray(source.ReadMovementProfiles().Select(m => new JObject
+                {
+                    ["armyType"] = m.ArmyType,
+                    ["classCosts"] = new JArray(m.ClassCosts)
+                }))
+            };
+
+            var modRoot = new JObject
+            {
+                ["schemaVersion"] = 1,
+                ["id"] = options.ModId,
+                ["version"] = options.ImporterVersion,
+                ["displayName"] = "Warlords (imported from your install)",
+                ["source"] = $"Wism.ModKit.Warlords {options.ImporterVersion}, build {build.Id}"
             };
 
             files["Army.json"] = Json(armyRows);
@@ -461,6 +481,7 @@ namespace Wism.ModKit.Warlords
             files[$"Worlds/{world}/SiteAnchor.json"] = Json(anchorRows);
             files[$"Profiles/{profileId}/profile.json"] = Json(profile);
             files["provenance.json"] = Json(provenanceFile);
+            files["modroot.json"] = Json(modRoot);
 
             result.BuildId = build.Id;
             result.ProfileId = profileId;
@@ -495,6 +516,16 @@ namespace Wism.ModKit.Warlords
             }
 
             return unique;
+        }
+
+        private static bool IsValidModId(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 64 || id == "." || id == "..")
+            {
+                return false;
+            }
+
+            return id.All(c => (c < 128 && char.IsLetterOrDigit(c)) || c == '-' || c == '_' || c == '.');
         }
 
         private static bool InBounds(WarlordsSource source, int x, int y)

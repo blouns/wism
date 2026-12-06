@@ -25,6 +25,7 @@ namespace Wism.Client.Modules.Profiles
                 return report;
             }
 
+            ValidateModRootManifest(report, modRoot);
             var clans = LoadStableIds<ClanInfo>(report, modRoot, "Clan.json", info => info.ShortName);
             var armies = LoadStableIds<ArmyInfo>(report, modRoot, "Army.json", info => info.ShortName);
             var artifacts = LoadStableIds<ArtifactInfo>(report, modRoot, "Artifact.json", info => info.ShortName);
@@ -34,6 +35,31 @@ namespace Wism.Client.Modules.Profiles
             ValidateFeaturePacks(report, modRoot, clans, armies, artifacts);
 
             return report;
+        }
+
+        private static void ValidateModRootManifest(ModKitValidationReport report, string modRoot)
+        {
+            var path = Path.Combine(modRoot, ModRootManifest.FileName);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var manifest = LoadManifest<ModRootManifest>(report, path, "mod-root-manifest-invalid");
+            if (manifest == null)
+            {
+                return;
+            }
+
+            if (!ModRootManifest.IsValidId(manifest.Id))
+            {
+                report.Add(ModKitValidationSeverity.Error, "mod-root-id-invalid", "modroot.json requires an id of 1-64 ASCII letters, digits, '-', '_' or '.'.", path);
+            }
+
+            if (manifest.SchemaVersion != 1)
+            {
+                report.Add(ModKitValidationSeverity.Error, "mod-root-schema-unsupported", $"modroot.json schema version {manifest.SchemaVersion} is not supported.", path);
+            }
         }
 
         private static void ValidateClanPresentation(ModKitValidationReport report, string modRoot)

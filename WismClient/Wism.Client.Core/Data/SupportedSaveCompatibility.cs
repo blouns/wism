@@ -159,7 +159,8 @@ namespace Wism.Client.Data
         {
             return selection != null && selection.SchemaVersion == 1 &&
                 selection.ProfileId == "classic-warlords" && selection.ProfileVersion == "1.0.0" &&
-                selection.World == "Illuria" && (selection.PackIds?.Length ?? 0) == 0 &&
+                selection.World == "Illuria" && string.IsNullOrWhiteSpace(selection.ModRootId) &&
+                (selection.PackIds?.Length ?? 0) == 0 &&
                 (selection.PackVersions?.Length ?? 0) == 0 &&
                 string.Equals(selection.ContentFingerprint, fingerprint, StringComparison.OrdinalIgnoreCase);
         }
@@ -169,6 +170,7 @@ namespace Wism.Client.Data
             if (first == null || second == null) return true;
             return first.SchemaVersion == second.SchemaVersion && first.ProfileId == second.ProfileId &&
                 first.ProfileVersion == second.ProfileVersion && first.World == second.World &&
+                string.Equals(first.ModRootId ?? string.Empty, second.ModRootId ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(first.ContentFingerprint, second.ContentFingerprint, StringComparison.OrdinalIgnoreCase) &&
                 (first.PackIds ?? Array.Empty<string>()).SequenceEqual(second.PackIds ?? Array.Empty<string>()) &&
                 (first.PackVersions ?? Array.Empty<string>()).SequenceEqual(second.PackVersions ?? Array.Empty<string>());

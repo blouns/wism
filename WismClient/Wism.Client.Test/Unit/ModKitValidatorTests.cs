@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Wism.Client.Data;
 using Wism.Client.Data.Entities;
 using Wism.Client.Modules.Profiles;
 
@@ -178,6 +179,74 @@ public sealed class ModKitValidatorTests
         var second = ModKitSelectionService.VerifySelection(modRoot, "classic-warlords", new[] { "pack-flavor" }, "TestWorld");
 
         Assert.That(first.Selection!.ContentFingerprint, Is.Not.EqualTo(second.Selection!.ContentFingerprint));
+    }
+
+    [Test]
+    public void SavedSelection_RefusesADifferentModRoot()
+    {
+        var modRoot = CreateGreenModRoot("{\"schemaVersion\":1,\"id\":\"root-a\"}");
+        var saved = ModKitSelectionService.VerifySelection(modRoot, "classic-warlords", new[] { "pack-flavor" }, "TestWorld").Selection!;
+        Assert.That(saved.ModRootId, Is.EqualTo("root-a"));
+
+        Write(modRoot, ModRootManifest.FileName, "{\"schemaVersion\":1,\"id\":\"root-b\"}");
+        var report = ModKitSelectionService.VerifySavedSelection(modRoot, saved);
+
+        Assert.That(report.Status, Is.EqualTo(ModKitCompatibilityStatus.ModRootMismatch));
+        Assert.That(report.Issues.Select(issue => issue.Code), Does.Contain("save-mod-root-mismatch"));
+    }
+
+    [Test]
+    public void SavedSelection_BundledSaveIsRefusedOnANamedRoot()
+    {
+        var modRoot = CreateGreenModRoot(null);
+        var saved = ModKitSelectionService.VerifySelection(modRoot, "classic-warlords", new[] { "pack-flavor" }, "TestWorld").Selection!;
+        Assert.That(saved.ModRootId, Is.Null);
+
+        Write(modRoot, ModRootManifest.FileName, "{\"schemaVersion\":1,\"id\":\"warlords-classic\"}");
+        var report = ModKitSelectionService.VerifySavedSelection(modRoot, saved);
+
+        Assert.That(report.Status, Is.EqualTo(ModKitCompatibilityStatus.ModRootMismatch));
+    }
+
+    [Test]
+    public void SavedSelection_SameRootAndContentVerifies()
+    {
+        var modRoot = CreateGreenModRoot("{\"schemaVersion\":1,\"id\":\"root-a\"}");
+        var saved = ModKitSelectionService.VerifySelection(modRoot, "classic-warlords", new[] { "pack-flavor" }, "TestWorld").Selection!;
+
+        var report = ModKitSelectionService.VerifySavedSelection(modRoot, saved);
+
+        Assert.That(report.Status, Is.EqualTo(ModKitCompatibilityStatus.Verified), string.Join("; ", report.Issues.Select(i => i.Code)));
+        Assert.That(SupportedSaveCompatibility.SelectionsAgree(saved, report.Selection), Is.True);
+        report.Selection!.ModRootId = "root-b";
+        Assert.That(SupportedSaveCompatibility.SelectionsAgree(saved, report.Selection), Is.False);
+    }
+
+    [TestCase("{\"schemaVersion\":1,\"id\":\"../escape\"}", "mod-root-id-invalid")]
+    [TestCase("{\"schemaVersion\":1}", "mod-root-id-invalid")]
+    [TestCase("{\"schemaVersion\":2,\"id\":\"ok\"}", "mod-root-schema-unsupported")]
+    [TestCase("{not json", "mod-root-manifest-invalid")]
+    public void Validator_RejectsBadModRootManifest(string manifest, string code)
+    {
+        var modRoot = CreateGreenModRoot(manifest);
+
+        var report = ModKitValidator.ValidateModRoot(modRoot);
+
+        Assert.That(report.Issues.Where(i => i.Severity == ModKitValidationSeverity.Error).Select(i => i.Code), Does.Contain(code));
+    }
+
+    private static string CreateGreenModRoot(string modRootJson)
+    {
+        var overlay = ("FeaturePacks/pack-flavor/overlays/mod-overlay.json", "{\"clans\":[{\"shortName\":\"Sirians\",\"displayName\":\"Flavored\"}]}");
+        var extra = modRootJson == null
+            ? new[] { overlay }
+            : new[] { overlay, (ModRootManifest.FileName, modRootJson) };
+        var root = CreateFixtureWithProfile(
+            "pack-flavor",
+            "{\"schemaVersion\":1,\"version\":\"1.0.0\",\"minWismVersion\":\"0.1.0\",\"id\":\"pack-flavor\",\"displayName\":\"Flavor Pack\",\"kind\":\"Flavor\",\"overlay\":\"overlays/mod-overlay.json\"}",
+            "{\"schemaVersion\":1,\"version\":\"1.0.0\",\"minWismVersion\":\"0.1.0\",\"id\":\"classic-warlords\",\"displayName\":\"Classic Warlords\",\"baseWorld\":\"TestWorld\",\"modeId\":\"classic\",\"enabledPacks\":[],\"modRoot\":\"mod\"}",
+            extra);
+        return Path.Combine(root, "WismClient", "Wism.Client.Core", "mod");
     }
 
     private static string CreateFixture(

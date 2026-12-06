@@ -20,5 +20,11 @@ namespace Wism.Client.Data.Entities
         [DataMember] public string World { get; set; }
 
         [DataMember] public string ContentFingerprint { get; set; }
+
+        /// <summary>
+        /// Id from the mod root's <c>modroot.json</c>, or null for a root without one (the bundled base content).
+        /// A save made against one root never loads against a different root, even if the fingerprint matches.
+        /// </summary>
+        [DataMember(EmitDefaultValue = false)] public string ModRootId { get; set; }
     }
 }
