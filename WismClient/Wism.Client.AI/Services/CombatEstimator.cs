@@ -21,7 +21,7 @@ namespace Wism.Client.AI.Services
         private sealed class DefenderSide
         {
             public Army[] Ordered;
-            public int Modifier;
+            public int[] Strengths;
         }
 
         // Scope only command planning; dispose before any command changes the world. A nested call
@@ -82,11 +82,12 @@ namespace Wism.Client.AI.Services
             if (!cache.TryGetValue((targetTile, attackerClan), out var side))
             {
                 MusterOrderedDefenders(targetTile, attackerClan, defenders);
-                side = new DefenderSide
+                side = new DefenderSide { Ordered = defenders.ToArray(), Strengths = new int[defenders.Count] };
+                if (defenders.Count > 0)
                 {
-                    Ordered = defenders.ToArray(),
-                    Modifier = defenders.Count == 0 ? 0 : ForceCombatModifier.Defense(defenders, targetTile)
-                };
+                    FillStrengths(defenders, targetTile, ForceCombatModifier.Defense(defenders, targetTile), side.Strengths);
+                }
+
                 cache.Add((targetTile, attackerClan), side);
             }
 
@@ -98,7 +99,7 @@ namespace Wism.Client.AI.Services
             orderedAttackers.AddRange(attackers);
             orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
             var attackerModifier = ForceCombatModifier.Attack(orderedAttackers, targetTile);
-            return Estimate(orderedAttackers, side.Ordered, targetTile, attackerModifier, side.Modifier);
+            return Estimate(orderedAttackers, side.Strengths, side.Ordered.Length, targetTile, attackerModifier);
         }
 
         private CombatEstimate EstimateAttackUncached(List<Army> attackers, Tile targetTile, List<Army> orderedAttackers,
@@ -147,74 +148,87 @@ namespace Wism.Client.AI.Services
         private static CombatEstimate Estimate(List<Army> orderedAttackers, IReadOnlyList<Army> orderedDefenders,
             Tile targetTile, int attackerModifier, int defenderModifier)
         {
-            var probabilityCache = new double?[orderedAttackers.Count + 1, orderedDefenders.Count + 1];
-            var winProbability = EstimateStackWinProbability(
-                orderedAttackers,
-                orderedDefenders,
-                targetTile,
-                attackerModifier,
-                defenderModifier,
-                0,
-                0,
-                probabilityCache);
+            var defenderCount = orderedDefenders.Count;
+            var defenseStrengths = defenseScratch;
+            if (defenseStrengths == null || defenseStrengths.Length < defenderCount)
+            {
+                defenseStrengths = defenseScratch = new int[Math.Max(16, defenderCount)];
+            }
 
-            return new CombatEstimate(winProbability, orderedAttackers.Count, orderedDefenders.Count);
+            FillStrengths(orderedDefenders, targetTile, defenderModifier, defenseStrengths);
+            return Estimate(orderedAttackers, defenseStrengths, defenderCount, targetTile, attackerModifier);
         }
 
-        private static double EstimateStackWinProbability(
-            IReadOnlyList<Army> attackers,
-            IReadOnlyList<Army> defenders,
-            Tile targetTile,
-            int attackerModifier,
-            int defenderModifier,
-            int attackerIndex,
-            int defenderIndex,
-            double?[,] probabilityCache)
+        private static CombatEstimate Estimate(List<Army> orderedAttackers, int[] defenseStrengths, int defenderCount,
+            Tile targetTile, int attackerModifier)
         {
-            if (defenderIndex >= defenders.Count)
+            var attackerCount = orderedAttackers.Count;
+            var attackStrengths = attackScratch;
+            if (attackStrengths == null || attackStrengths.Length < attackerCount)
             {
-                return 1.0;
+                attackStrengths = attackScratch = new int[Math.Max(16, attackerCount)];
             }
 
-            if (attackerIndex >= attackers.Count)
-            {
-                return 0.0;
-            }
-
-            var cached = probabilityCache[attackerIndex, defenderIndex];
-            if (cached.HasValue)
-            {
-                return cached.Value;
-            }
-
-            var attackStrength = ClampCombatStrength(Math.Max(1, attackers[attackerIndex].Strength +
-                attackers[attackerIndex].GetTerrainCombatModifier(targetTile)) + attackerModifier);
-            var defenseStrength = ClampCombatStrength(Math.Max(1, defenders[defenderIndex].Strength +
-                defenders[defenderIndex].GetTerrainCombatModifier(targetTile)) + defenderModifier);
-            var duelWin = EstimateDuelWinProbability(attackStrength, defenseStrength);
-
-            var estimate = (duelWin * EstimateStackWinProbability(
-                    attackers,
-                    defenders,
-                    targetTile,
-                    attackerModifier,
-                    defenderModifier,
-                    attackerIndex,
-                    defenderIndex + 1,
-                    probabilityCache)) +
-                ((1.0 - duelWin) * EstimateStackWinProbability(
-                    attackers,
-                    defenders,
-                    targetTile,
-                    attackerModifier,
-                    defenderModifier,
-                    attackerIndex + 1,
-                    defenderIndex,
-                    probabilityCache));
-            probabilityCache[attackerIndex, defenderIndex] = estimate;
-            return estimate;
+            FillStrengths(orderedAttackers, targetTile, attackerModifier, attackStrengths);
+            var winProbability = EstimateStackWinProbability(attackStrengths, attackerCount, defenseStrengths, defenderCount);
+            return new CombatEstimate(winProbability, attackerCount, defenderCount);
         }
 
+        // Each army's clamped duel strength depends only on the army, the tile and its side's modifier.
+        private static void FillStrengths(IReadOnlyList<Army> armies, Tile targetTile, int sideModifier, int[] strengths)
+        {
+            for (var i = 0; i < armies.Count; i++)
+            {
+                strengths[i] = ClampCombatStrength(Math.Max(1, armies[i].Strength +
+                    armies[i].GetTerrainCombatModifier(targetTile)) + sideModifier);
+            }
+        }
+
+        // P(a, d) = win(a, d) * P(a, d + 1) + (1 - win(a, d)) * P(a + 1, d), with P(a, D) = 1 and
+        // P(A, d) = 0 for d < D. Every cell is reachable from (0, 0), so filling the table bottom-up
+        // evaluates exactly the expressions the memoized recursion did, with identical operands.
+        private static double EstimateStackWinProbability(int[] attackStrengths, int attackerCount,
+            int[] defenseStrengths, int defenderCount)
+        {
+            if (defenderCount == 0) return 1.0;
+            if (attackerCount == 0) return 0.0;
+
+            var row = rowScratch;
+            if (row == null || row.Length < defenderCount + 1)
+            {
+                row = rowScratch = new double[Math.Max(16, defenderCount + 1)];
+            }
+
+            for (var d = 0; d < defenderCount; d++) row[d] = 0.0;
+            row[defenderCount] = 1.0;
+            for (var a = attackerCount - 1; a >= 0; a--)
+            {
+                var attackStrength = attackStrengths[a];
+                for (var d = defenderCount - 1; d >= 0; d--)
+                {
+                    var duelWin = DuelWinTable[(attackStrength * (Army.MaxStrength + 1)) + defenseStrengths[d]];
+                    row[d] = (duelWin * row[d + 1]) + ((1.0 - duelWin) * row[d]);
+                }
+            }
+
+            return row[0];
+        }
+
+        [ThreadStatic] private static int[] attackScratch;
+        [ThreadStatic] private static int[] defenseScratch;
+        [ThreadStatic] private static double[] rowScratch;
+
+        // Duel strengths are clamped to [0, MaxStrength], so every duel probability is precomputed.
+        private static readonly double[] DuelWinTable = BuildDuelWinTable();
+
+        private static double[] BuildDuelWinTable()
+        {
+            var table = new double[(Army.MaxStrength + 1) * (Army.MaxStrength + 1)];
+            for (var a = 0; a <= Army.MaxStrength; a++)
+                for (var d = 0; d <= Army.MaxStrength; d++)
+                    table[(a * (Army.MaxStrength + 1)) + d] = EstimateDuelWinProbability(a, d);
+            return table;
+        }
         public static double EstimateDuelWinProbability(int attackStrength, int defenseStrength)
         {
             attackStrength = ClampCombatStrength(attackStrength);
