@@ -1,49 +1,19 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "product": "WISM",
   "version": "0.9.0-beta.1",
   "channel": "release-candidate",
-  "manifestScope": "Windows package build identity; the release tag may additionally include documentation and Companion-only dependency reconciliation without changing this package.",
-  "repository": "https://github.com/blouns/wism",
-  "sourceCommit": "27221c277a6baa6a328cf503004b2157d785c9ea",
-  "sourceTree": "6b05405eceac5bbe5e4f02dbd287f93d7fbfca90",
+  "manifestScope": "Source index. The build manifest and checksums are generated from the qualified package and published as GitHub release assets.",
+  "releaseUrl": "https://github.com/blouns/wism/releases/tag/v0.9.0-beta.1",
   "platform": "Windows",
   "unityVersion": "6000.6.0f1",
-  "package": {
-    "name": "WISM-Player21-private-beta.zip",
-    "bytes": 43557582,
-    "sha256": "92b7d4a65b0481e261f85b3e4ff7992a1bfe0dfeeeca92e41e364de869096d77",
-    "fileCount": 227,
-    "bundledSavedGames": 0
+  "buildManifestAsset": "WISM-0.9.0-beta.1-manifest.json",
+  "checksumAsset": "SHA256SUMS.txt",
+  "requirements": {
+    "bundledSavedGames": 0,
+    "preserveExistingUserSaves": true,
+    "exactBuildSourceAndRuntimeHashes": true
   },
-  "qualification": {
-    "scope": "Previously qualified gameplay baseline plus targeted art-only successor checks; not a fresh full-suite or smoke run on this exact final tree.",
-    "baseline": {
-      "corePassed": 1174,
-      "coreTotal": 1174,
-      "nativePassed": 603,
-      "nativeExecutions": 603,
-      "nativeDistinctTests": 568,
-      "packagedSmokeSeconds": 600,
-      "smokeAppliesToThisExactPackage": false
-    },
-    "artHotfix": {
-      "corePassed": 27,
-      "coreTotal": 27,
-      "editModePassed": 3,
-      "editModeTotal": 3,
-      "playModePassed": 1,
-      "playModeTotal": 1,
-      "editorVisualCheck": "DruidsTemple at Illuria (29,24) displays the Tomb prefab and tomb sprite; Ruins semantics unchanged.",
-      "windowsBuild": "passed",
-      "zipVerification": "passed"
-    }
-  },
-  "knownLimitations": [
-    "Long AI planning pauses remain; performance was accepted for Beta, not declared solved.",
-    "Endgame presentation needs additional polish.",
-    "Large army illustrations in production detail views and tower placement remain deferred.",
-    "Existing user-profile saves are preserved; the download contains no saved games.",
-    "Asset redistribution provenance remains unresolved under the repository's current policy."
-  ]
+  "supersededPackage": "WISM-Player21-private-beta.zip",
+  "assetLicenseStatement": "Asset redistribution provenance is unresolved; no new ownership or asset license is asserted."
 }
