@@ -290,17 +290,36 @@ namespace Wism.Client.Modules
         public static int FindClanTerrainModifier(string clanName, string terrainName)
         {
             var infos = clanTerrainMappingInfos ?? LoadClanTerrainMappingInfos(ModPath);
+            // Per-thread memo, rebuilt whenever the loaded mapping list instance changes.
+            if (!ReferenceEquals(clanTerrainModifierCacheSource, infos) || clanTerrainModifierCache == null)
+            {
+                clanTerrainModifierCache = new Dictionary<(string, string), int>();
+                clanTerrainModifierCacheSource = infos;
+            }
+
+            var key = (clanName, terrainName);
+            if (clanTerrainModifierCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            var modifier = 0;
             for (var i = 0; i < infos.Count; i++)
             {
                 var info = infos[i];
                 if (info.ClanName == clanName && info.TerrainName == terrainName)
                 {
-                    return info.Modifier;
+                    modifier = info.Modifier;
+                    break;
                 }
             }
 
-            return 0;
+            clanTerrainModifierCache[key] = modifier;
+            return modifier;
         }
+
+        [System.ThreadStatic] private static Dictionary<(string, string), int> clanTerrainModifierCache;
+        [System.ThreadStatic] private static IList<ClanTerrainModifierInfo> clanTerrainModifierCacheSource;
 
         public static IList<Army> LoadArmies(string path)
         {

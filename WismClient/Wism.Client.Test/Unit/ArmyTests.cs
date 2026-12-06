@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using Wism.Client.Comparers;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
+using Wism.Client.Core.Armies.WarStrategies.CombatModifiers;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Test.Common;
@@ -49,6 +50,45 @@ public class ArmyTests
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.That(sum, Is.EqualTo(200 * expected));
         Assert.That(allocated, Is.EqualTo(0), "battle-order sorting calls these per comparison");
+    }
+
+    [Test]
+    public void ForceCombatModifiers_ListForceMatchesPerArmySumWithoutAllocating()
+    {
+        var player1 = Game.Current.Players[0];
+        var tile = World.Current.Map[2, 2];
+        player1.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), tile);
+        player1.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), tile);
+        player1.ConscriptArmy(ModFactory.FindArmyInfo("HeavyInfantry"), tile);
+        var force = new List<Army>(tile.Armies);
+        var target = World.Current.Map[3, 3];
+
+        // Contract: per-army modifiers net of clan terrain affinity, plus the affinity once for the force.
+        var expectedAttack = force[0].Clan.GetTerrainModifier(target);
+        var expectedDefense = expectedAttack;
+        foreach (var army in force)
+        {
+            expectedAttack += army.GetAttackModifier(target) - army.Clan.GetTerrainModifier(target);
+            expectedDefense += army.GetDefenseModifier() - army.Clan.GetTerrainModifier(army.Tile);
+        }
+
+        var attack = ForceCombatModifier.Attack(force, target);
+        var defense = ForceCombatModifier.Defense(force, target);
+        Assert.That(attack, Is.EqualTo(expectedAttack));
+        Assert.That(defense, Is.EqualTo(expectedDefense));
+        Assert.That(ForceCombatModifier.Attack(new List<Army>(), target), Is.EqualTo(0));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            sum += ForceCombatModifier.Attack(force, target) +
+                   ForceCombatModifier.Defense(force, target);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(sum, Is.EqualTo(100 * (attack + defense)));
+        Assert.That(allocated, Is.EqualTo(0), "combat estimates evaluate these per candidate target");
     }
 
     [Test]

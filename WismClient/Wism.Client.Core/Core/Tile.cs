@@ -455,22 +455,35 @@ namespace Wism.Client.Core
         /// <returns>Cities to defend current tile</returns>
         public List<Army> MusterArmy()
         {
-            var allArmies = new List<Army>();
+            List<Army> allArmies;
 
             if (this.HasCity())
             {
                 // Muster troops from across the city!
                 var tiles = this.City.GetTiles();
+                var count = 0;
                 for (var i = 0; i < tiles.Length; i++)
                 {
                     if (tiles[i].HasArmies())
                     {
-                        allArmies.AddRange(tiles[i].Armies);
+                        count += tiles[i].Armies.Count;
+                    }
+                }
+
+                allArmies = new List<Army>(count);
+                for (var i = 0; i < tiles.Length; i++)
+                {
+                    // Already pruned above: null or non-empty.
+                    var armies = tiles[i].Armies;
+                    if (armies != null)
+                    {
+                        allArmies.AddRange(armies);
                     }
                 }
             }
             else
             {
+                allArmies = new List<Army>();
                 if (this.HasArmies())
                 {
                     allArmies.AddRange(this.Armies);

@@ -41,7 +41,9 @@ namespace Wism.Client.Pathing
             fastestRoute = new List<Tile>();
             distance = int.MaxValue;
 
-            var queue = new PathNodeQueue();
+            var queue = PathNodeQueue.Rent();
+            try
+            {
             var neighbors = new NeighborBuffer();
 
             var graph = new LazyGraph(map, armiesToMove, target, ignoreClan, admitTile);
@@ -81,15 +83,7 @@ namespace Wism.Client.Pathing
                     {
                         // Construct the shortest path and record total distance
                         var totalDistance = currentNode.Distance;
-                        var path = new List<Tile>();
-                        PathNode step = currentNode;
-                        while (step != null)
-                        {
-                            path.Add(step.Value);
-                            step = step.Previous;
-                        }
-
-                        path.Reverse();
+                        var path = BuildRoute(currentNode);
 
                         // Return values
                         fastestRoute = path;
@@ -105,6 +99,30 @@ namespace Wism.Client.Pathing
                 }
             }
             }
+            finally
+            {
+                PathNodeQueue.Return(queue);
+            }
+            }
+        }
+
+        // Same tiles and order as appending Previous links then List.Reverse, without regrowth.
+        private static List<Tile> BuildRoute(PathNode end)
+        {
+            var length = 0;
+            for (var step = end; step != null; step = step.Previous)
+            {
+                length++;
+            }
+
+            var path = new List<Tile>(length);
+            for (var step = end; step != null; step = step.Previous)
+            {
+                path.Add(step.Value);
+            }
+
+            path.Reverse();
+            return path;
         }
 
         /// <summary>
@@ -222,16 +240,7 @@ namespace Wism.Client.Pathing
 
                     if (settled != null && (settled.Previous != null || settled.Value == this.armies[0].Tile))
                     {
-                        var path = new List<Tile>();
-                        PathNode step = settled;
-                        while (step != null)
-                        {
-                            path.Add(step.Value);
-                            step = step.Previous;
-                        }
-
-                        path.Reverse();
-                        fastestRoute = path;
+                        fastestRoute = BuildRoute(settled);
                         distance = settled.Distance;
                     }
 
@@ -545,9 +554,30 @@ namespace Wism.Client.Pathing
 
         private sealed class PathNodeQueue
         {
+            private const int MaxRetainedCapacity = 1 << 16;
+
+            [ThreadStatic] private static PathNodeQueue spare;
+
             private readonly List<PathNodeQueueEntry> entries = new List<PathNodeQueueEntry>();
 
             public int Count => this.entries.Count;
+
+            // Reuses one per-thread buffer for standalone searches; nested searches get a fresh queue.
+            public static PathNodeQueue Rent()
+            {
+                var queue = spare ?? new PathNodeQueue();
+                spare = null;
+                return queue;
+            }
+
+            public static void Return(PathNodeQueue queue)
+            {
+                queue.entries.Clear();
+                if (queue.entries.Capacity <= MaxRetainedCapacity)
+                {
+                    spare = queue;
+                }
+            }
 
             public void Enqueue(PathNode node, float distance)
             {

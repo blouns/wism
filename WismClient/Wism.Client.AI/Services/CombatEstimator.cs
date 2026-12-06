@@ -18,9 +18,18 @@ namespace Wism.Client.AI.Services
             }
 
             var attackerClan = attackers[0].Clan;
-            var defenders = targetTile.MusterArmy()
-                .Where(army => army.Clan != attackerClan)
-                .ToList();
+            // MusterArmy returns a fresh list; filter it in place, preserving order.
+            var defenders = targetTile.MusterArmy();
+            var kept = 0;
+            for (var i = 0; i < defenders.Count; i++)
+            {
+                if (defenders[i].Clan != attackerClan)
+                {
+                    defenders[kept++] = defenders[i];
+                }
+            }
+
+            defenders.RemoveRange(kept, defenders.Count - kept);
 
             if (defenders.Count == 0)
             {
@@ -28,8 +37,8 @@ namespace Wism.Client.AI.Services
                 return new CombatEstimate(emptyEnemyCity ? 1.0 : 0.0, attackers.Count, 0);
             }
 
-            var orderedAttackers = attackers.ToList();
-            var orderedDefenders = defenders.ToList();
+            var orderedAttackers = new List<Army>(attackers);
+            var orderedDefenders = defenders;
             orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
             orderedDefenders.Sort(new ByArmyBattleOrder(targetTile));
 
