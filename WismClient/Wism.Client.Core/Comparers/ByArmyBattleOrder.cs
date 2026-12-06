@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+using System;
+using System.Collections.Generic;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
 
@@ -54,8 +55,8 @@ namespace Wism.Client.Comparers
             if (compare == 0)
             {
                 // Differentiate on modified battlefield strength
-                var modifiedStrengthX = x.GetAttackModifier(this.battlefieldTile) + x.Strength + x.GetTerrainCombatModifier(this.battlefieldTile);
-                var modifiedStrengthY = y.GetAttackModifier(this.battlefieldTile) + y.Strength + y.GetTerrainCombatModifier(this.battlefieldTile);
+                var modifiedStrengthX = this.GetModifiedStrength(x);
+                var modifiedStrengthY = this.GetModifiedStrength(y);
 
                 // Stack in reverse order of strength
                 compare = modifiedStrengthX.CompareTo(modifiedStrengthY);
@@ -74,6 +75,50 @@ namespace Wism.Client.Comparers
             }
 
             return compare;
+        }
+
+        // A sort does not change the board, so each army's strength is computed once per comparer
+        // instead of on every comparison. The per-thread buffer belongs to the last comparer that
+        // used it; switching owner discards entries, so a value never crosses comparers or tiles.
+        private const int MaxCachedStrengths = 32;
+        [ThreadStatic] private static Army[] cachedArmies;
+        [ThreadStatic] private static int[] cachedStrengths;
+        [ThreadStatic] private static int cachedCount;
+        [ThreadStatic] private static ByArmyBattleOrder cacheOwner;
+
+        private int GetModifiedStrength(Army army)
+        {
+            if (!ReferenceEquals(cacheOwner, this))
+            {
+                if (cachedArmies == null)
+                {
+                    cachedArmies = new Army[MaxCachedStrengths];
+                    cachedStrengths = new int[MaxCachedStrengths];
+                }
+                else
+                {
+                    Array.Clear(cachedArmies, 0, cachedCount);
+                }
+
+                cachedCount = 0;
+                cacheOwner = this;
+            }
+
+            var armies = cachedArmies;
+            for (var i = 0; i < cachedCount; i++)
+            {
+                if (ReferenceEquals(armies[i], army)) return cachedStrengths[i];
+            }
+
+            var strength = army.GetAttackModifier(this.battlefieldTile) + army.Strength + army.GetTerrainCombatModifier(this.battlefieldTile);
+            if (cachedCount < MaxCachedStrengths)
+            {
+                armies[cachedCount] = army;
+                cachedStrengths[cachedCount] = strength;
+                cachedCount++;
+            }
+
+            return strength;
         }
     }
 }

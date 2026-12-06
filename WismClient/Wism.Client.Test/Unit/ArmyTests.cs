@@ -1,4 +1,4 @@
-﻿using NUnit.Framework;
+using NUnit.Framework;
 using System;
 using System.Collections.Generic;
 using Wism.Client.Comparers;
@@ -7,6 +7,7 @@ using Wism.Client.Core;
 using Wism.Client.Core.Armies.WarStrategies.CombatModifiers;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
+using Wism.Client.Modules.Infos;
 using Wism.Client.Test.Common;
 
 namespace Wism.Client.Test.Unit;
@@ -257,6 +258,57 @@ public class ArmyTests
         tile.Armies.Sort(new ByArmyBattleOrder(tile));
         Assert.That(tile.Armies[0].ShortName, Is.EqualTo("Hero"));
         Assert.That(tile.Armies[1].ShortName, Is.EqualTo("Hero"));
+    }
+
+    [Test]
+    public void StackBattleOrder_InterleavedComparersKeepTheirOwnBattlefieldStrength()
+    {
+        var player1 = Game.Current.Players[0];
+        var home = World.Current.Map[2, 2];
+        foreach (var unit in new[] { "ElvenArchers", "LightInfantry", "DwarvenLegion", "GiantWarriors", "HeavyInfantry", "Cavalry", "ElvenArchers" })
+        {
+            player1.ConscriptArmy(ArmyInfo.GetArmyInfo(unit), home);
+        }
+
+        var forest = World.Current.Map[2, 3];
+        forest.Terrain = MapBuilder.TerrainKinds["Forest"];
+        var hill = World.Current.Map[2, 4];
+        hill.Terrain = MapBuilder.TerrainKinds["Hill"];
+        var armies = new List<Army>(home.Armies);
+
+        // Same category throughout, so the order is strength on the battlefield, then moves, then id.
+        int Reference(Army x, Army y, Tile at)
+        {
+            var sx = x.GetAttackModifier(at) + x.Strength + x.GetTerrainCombatModifier(at);
+            var sy = y.GetAttackModifier(at) + y.Strength + y.GetTerrainCombatModifier(at);
+            var c = sx.CompareTo(sy);
+            if (c == 0) c = x.MovesRemaining.CompareTo(y.MovesRemaining);
+            return c == 0 ? x.Id.CompareTo(y.Id) : c;
+        }
+
+        var inForest = new ByArmyBattleOrder(forest);
+        var onHill = new ByArmyBattleOrder(hill);
+        var ordersDiffer = false;
+        foreach (var x in armies)
+        {
+            foreach (var y in armies)
+            {
+                Assert.That(Math.Sign(inForest.Compare(x, y)), Is.EqualTo(Math.Sign(Reference(x, y, forest))), $"forest {x.ShortName}/{y.ShortName}");
+                Assert.That(Math.Sign(onHill.Compare(x, y)), Is.EqualTo(Math.Sign(Reference(x, y, hill))), $"hill {x.ShortName}/{y.ShortName}");
+                ordersDiffer |= Math.Sign(Reference(x, y, forest)) != Math.Sign(Reference(x, y, hill));
+            }
+        }
+
+        Assert.That(ordersDiffer, Is.True, "terrains must order this stack differently");
+
+        foreach (var at in new[] { forest, hill, forest })
+        {
+            var actual = new List<Army>(armies);
+            actual.Sort(new ByArmyBattleOrder(at));
+            var expected = new List<Army>(armies);
+            expected.Sort((x, y) => Reference(x, y, at));
+            Assert.That(actual, Is.EqualTo(expected), at.Terrain.ShortName);
+        }
     }
 
     [Test]

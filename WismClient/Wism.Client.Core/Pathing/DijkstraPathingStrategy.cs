@@ -369,14 +369,15 @@ namespace Wism.Client.Pathing
             private const int MaxSpares = 32;
             [ThreadStatic] private static List<GraphStorage> spares;
 
-            public readonly PathNode[] Nodes;
+            // Sealed element type: storing a node needs no covariant array-store type walk.
+            public readonly IndexedPathNode[] Nodes;
             public readonly IndexedPathNode[] Objects;
             public readonly int[] Evaluated;
             public int Generation;
 
             private GraphStorage(int length)
             {
-                this.Nodes = new PathNode[length];
+                this.Nodes = new IndexedPathNode[length];
                 this.Objects = new IndexedPathNode[length];
                 this.Evaluated = new int[length];
             }
@@ -421,12 +422,12 @@ namespace Wism.Client.Pathing
         // Replaces per-node Neighbors lists; null entries are skipped exactly as AddNeighbor did.
         private sealed class NeighborBuffer
         {
-            private readonly PathNode[] items = new PathNode[8];
+            private readonly IndexedPathNode[] items = new IndexedPathNode[8];
             public int Count { get; private set; }
-            public PathNode this[int index] => this.items[index];
+            public IndexedPathNode this[int index] => this.items[index];
             public void Clear() => this.Count = 0;
 
-            public void Add(PathNode neighbor)
+            public void Add(IndexedPathNode neighbor)
             {
                 if (neighbor != null)
                 {
@@ -443,7 +444,7 @@ namespace Wism.Client.Pathing
             private readonly bool ignoreClan;
             private readonly Predicate<Tile> admitTile;
             // Flattened x-major (index = x * height + y); multi-dimensional indexing is measurably slower here.
-            private readonly PathNode[] nodes;
+            private readonly IndexedPathNode[] nodes;
             private readonly IndexedPathNode[] objects;
             private readonly int[] evaluated;
             private readonly int generation;
@@ -648,7 +649,7 @@ namespace Wism.Client.Pathing
                 return this.nodes[x * this.height + y];
             }
 
-            public PathNode this[int x, int y]
+            public IndexedPathNode this[int x, int y]
             {
                 get
                 {
