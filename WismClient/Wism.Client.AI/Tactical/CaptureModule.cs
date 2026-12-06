@@ -632,9 +632,10 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return new List<Army>();
         }
 
+        var cityTiles = city.GetTiles();
         return armies
             .Where(army => army.Player == player && army.Tile == origin)
-            .Where(army => city.GetTiles().Any(tile =>
+            .Where(army => cityTiles.Any(tile =>
                 tile != null &&
                 origin.IsNeighbor(tile) &&
                 tile.HasRoom(1) &&

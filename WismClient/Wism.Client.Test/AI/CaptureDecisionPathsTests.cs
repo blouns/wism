@@ -7,6 +7,7 @@ using Wism.Client.AI.Framework;
 using Wism.Client.Core;
 using Wism.Client.Diagnostics;
 using Wism.Client.MapObjects;
+using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
 using Wism.Client.Pathing;
 using Wism.Client.Test.Common;
@@ -46,13 +47,42 @@ namespace Wism.Client.Test.AI
         [TearDown]
         public void TearDown() { PerformanceProbe.Current = previous; }
 
-        private static IPathingStrategy Create(Action release = null)
+        private static IPathingStrategy Create(Action release = null, IPathingStrategy inner = null)
         {
             var type = typeof(AiController).Assembly.GetType("Wism.Client.AI.Services.CaptureDecisionPaths");
             Assert.That(type, Is.Not.Null, "Requires the candidate; no baseline gameplay-failure claim");
             return (IPathingStrategy)Activator.CreateInstance(type,
                 BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new object[] { new DijkstraPathingStrategy(), release }, null);
+                new object[] { inner ?? new DijkstraPathingStrategy(), release }, null);
+        }
+
+        [Test]
+        public void AStarWrapperSharesSourceSearchWithExactRoutes()
+        {
+            // Shipped checkpoints configure AStarPathingStrategy; it must get the same continued search.
+            var targets = new[] { map[7, 4], map[6, 4], map[0, 0], map[map.GetLength(0) - 1, map.GetLength(1) - 1] };
+            var expected = new List<(IList<Tile> Route, float Cost)>();
+            foreach (var each in targets)
+            {
+                new AStarPathingStrategy().FindShortestRoute(map, armies, each, out var route, out var cost, true);
+                expected.Add((route, cost));
+            }
+            var independentExpansions = probe.ExpandedNodes;
+            probe.ResetPaths();
+
+            var cache = Create(inner: new AStarPathingStrategy());
+            using ((IDisposable)cache)
+            {
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    cache.FindShortestRoute(map, armies, targets[i], out var actual, out var actualCost, true);
+                    Assert.That(actual, Is.EqualTo(expected[i].Route), $"Route {i}");
+                    Assert.That(actualCost, Is.EqualTo(expected[i].Cost), $"Cost {i}");
+                }
+            }
+
+            TestContext.Out.WriteLine($"AStar independent expansions={independentExpansions}; cached={probe.ExpandedNodes}");
+            Assert.That(probe.ExpandedNodes, Is.LessThan(independentExpansions));
         }
 
         [Test]
@@ -99,6 +129,85 @@ namespace Wism.Client.Test.AI
                     out var expected, out var expectedCost, ignore);
                 Assert.That(actual, Is.EqualTo(expected));
                 Assert.That(actualCost, Is.EqualTo(expectedCost));
+            }
+        }
+
+        [Test]
+        public void SameStackDifferentTargetsMatchIndependentRoutesWithFewerExpansions()
+        {
+            var targets = new[] { map[7, 4], map[6, 4], map[0, 0], map[map.GetLength(0) - 1, map.GetLength(1) - 1], map[0, map.GetLength(1) - 1] };
+            var expected = new List<(IList<Tile> Route, float Cost)>();
+            foreach (var each in targets)
+            {
+                new DijkstraPathingStrategy().FindShortestRoute(map, armies, each, out var route, out var cost, true);
+                expected.Add((route, cost));
+            }
+            var independentExpansions = probe.ExpandedNodes;
+            probe.ResetPaths();
+
+            var cache = Create();
+            long cachedExpansions;
+            using ((IDisposable)cache)
+            {
+                var callerList = new List<Army>(armies);
+                for (var i = 0; i < targets.Length - 1; i++)
+                {
+                    cache.FindShortestRoute(map, callerList, targets[i], out var actual, out var actualCost, true);
+                    Assert.That(actual, Is.EqualTo(expected[i].Route), $"Route {i}");
+                    Assert.That(actualCost, Is.EqualTo(expected[i].Cost), $"Cost {i}");
+                }
+                // The caller reusing its list must not alter a retained search.
+                callerList.RemoveAt(1);
+                cache.FindShortestRoute(map, armies, targets.Last(), out var late, out var lateCost, true);
+                Assert.That(late, Is.EqualTo(expected.Last().Route));
+                Assert.That(lateCost, Is.EqualTo(expected.Last().Cost));
+                cachedExpansions = probe.ExpandedNodes;
+            }
+
+            TestContext.Out.WriteLine($"Independent expansions={independentExpansions}; cached expansions={cachedExpansions}");
+            Assert.That(cachedExpansions, Is.LessThan(independentExpansions));
+        }
+
+        [Test]
+        public void FallbackTargetsDoNotEvictAReusableSearch()
+        {
+            var openMap = new Tile[12, 8];
+            var grass = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            for (var x = 0; x < openMap.GetLength(0); x++)
+                for (var y = 0; y < openMap.GetLength(1); y++)
+                    openMap[x, y] = new Tile { X = x, Y = y, Terrain = grass };
+            World.CreateWorld(openMap);
+            var player = Game.Current.GetCurrentPlayer();
+            var stack = new List<Army>
+            {
+                player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), openMap[2, 2])
+            };
+            var near = openMap[3, 2];
+            var far = openMap[9, 2];
+            new DijkstraPathingStrategy().FindShortestRoute(openMap, stack, near,
+                out var expected, out var expectedCost, true);
+            Assert.That(expected, Is.Not.Empty);
+
+            var water = new Tile { X = 10, Y = 2, Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water")) };
+            Assert.That(water.CanTraverseHere(stack, true), Is.False);
+            var cache = Create();
+            using ((IDisposable)cache)
+            {
+                cache.FindShortestRoute(openMap, stack, far, out var farRoute, out _, true);
+                Assert.That(farRoute, Is.Not.Empty);
+                for (var i = 0; i < 8; i++)
+                {
+                    var fallbackMap = (Tile[,])openMap.Clone();
+                    fallbackMap[water.X, water.Y] = water;
+                    cache.FindShortestRoute(fallbackMap, stack, water, out _, out _, true);
+                }
+
+                probe.ResetPaths();
+                cache.FindShortestRoute(openMap, stack, near, out var actual, out var actualCost, true);
+                Assert.That(actual, Is.EqualTo(expected));
+                Assert.That(actualCost, Is.EqualTo(expectedCost));
+                Assert.That(probe.PathQueries, Is.EqualTo(1));
+                Assert.That(probe.ExpandedNodes, Is.Zero, "Fallback-only searches must not evict settled work");
             }
         }
 

@@ -43,6 +43,7 @@ namespace Wism.Client.Pathing
 
             var queue = new PathNodeQueue();
             var visited = new HashSet<PathNode>();
+            var neighbors = new NeighborBuffer();
 
             var graph = new LazyGraph(map, armiesToMove, target, ignoreClan, admitTile);
 
@@ -82,11 +83,14 @@ namespace Wism.Client.Pathing
                         // Construct the shortest path and record total distance
                         var totalDistance = currentNode.Distance;
                         var path = new List<Tile>();
-                        while (currentNode != null)
+                        PathNode step = currentNode;
+                        while (step != null)
                         {
-                            path.Insert(0, currentNode.Value);
-                            currentNode = currentNode.Previous;
+                            path.Add(step.Value);
+                            step = step.Previous;
                         }
+
+                        path.Reverse();
 
                         // Return values
                         fastestRoute = path;
@@ -95,12 +99,181 @@ namespace Wism.Client.Pathing
                     }
                 }
 
-                PrepareNeighbors(graph, currentNode);
-                foreach (var neighbor in currentNode.Neighbors)
+                PrepareNeighbors(graph, currentNode, neighbors);
+                for (var i = 0; i < neighbors.Count; i++)
                 {
-                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbor, armiesToMove, graph);
+                    UpdateNeighborIfShorter(queue, visited, currentNode, neighbors[i], armiesToMove, graph);
                 }
             }
+            }
+        }
+
+        /// <summary>
+        /// Creates a resumable single-source search for one planning window. Returns null when inputs would
+        /// make <see cref="FindShortestRoute(Tile[,], List{Army}, Tile, out IList{Tile}, out float, bool)"/> throw.
+        /// The caller must not mutate the world or the army list while the tree is in use.
+        /// </summary>
+        public SourceTree CreateSourceTree(Tile[,] map, List<Army> armiesToMove, bool ignoreClan)
+        {
+            if (map == null || armiesToMove == null || armiesToMove.Count == 0 ||
+                map.GetLength(0) == 1 || map.GetLength(1) == 1)
+            {
+                return null;
+            }
+
+            foreach (var army in armiesToMove)
+            {
+                if (army == null) return null;
+            }
+
+            return new SourceTree(map, armiesToMove, ignoreClan);
+        }
+
+        /// <summary>
+        /// Continues one Dijkstra process across targets. The graph never depends on the target, so every
+        /// answer equals an independent <see cref="FindShortestRoute(Tile[,], List{Army}, Tile, out IList{Tile}, out float, bool)"/>
+        /// call: that call performs the same pops in the same order and only stops earlier.
+        /// </summary>
+        public sealed class SourceTree
+        {
+            private readonly Tile[,] map;
+            private readonly List<Army> armies;
+            private readonly bool ignoreClan;
+            private LazyGraph graph;
+            private readonly PathNodeQueue queue = new PathNodeQueue();
+            private readonly HashSet<PathNode> visited = new HashSet<PathNode>();
+            private readonly NeighborBuffer neighbors = new NeighborBuffer();
+            private PathNode pendingExpansion;
+            private bool started;
+
+            internal SourceTree(Tile[,] map, List<Army> armies, bool ignoreClan)
+            {
+                this.map = map;
+                this.armies = armies;
+                this.ignoreClan = ignoreClan;
+            }
+
+            /// <summary>
+            /// Returns false when the target needs the independent search's target-only node rule; the caller
+            /// must then use <see cref="FindShortestRoute(Tile[,], List{Army}, Tile, out IList{Tile}, out float, bool)"/>.
+            /// </summary>
+            public bool TryFindRoute(Tile target, out IList<Tile> fastestRoute, out float distance)
+            {
+                fastestRoute = null;
+                distance = int.MaxValue;
+                if (target == null || !this.IsTargetIndependent(target))
+                {
+                    return false;
+                }
+
+                var diagnostics = Wism.Client.Diagnostics.PerformanceProbe.Current;
+                diagnostics?.PathStarted(this.map.Length);
+                using (Wism.Client.Diagnostics.PerformanceProbe.Measure("pathfinding"))
+                {
+                    fastestRoute = new List<Tile>();
+                    if (!this.started)
+                    {
+                        this.started = true;
+                        var sourceX = this.armies[0].X;
+                        var sourceY = this.armies[0].Y;
+                        if (sourceX < 0 || sourceY < 0 || sourceX >= this.map.GetLength(0) || sourceY >= this.map.GetLength(1))
+                        {
+                            return true;
+                        }
+
+                        this.graph = new LazyGraph(this.map, this.armies, null, this.ignoreClan, null, targetFree: true);
+                        var source = this.graph[sourceX, sourceY];
+                        if (source == null)
+                        {
+                            return true;
+                        }
+
+                        source.Distance = 0.0f;
+                        this.queue.Enqueue(source, source.Distance);
+                    }
+
+                    var settled = this.FindSettled(target);
+                    if (settled == null && this.pendingExpansion != null)
+                    {
+                        this.ExpandNeighbors(this.pendingExpansion);
+                        this.pendingExpansion = null;
+                    }
+
+                    while (settled == null && this.queue.Count > 0)
+                    {
+                        var currentEntry = this.queue.Dequeue();
+                        var currentNode = currentEntry.Node;
+                        if (this.visited.Contains(currentNode) || currentEntry.Distance > currentNode.Distance)
+                        {
+                            continue;
+                        }
+
+                        this.visited.Add(currentNode);
+                        diagnostics?.PathExpanded();
+                        if (currentNode.Value == target &&
+                            (currentNode.Previous != null || currentNode.Value == this.armies[0].Tile))
+                        {
+                            settled = currentNode;
+                            // Match the standalone early exit; relax this node only when a later query needs it.
+                            this.pendingExpansion = currentNode;
+                            break;
+                        }
+
+                        this.ExpandNeighbors(currentNode);
+                    }
+
+                    if (settled != null && (settled.Previous != null || settled.Value == this.armies[0].Tile))
+                    {
+                        var path = new List<Tile>();
+                        PathNode step = settled;
+                        while (step != null)
+                        {
+                            path.Add(step.Value);
+                            step = step.Previous;
+                        }
+
+                        path.Reverse();
+                        fastestRoute = path;
+                        distance = settled.Distance;
+                    }
+
+                    return true;
+                }
+            }
+
+            private void ExpandNeighbors(PathNode currentNode)
+            {
+                PrepareNeighbors(this.graph, currentNode, this.neighbors);
+                for (var i = 0; i < this.neighbors.Count; i++)
+                {
+                    UpdateNeighborIfShorter(this.queue, this.visited, currentNode, this.neighbors[i], this.armies, this.graph);
+                }
+            }
+
+            // The independent search adds a node for an untraversable target when ignoring clans.
+            // Only targets for which that rule cannot add a node share this target-free graph.
+            private bool IsTargetIndependent(Tile target)
+            {
+                if (!this.ignoreClan)
+                {
+                    return true;
+                }
+
+                var x = target.X;
+                var y = target.Y;
+                if (x < 0 || y < 0 || x >= this.map.GetLength(0) || y >= this.map.GetLength(1))
+                {
+                    return true;
+                }
+
+                var tile = this.map[x, y];
+                return tile != null && (ReferenceEquals(tile, this.armies[0].Tile) || tile.CanTraverseHere(this.armies, true));
+            }
+
+            private PathNode FindSettled(Tile target)
+            {
+                var node = this.graph?.Peek(target.X, target.Y);
+                return node != null && node.Value == target && this.visited.Contains(node) ? node : null;
             }
         }
 
@@ -109,6 +282,23 @@ namespace Wism.Client.Pathing
             public int ArrayX { get; set; }
             public int ArrayY { get; set; }
             public int? MovementCost { get; set; }
+        }
+
+        // Replaces per-node Neighbors lists; null entries are skipped exactly as AddNeighbor did.
+        private sealed class NeighborBuffer
+        {
+            private readonly PathNode[] items = new PathNode[8];
+            public int Count { get; private set; }
+            public PathNode this[int index] => this.items[index];
+            public void Clear() => this.Count = 0;
+
+            public void Add(PathNode neighbor)
+            {
+                if (neighbor != null)
+                {
+                    this.items[this.Count++] = neighbor;
+                }
+            }
         }
 
         private sealed class LazyGraph
@@ -120,17 +310,20 @@ namespace Wism.Client.Pathing
             private readonly Predicate<Tile> admitTile;
             private readonly PathNode[,] nodes;
             private readonly bool[,] evaluated;
+            private readonly bool targetFree;
             private bool memoizeMovementCost;
             public int Width => this.map.GetLength(0);
             public int Height => this.map.GetLength(1);
 
-            public LazyGraph(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan, Predicate<Tile> admitTile)
+            public LazyGraph(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan, Predicate<Tile> admitTile,
+                bool targetFree = false)
             {
                 this.map = map;
                 this.armies = armies;
                 this.target = target;
                 this.ignoreClan = ignoreClan;
                 this.admitTile = admitTile;
+                this.targetFree = targetFree;
                 this.nodes = new PathNode[map.GetLength(0), map.GetLength(1)];
                 this.evaluated = new bool[map.GetLength(0), map.GetLength(1)];
                 this.memoizeMovementCost = admitTile == null && HasBuiltInCosts(armies);
@@ -182,6 +375,13 @@ namespace Wism.Client.Pathing
                 return diagonalBias + indexed.MovementCost.Value;
             }
 
+            // Reads an already evaluated node without evaluating it; evaluation order affects memoization.
+            public PathNode Peek(int x, int y)
+            {
+                if (x < 0 || y < 0 || x >= this.Width || y >= this.Height || !this.evaluated[x, y]) return null;
+                return this.nodes[x, y];
+            }
+
             public PathNode this[int x, int y]
             {
                 get
@@ -203,16 +403,17 @@ namespace Wism.Client.Pathing
                     // after their carrier leaves. Destinations still require traversal.
                     if (tile.CanTraverseHere(this.armies, this.ignoreClan) ||
                         ReferenceEquals(tile, this.armies[0].Tile) ||
-                        (this.ignoreClan && x == this.target.X && y == this.target.Y))
+                        (this.ignoreClan && !this.targetFree && x == this.target.X && y == this.target.Y))
                         this.nodes[x, y] = new IndexedPathNode { Distance = int.MaxValue, Value = tile, ArrayX = x, ArrayY = y };
                     return this.nodes[x, y];
                 }
             }
         }
 
-        private static void PrepareNeighbors(LazyGraph graph, PathNode node)
+        private static void PrepareNeighbors(LazyGraph graph, PathNode node, NeighborBuffer neighbors)
         {
             // Preserve the eager implementation's ordering, including edge tie breaks.
+            neighbors.Clear();
             var indexed = (IndexedPathNode)node;
             int x = indexed.ArrayX, y = indexed.ArrayY;
             int mapSizeX = graph.Width, mapSizeY = graph.Height;
@@ -221,78 +422,78 @@ namespace Wism.Client.Pathing
             if (x == 0 && y == 0)
             {
                 // Upper-left corner
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y + 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y + 1]);
+                neighbors.Add(graph[x, y + 1]);
             }
             else if (x == 0 && y == yMax)
             {
                 // Lower-left corner
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y - 1]);
+                neighbors.Add(graph[x, y - 1]);
             }
             else if (x == xMax && y == 0)
             {
                 // Upper-right corner
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y + 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y + 1]);
+                neighbors.Add(graph[x, y + 1]);
             }
             else if (x == xMax && y == yMax)
             {
                 // Lower-right corner
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y - 1]);
+                neighbors.Add(graph[x, y - 1]);
             }
             else if (y == 0)
             {
                 // Top middle
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y + 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y + 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y + 1]);
+                neighbors.Add(graph[x, y + 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y + 1]);
             }
             else if (y == yMax)
             {
                 // Bottom middle
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y - 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y - 1]);
+                neighbors.Add(graph[x, y - 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y - 1]);
             }
             else if (x == 0)
             {
                 // Left middle
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y + 1]);
+                neighbors.Add(graph[x, y - 1]);
+                neighbors.Add(graph[x, y + 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y - 1]);
+                neighbors.Add(graph[x + 1, y + 1]);
             }
             else if (x == xMax)
             {
                 // Right middle
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x - 1, y + 1]);
+                neighbors.Add(graph[x, y - 1]);
+                neighbors.Add(graph[x, y + 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y - 1]);
+                neighbors.Add(graph[x - 1, y + 1]);
             }
             else
             {
                 // Middle
-                graph[x, y].AddNeighbor(graph[x, y - 1]);
-                graph[x, y].AddNeighbor(graph[x, y + 1]);
-                graph[x, y].AddNeighbor(graph[x - 1, y]);
-                graph[x, y].AddNeighbor(graph[x - 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x - 1, y + 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y]);
-                graph[x, y].AddNeighbor(graph[x + 1, y - 1]);
-                graph[x, y].AddNeighbor(graph[x + 1, y + 1]);
+                neighbors.Add(graph[x, y - 1]);
+                neighbors.Add(graph[x, y + 1]);
+                neighbors.Add(graph[x - 1, y]);
+                neighbors.Add(graph[x - 1, y - 1]);
+                neighbors.Add(graph[x - 1, y + 1]);
+                neighbors.Add(graph[x + 1, y]);
+                neighbors.Add(graph[x + 1, y - 1]);
+                neighbors.Add(graph[x + 1, y + 1]);
             }
 
         }

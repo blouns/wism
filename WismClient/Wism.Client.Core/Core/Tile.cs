@@ -569,15 +569,19 @@ namespace Wism.Client.Core
         {
             var map = World.Current.Map;
             var nineGrid = new Tile[3, 3];
+            var upperX = map.GetUpperBound(0);
+            var lowerX = map.GetLowerBound(0);
+            var upperY = map.GetUpperBound(1);
+            var lowerY = map.GetLowerBound(1);
 
             for (var yDelta = 1; yDelta >= -1; yDelta--)
             {
                 for (var xDelta = -1; xDelta <= 1; xDelta++)
                 {
-                    if (this.X + xDelta > map.GetUpperBound(0) ||
-                        this.X + xDelta < map.GetLowerBound(0) ||
-                        this.Y + yDelta > map.GetUpperBound(1) ||
-                        this.Y + yDelta < map.GetLowerBound(1))
+                    if (this.X + xDelta > upperX ||
+                        this.X + xDelta < lowerX ||
+                        this.Y + yDelta > upperY ||
+                        this.Y + yDelta < lowerY)
                     {
                         nineGrid[1 + xDelta, 1 + yDelta] = null;
                     }

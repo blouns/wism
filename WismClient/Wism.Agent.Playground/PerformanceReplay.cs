@@ -50,12 +50,19 @@ public sealed partial class PlaygroundScenarioRunner
             var failedMoves = new List<object>();
             int emptyProductionReviews = 0;
             int movementExhaustions = 0;
+            var executionMsByType = new SortedDictionary<string, double>(StringComparer.Ordinal);
+            var executionTimer = new Stopwatch();
             foreach (var command in provider.GetBufferedCommands().OfType<Command>())
             {
                 var beforeMove = command is MoveOnceCommand pendingMove ? DescribeMove(pendingMove) : null;
+                executionTimer.Restart();
                 var result = ExecuteCommand(command);
                 int iterations = 0;
                 while (result == ActionState.InProgress && iterations++ < 4096) result = ExecuteCommand(command);
+                executionTimer.Stop();
+                var commandType = command.GetType().Name;
+                executionMsByType[commandType] = executionMsByType.GetValueOrDefault(commandType) +
+                    executionTimer.Elapsed.TotalMilliseconds;
                 // These commands use Failed for an empty production query, not an illegal move.
                 // Preserve the raw result while separating the documented no-op pair.
                 var emptyProduction = result == ActionState.Failed &&
@@ -81,6 +88,7 @@ public sealed partial class PlaygroundScenarioRunner
             parity &= referenceOutcomes == outcomeSignature;
             if (index >= 0) runs.Add(new {
                 Index = index, Enabled = enabled, PlanningMs = timer.Elapsed.TotalMilliseconds,
+                ExecutionMs = executionMsByType.Values.Sum(), ExecutionMsByType = executionMsByType,
                 AllocatedBytes = allocated, PathQueries = probe?.PathQueries,
                 ExpandedNodes = probe?.ExpandedNodes, GraphCells = probe?.GraphCells,
                 Outcomes = outcomes, EmptyProductionNoOps = emptyProductionReviews,

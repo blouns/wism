@@ -95,11 +95,22 @@ namespace Wism.Client.AI.Services
                 return int.MaxValue;
             }
 
-            return city.GetTiles()
-                .Where(tile => tile != null)
-                .Select(tile => Math.Abs(origin.X - tile.X) + Math.Abs(origin.Y - tile.Y))
-                .DefaultIfEmpty(int.MaxValue)
-                .Min();
+            var best = int.MaxValue;
+            foreach (var tile in city.GetTiles())
+            {
+                if (tile == null)
+                {
+                    continue;
+                }
+
+                var distance = Math.Abs(origin.X - tile.X) + Math.Abs(origin.Y - tile.Y);
+                if (distance < best)
+                {
+                    best = distance;
+                }
+            }
+
+            return best;
         }
 
         private static bool CanCaptureDirectly(List<Army> armies, City city)
