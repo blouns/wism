@@ -3,7 +3,7 @@
   "product": "WISM",
   "version": "0.9.0-beta.1",
   "channel": "release-candidate",
-  "publicationStatus": "prepared-not-published",
+  "manifestScope": "Windows package build identity; the release tag may additionally include documentation and Companion-only dependency reconciliation without changing this package.",
   "repository": "https://github.com/blouns/wism",
   "sourceCommit": "27221c277a6baa6a328cf503004b2157d785c9ea",
   "sourceTree": "6b05405eceac5bbe5e4f02dbd287f93d7fbfca90",
