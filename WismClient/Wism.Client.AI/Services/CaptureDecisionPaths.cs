@@ -50,7 +50,9 @@ namespace Wism.Client.AI.Services
 
         // Same source stack, same clan rule: continue one search instead of restarting it per target.
         // Bounded because each tree holds map-sized arrays; eviction only costs a fresh search.
-        private const int MaxTrees = 8;
+        // Planning revisits every stack (bids, then commands), so the bound must exceed a turn's stack count:
+        // an LRU smaller than a cyclic pass evicts every tree before its reuse.
+        private const int MaxTrees = 32;
         private readonly DijkstraPathingStrategy treeRouter = new DijkstraPathingStrategy();
         private readonly List<KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>> trees =
             new List<KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>>();

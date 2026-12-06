@@ -53,6 +53,57 @@ public class ArmyTests
     }
 
     [Test]
+    public void TraversalChecks_RepeatedTileQueriesDoNotAllocate()
+    {
+        var player1 = Game.Current.Players[0];
+        var map = World.Current.Map;
+        var grass = map[2, 2];
+        grass.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+        var water = map[3, 3];
+        water.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+        // Kept apart: a friendly ship on the checked tile would let the walker board.
+        var harbour = map[5, 5];
+        harbour.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
+        var walker = new List<Army> { player1.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), grass) };
+        var rider = new List<Army>
+        {
+            player1.HireHero(grass),
+            player1.ConscriptArmy(ModFactory.FindArmyInfo("Pegasus"), grass)
+        };
+        var boat = new List<Army> { player1.ConscriptArmy(ModFactory.FindArmyInfo("Navy"), harbour) };
+
+        // Standard, hero-flight and naval rules each decide one case.
+        Assert.That(grass.CanTraverseHere(walker), Is.True);
+        Assert.That(water.CanTraverseHere(walker), Is.False);
+        Assert.That(water.CanTraverseHere(rider), Is.True);
+        Assert.That(harbour.CanTraverseHere(boat), Is.True);
+        Assert.That(water.CanTraverseHere(player1.Clan, walker[0].Info), Is.False);
+
+        int Sweep()
+        {
+            var traversable = 0;
+            for (var i = 0; i < 100; i++)
+            {
+                if (grass.CanTraverseHere(walker, true)) traversable++;
+                if (water.CanTraverseHere(walker)) traversable++;
+                if (water.CanTraverseHere(rider)) traversable++;
+                if (harbour.CanTraverseHere(boat)) traversable++;
+                if (grass.CanTraverseHere(player1.Clan, walker[0].Info)) traversable++;
+            }
+
+            return traversable;
+        }
+
+        // Warm up first so JIT/tiering work is not counted.
+        Sweep();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var counted = Sweep();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(counted, Is.EqualTo(400));
+        Assert.That(allocated, Is.EqualTo(0), "pathing evaluates this once per tile per search");
+    }
+
+    [Test]
     public void ForceCombatModifiers_ListForceMatchesPerArmySumWithoutAllocating()
     {
         var player1 = Game.Current.Players[0];

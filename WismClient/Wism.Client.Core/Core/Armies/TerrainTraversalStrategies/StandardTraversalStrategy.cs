@@ -24,7 +24,17 @@ namespace Wism.Client.Core.Armies.TerrainTraversalStrategies
                 throw new ArgumentNullException(nameof(tile));
             }
 
-            return armies.TrueForAll(a => this.CanTraverse(a.Clan, a.Info, tile, ignoreClan));
+            // Same order and short-circuit as TrueForAll, without a closure per tile check.
+            for (var i = 0; i < armies.Count; i++)
+            {
+                var army = armies[i];
+                if (!this.CanTraverse(army.Clan, army.Info, tile, ignoreClan))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>

@@ -212,6 +212,49 @@ namespace Wism.Client.Test.AI
         }
 
         [Test]
+        public void CyclicPassesOverTenStacksReuseEverySettledSearch()
+        {
+            // Planning ranks every stack, then generates commands stack by stack in the same order.
+            var openMap = new Tile[16, 12];
+            var grass = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            for (var x = 0; x < openMap.GetLength(0); x++)
+                for (var y = 0; y < openMap.GetLength(1); y++)
+                    openMap[x, y] = new Tile { X = x, Y = y, Terrain = grass };
+            World.CreateWorld(openMap);
+            var player = Game.Current.GetCurrentPlayer();
+            var stacks = new List<List<Army>>();
+            for (var i = 0; i < 10; i++)
+                stacks.Add(new List<Army> { player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), openMap[1 + i, 1 + (i % 3)]) });
+            var far = openMap[15, 11];
+            var near = openMap[8, 6];
+
+            var cache = Create();
+            using ((IDisposable)cache)
+            {
+                foreach (var stack in stacks)
+                    cache.FindShortestRoute(openMap, stack, far, out _, out _, false);
+
+                probe.ResetPaths();
+                foreach (var stack in stacks)
+                {
+                    cache.FindShortestRoute(openMap, stack, near, out var actual, out var actualCost, false);
+                    new DijkstraPathingStrategy().FindShortestRoute(openMap, stack, near, out var expected, out var expectedCost, false);
+                    Assert.That(actual, Is.EqualTo(expected));
+                    Assert.That(actualCost, Is.EqualTo(expectedCost));
+                }
+            }
+
+            // The independent reference searches above expand nodes; the cached queries must add none.
+            var reference = new PerformanceProbe(_ => { });
+            PerformanceProbe.Current = reference;
+            foreach (var stack in stacks)
+                new DijkstraPathingStrategy().FindShortestRoute(openMap, stack, near, out _, out _, false);
+            PerformanceProbe.Current = probe;
+            Assert.That(probe.ExpandedNodes, Is.EqualTo(reference.ExpandedNodes),
+                "Every second-pass target was already settled; a thrashing cache re-expands evicted stacks");
+        }
+
+        [Test]
         public void DisposalReleasesOnceAndNextScopeRecomputes()
         {
             var releases = 0;
