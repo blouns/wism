@@ -132,8 +132,151 @@ public sealed class SupportedSaveCompatibilityTests
         var root = Path.Combine(TestContext.CurrentContext.TestDirectory, "mod");
         var saved = Selection(SupportedSaveCompatibility.OriginalIlluriaFingerprint);
         var report = ModKitSelectionService.VerifySavedSelection(root, saved);
-        Assert.That(report.Selection!.ContentFingerprint, Is.EqualTo(SupportedSaveCompatibility.CorrectedIlluriaFingerprint));
+        Assert.That(report.Selection!.ContentFingerprint, Is.EqualTo(SupportedSaveCompatibility.TombArtIlluriaFingerprint));
         Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, OriginalWorld()), Is.True);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CorrectedSelectionToTombArt_PreservesFreshOrResavedHistoricalWorld(bool historical)
+    {
+        var world = historical ? OriginalWorld() : CorrectedWorld();
+        world.Locations[0].Searched = true;
+        world.Locations[1].Monster = "Dragon";
+        var saved = Selection(SupportedSaveCompatibility.CorrectedIlluriaFingerprint);
+        var before = JsonConvert.SerializeObject(new { world, saved });
+        var report = ModKitSelectionService.VerifySavedSelection(
+            Path.Combine(TestContext.CurrentContext.TestDirectory, "mod"), saved);
+        Assert.That(report.Selection!.ContentFingerprint, Is.EqualTo(SupportedSaveCompatibility.TombArtIlluriaFingerprint));
+        Assert.That(report.Status, Is.EqualTo(ModKitCompatibilityStatus.FingerprintMismatch));
+        Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, world), Is.True);
+        Assert.That(JsonConvert.SerializeObject(new { world, saved }), Is.EqualTo(before));
+    }
+
+    [Test]
+    public void OriginalSelectionToTombArt_PreservesHistoricalWorld()
+    {
+        var world = OriginalWorld();
+        var saved = Selection(SupportedSaveCompatibility.OriginalIlluriaFingerprint);
+        var before = JsonConvert.SerializeObject(new { world, saved });
+        var report = Installed();
+        report.Selection.ContentFingerprint = SupportedSaveCompatibility.TombArtIlluriaFingerprint;
+        Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, world), Is.True);
+        Assert.That(JsonConvert.SerializeObject(new { world, saved }), Is.EqualTo(before));
+    }
+
+    [TestCase("saved-fingerprint")]
+    [TestCase("installed-fingerprint")]
+    [TestCase("profile")]
+    [TestCase("version")]
+    [TestCase("pack")]
+    [TestCase("world")]
+    [TestCase("other-error")]
+    [TestCase("site-count")]
+    [TestCase("tile-link")]
+    [TestCase("terrain")]
+    [TestCase("aligned-move")]
+    [TestCase("original-with-corrected-layout")]
+    public void TombArtTransition_RejectsUnknownOrAlteredContent(string change)
+    {
+        var world = CorrectedWorld();
+        var saved = Selection(SupportedSaveCompatibility.CorrectedIlluriaFingerprint);
+        var report = Installed();
+        report.Selection.ContentFingerprint = SupportedSaveCompatibility.TombArtIlluriaFingerprint;
+        var first = world.Locations[0];
+        switch (change)
+        {
+            case "saved-fingerprint": saved.ContentFingerprint = new string('0', 64); break;
+            case "installed-fingerprint": report.Selection.ContentFingerprint = new string('1', 64); break;
+            case "profile": saved.ProfileId = "other"; break;
+            case "version": report.Selection.ProfileVersion = "1.0.1"; break;
+            case "pack": saved.PackIds = new[] { "other" }; break;
+            case "world": world.Name = "Mini-Illuria"; break;
+            case "other-error": report.Add(ModKitValidationSeverity.Error, "invalid-content", "Invalid.", null); break;
+            case "site-count":
+                world.Tiles[first.X + first.Y * 109].LocationShortName = null;
+                world.Locations = world.Locations.Skip(1).ToArray();
+                break;
+            case "tile-link": world.Tiles[first.X + first.Y * 109].LocationShortName = null; break;
+            case "terrain": world.Tiles[first.X + first.Y * 109].TerrainShortName = "Grass"; break;
+            case "aligned-move":
+                world.Tiles[first.X + first.Y * 109].LocationShortName = null;
+                first.X = 0; first.Y = 0;
+                world.Tiles[0].LocationShortName = first.LocationShortName;
+                world.Tiles[0].TerrainShortName = "Temple";
+                SupportedSaveCompatibility.ValidateSiteLinks(world);
+                break;
+            case "original-with-corrected-layout":
+                saved.ContentFingerprint = SupportedSaveCompatibility.OriginalIlluriaFingerprint;
+                break;
+        }
+        var before = JsonConvert.SerializeObject(new { world, saved });
+        Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, world), Is.False);
+        Assert.That(JsonConvert.SerializeObject(new { world, saved }), Is.EqualTo(before));
+    }
+
+    private static WorldEntity CorrectedWorld()
+    {
+        // Independent frozen serialized layout, not loaded from today's mutable catalog.
+        const string rows = @"TempleofIris,22,89,Temple
+SeeroftheRiver,45,125,Temple
+TempleofEmrik,72,98,Temple
+GoldenLibrary,102,154,Temple
+GreatLibrary,11,38,Temple
+TempleofMiridine,38,62,Temple
+TempleofLurinth,74,8,Temple
+GrandOracle,105,22,Temple
+GreyportRuins,21,131,Ruins
+EmperorsCrypt,7,121,Ruins
+HarvestStone,18,102,Ruins
+OldWoodsTower,12,101,Ruins
+DruidsTemple,29,131,Ruins
+RuinsofKabor,49,144,Ruins
+NirnsCrypt,44,98,Ruins
+NirnsDeep,45,84,Ruins
+MirksDecay,55,119,Ruins
+WizardsHearth,69,137,Ruins
+DragonHalls,68,89,Ruins
+Bridgetower,76,114,Ruins
+CryptofMolok,92,149,Ruins
+HallsofChaos,100,93,Ruins
+DragontowerRuins,86,105,Ruins
+NevDolar,93,87,Ruins
+TheOldInn,16,56,Ruins
+ThroneofHoran,24,33,Ruins
+ThroneofBalnor,18,22,Ruins
+GiantsTomb,24,29,Ruins
+TowerofDeath,33,74,Ruins
+RuinsofHaviel,42,37,Ruins
+DuskStone,34,10,Ruins
+DawnStone,37,10,Ruins
+Gemhold,69,23,Ruins
+DarkBarrows,66,53,Ruins
+DwarfHalls,57,74,Ruins
+Guardian,77,34,Ruins
+TowerofNight,100,46,Ruins
+CryptofBaal,87,30,Ruins
+TombofNaar,82,38,Ruins
+Monolyth,94,33,Ruins";
+        var world = OriginalWorld();
+        foreach (var tile in world.Tiles)
+        {
+            tile.LocationShortName = null;
+            tile.TerrainShortName = "Grass";
+        }
+        world.Locations = rows.Split('\n').Select(row =>
+        {
+            var fields = row.Trim().Split(',');
+            var site = new LocationEntity
+            {
+                LocationShortName = fields[0], X = int.Parse(fields[1]), Y = int.Parse(fields[2])
+            };
+            var tile = world.Tiles[site.X + site.Y * 109];
+            tile.LocationShortName = site.LocationShortName;
+            tile.TerrainShortName = fields[3];
+            return site;
+        }).ToArray();
+        return world;
     }
 
     private static ModKitSelectionEntity Selection(string fingerprint) => new()

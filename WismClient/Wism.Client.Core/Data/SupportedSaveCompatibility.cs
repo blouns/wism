@@ -12,6 +12,7 @@ namespace Wism.Client.Data
     {
         public const string OriginalIlluriaFingerprint = "4637685eeeef639796d5089d7dc1eb151125f61ba2fef0a1f668897473c97eb4";
         public const string CorrectedIlluriaFingerprint = "6f0f8e55063948014dab9a93dcd496393523269a2cdbe57d5f4b7c9620b543c8";
+        public const string TombArtIlluriaFingerprint = "b4f5ee3b87981333a21ea6ef6777634c3ec0d937aaea351ed973d861d5e75613";
 
         private sealed class Site
         {
@@ -66,26 +67,84 @@ namespace Wism.Client.Data
             { "TombofNaar", new Site(94, 33, "Ruins") }
         };
 
+        // Fixed reviewed pre-art layout in serialized game coordinates; never inferred from installed content.
+        private static readonly Dictionary<string, Site> CorrectedSites = new Dictionary<string, Site>(StringComparer.Ordinal)
+        {
+            { "TempleofIris", new Site(22, 89, "Temple") },
+            { "SeeroftheRiver", new Site(45, 125, "Temple") },
+            { "TempleofEmrik", new Site(72, 98, "Temple") },
+            { "GoldenLibrary", new Site(102, 154, "Temple") },
+            { "GreatLibrary", new Site(11, 38, "Temple") },
+            { "TempleofMiridine", new Site(38, 62, "Temple") },
+            { "TempleofLurinth", new Site(74, 8, "Temple") },
+            { "GrandOracle", new Site(105, 22, "Temple") },
+            { "GreyportRuins", new Site(21, 131, "Ruins") },
+            { "EmperorsCrypt", new Site(7, 121, "Ruins") },
+            { "HarvestStone", new Site(18, 102, "Ruins") },
+            { "OldWoodsTower", new Site(12, 101, "Ruins") },
+            { "DruidsTemple", new Site(29, 131, "Ruins") },
+            { "RuinsofKabor", new Site(49, 144, "Ruins") },
+            { "NirnsCrypt", new Site(44, 98, "Ruins") },
+            { "NirnsDeep", new Site(45, 84, "Ruins") },
+            { "MirksDecay", new Site(55, 119, "Ruins") },
+            { "WizardsHearth", new Site(69, 137, "Ruins") },
+            { "DragonHalls", new Site(68, 89, "Ruins") },
+            { "Bridgetower", new Site(76, 114, "Ruins") },
+            { "CryptofMolok", new Site(92, 149, "Ruins") },
+            { "HallsofChaos", new Site(100, 93, "Ruins") },
+            { "DragontowerRuins", new Site(86, 105, "Ruins") },
+            { "NevDolar", new Site(93, 87, "Ruins") },
+            { "TheOldInn", new Site(16, 56, "Ruins") },
+            { "ThroneofHoran", new Site(24, 33, "Ruins") },
+            { "ThroneofBalnor", new Site(18, 22, "Ruins") },
+            { "GiantsTomb", new Site(24, 29, "Ruins") },
+            { "TowerofDeath", new Site(33, 74, "Ruins") },
+            { "RuinsofHaviel", new Site(42, 37, "Ruins") },
+            { "DuskStone", new Site(34, 10, "Ruins") },
+            { "DawnStone", new Site(37, 10, "Ruins") },
+            { "Gemhold", new Site(69, 23, "Ruins") },
+            { "DarkBarrows", new Site(66, 53, "Ruins") },
+            { "DwarfHalls", new Site(57, 74, "Ruins") },
+            { "Guardian", new Site(77, 34, "Ruins") },
+            { "TowerofNight", new Site(100, 46, "Ruins") },
+            { "CryptofBaal", new Site(87, 30, "Ruins") },
+            { "TombofNaar", new Site(82, 38, "Ruins") },
+            { "Monolyth", new Site(94, 33, "Ruins") },
+        };
+
         public static bool CanLoadKnownIlluriaRevision(
             ModKitCompatibilityReport installed, ModKitSelectionEntity saved, WorldEntity world)
         {
             if (installed == null || installed.Status != ModKitCompatibilityStatus.FingerprintMismatch ||
-                !IsBundledIlluria(saved, OriginalIlluriaFingerprint) ||
-                !IsBundledIlluria(installed.Selection, CorrectedIlluriaFingerprint) ||
                 installed.Issues.Count(issue => issue.Severity == ModKitValidationSeverity.Error) != 1 ||
                 !installed.Issues.Any(issue => issue.Severity == ModKitValidationSeverity.Error &&
                     issue.Code == "save-mod-fingerprint-mismatch") ||
                 world == null || world.Name != "Illuria" || world.MapXUpperBound != 109 ||
-                world.MapYUpperBound != 156 || world.Locations == null ||
-                world.Locations.Length != OriginalSites.Count)
+                world.MapYUpperBound != 156 || world.Locations == null)
+                return false;
+
+            var original = IsBundledIlluria(saved, OriginalIlluriaFingerprint);
+            var correctedToArt = IsBundledIlluria(saved, CorrectedIlluriaFingerprint) &&
+                IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint);
+            if (!(original && (IsBundledIlluria(installed.Selection, CorrectedIlluriaFingerprint) ||
+                               IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint))) &&
+                !correctedToArt)
                 return false;
 
             try { ValidateSiteLinks(world); }
             catch (InvalidDataException) { return false; }
 
+            // A resaved historical campaign retains its 39 sites even under the corrected selection.
+            return MatchesSites(world, OriginalSites) ||
+                (correctedToArt && MatchesSites(world, CorrectedSites));
+        }
+
+        private static bool MatchesSites(WorldEntity world, Dictionary<string, Site> sites)
+        {
+            if (world.Locations.Length != sites.Count) return false;
             foreach (var location in world.Locations)
             {
-                if (!OriginalSites.TryGetValue(location.LocationShortName, out var site) ||
+                if (!sites.TryGetValue(location.LocationShortName, out var site) ||
                     location.X != site.X || location.Y != site.Y ||
                     world.Tiles[location.X + location.Y * 109].TerrainShortName != site.Terrain)
                     return false;
