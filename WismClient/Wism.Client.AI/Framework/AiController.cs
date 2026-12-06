@@ -163,6 +163,7 @@ namespace Wism.Client.AI.Framework
             var winningBidSet = new HashSet<IBid>(winningBids);
             var commandBids = OrderCommandBidsForRecovery(winningBids, bids, winningBidSet).ToList();
             var reservedArmyIds = new HashSet<int>();
+            var departingArmyIds = new HashSet<int>();
             var armyIdsWaitingForSearch = new HashSet<int>();
 
             foreach (var bid in commandBids)
@@ -207,6 +208,14 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                // Bids describe the board before this batch executes. An immediate
+                // merge must not be undone by a receiver's already-stale departure.
+                var rallyReceivers = GetImmediateRallyReceivers(bid, generated, world);
+                if (rallyReceivers.Any(army => departingArmyIds.Contains(army.Id)))
+                {
+                    continue;
+                }
+
                 var generatedBeforeSuppression = generated.Count;
                 generated = SuppressRepeatedCommandBatch(bid, generated);
                 LogBidCommands(bid, generated);
@@ -227,12 +236,43 @@ namespace Wism.Client.AI.Framework
                     RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
                     ReserveArmies(bid, reservedArmyIds);
+                    foreach (var action in generated.OfType<ArmyCommand>())
+                        if (action is MoveOnceCommand || action is AttackOnceCommand)
+                            foreach (var army in action.Armies)
+                                departingArmyIds.Add(army.Id);
+                    foreach (var receiver in rallyReceivers)
+                        reservedArmyIds.Add(receiver.Id);
                 }
             }
 
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
             return commands;
+        }
+
+        private List<Army> GetImmediateRallyReceivers(IBid bid, List<ICommandAction> commands, World world)
+        {
+            var receivers = new List<Army>();
+            if (!(bid.Module is RallyModule) || world?.Map == null)
+                return receivers;
+
+            foreach (var move in commands.OfType<MoveOnceCommand>())
+            {
+                if (move.Armies == null || move.Armies.Count == 0 || move.Armies[0].Tile == null ||
+                    move.X < 0 || move.Y < 0 || move.X >= world.Map.GetLength(0) || move.Y >= world.Map.GetLength(1))
+                    continue;
+                var target = world.Map[move.X, move.Y];
+                if (AiUtilities.GetManhattanDistance(move.Armies[0].Tile, target) != 1)
+                    continue;
+
+                var residents = target.GetAllArmies()
+                    .Where(army => !army.IsDead && army.Player == move.Armies[0].Player).ToList();
+                receivers.AddRange(this.garrisonPolicy?.GetMobileArmies(residents) ?? residents);
+            }
+
+            // This reservation lasts only for this command batch. The next decision
+            // sees the actual arrival (or failure), without retaining stale missions.
+            return receivers.GroupBy(army => army.Id).Select(group => group.First()).ToList();
         }
 
         private IEnumerable<IBid> OrderCommandBidsForRecovery(
