@@ -144,7 +144,61 @@ namespace Wism.Client.Test.AI
             }
         }
 
-        [TestCase("order")]
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ReorderedStackReusesExactRouteFromBuiltInRouting(bool ignoreClan)
+        {
+            // The command phase lists a bid's stack in another order than the bid phase did.
+            var stack = new List<Army>(armies) { Game.Current.Players[0].HireHero(map[3, 4]) };
+            var reordered = stack.AsEnumerable().Reverse().ToList();
+            var targets = new[] { target, map[6, 4], map[0, 0] };
+            var expected = new List<(IList<Tile> Route, float Cost)>();
+            foreach (var each in targets)
+            {
+                new DijkstraPathingStrategy().FindShortestRoute(map, reordered, each, out var route, out var cost, ignoreClan);
+                expected.Add((route, cost));
+            }
+            probe.ResetPaths();
+
+            var cache = Create(inner: new AStarPathingStrategy());
+            using ((IDisposable)cache)
+            {
+                foreach (var each in targets) cache.FindShortestRoute(map, stack, each, out _, out _, ignoreClan);
+                var queries = probe.PathQueries;
+                var expansions = probe.ExpandedNodes;
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    cache.FindShortestRoute(map, reordered, targets[i], out var actual, out var actualCost, ignoreClan);
+                    Assert.That(actual, Is.EqualTo(expected[i].Route), $"Route {i}");
+                    Assert.That(actualCost, Is.EqualTo(expected[i].Cost), $"Cost {i}");
+                }
+                Assert.That(probe.PathQueries, Is.EqualTo(queries), "Reordered stack must hit the cached routes");
+                Assert.That(probe.ExpandedNodes, Is.EqualTo(expansions));
+            }
+        }
+
+        [Test]
+        public void ReorderedStackKeepsExactKeyWithCustomRouting()
+        {
+            var cache = Create(inner: new ForwardingStrategy());
+            using ((IDisposable)cache)
+            {
+                cache.FindShortestRoute(map, armies, target, out _, out _, true);
+                cache.FindShortestRoute(map, armies.AsEnumerable().Reverse().ToList(), target, out _, out _, true);
+                Assert.That(probe.PathQueries, Is.EqualTo(2), "Custom routing may depend on stack order");
+            }
+        }
+
+        private sealed class ForwardingStrategy : IPathingStrategy
+        {
+            public void FindShortestRoute(Tile[,] map, List<Army> armies, Tile target,
+                out IList<Tile> fastestRoute, out float distance, bool ignoreClan = false)
+            {
+                new DijkstraPathingStrategy().FindShortestRoute(map, armies, target, out fastestRoute, out distance, ignoreClan);
+            }
+        }
+
+        [TestCase("duplicates")]
         [TestCase("subset")]
         [TestCase("target")]
         [TestCase("map")]
@@ -154,8 +208,10 @@ namespace Wism.Client.Test.AI
             var cache = Create();
             using ((IDisposable)cache)
             {
-                cache.FindShortestRoute(map, armies, target, out _, out _, true);
-                var changedArmies = dimension == "order" ? armies.AsEnumerable().Reverse().ToList()
+                var first = dimension == "duplicates" ? new List<Army> { armies[0], armies[0], armies[1] } : armies;
+                cache.FindShortestRoute(map, first, target, out _, out _, true);
+                // Same armies and count, different multiplicity.
+                var changedArmies = dimension == "duplicates" ? new List<Army> { armies[0], armies[1], armies[1] }
                     : dimension == "subset" ? armies.Take(1).ToList() : armies;
                 var changedTarget = dimension == "target" ? map[6, 4] : target;
                 var changedMap = dimension == "map" ? (Tile[,])map.Clone() : map;
