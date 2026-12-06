@@ -14,6 +14,37 @@ namespace Wism.Client.AI.Services
         [ThreadStatic] private static List<Army> attackerScratch;
         [ThreadStatic] private static List<Army> defenderScratch;
 
+        // The defending side of an estimate depends only on the board, the target tile and the attacking
+        // clan. While a read-only planning decision is active it is computed once per (tile, clan).
+        [ThreadStatic] private static Dictionary<(Tile Tile, Clan Clan), DefenderSide> decisionDefenders;
+
+        private sealed class DefenderSide
+        {
+            public Army[] Ordered;
+            public int Modifier;
+        }
+
+        // Scope only command planning; dispose before any command changes the world. A nested call
+        // keeps the outer scope and returns null.
+        internal static IDisposable BeginDecision()
+        {
+            if (decisionDefenders != null) return null;
+            decisionDefenders = new Dictionary<(Tile, Clan), DefenderSide>();
+            return new DecisionScope();
+        }
+
+        private sealed class DecisionScope : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (this.disposed) return;
+                this.disposed = true;
+                decisionDefenders = null;
+            }
+        }
+
         public CombatEstimate EstimateAttack(List<Army> attackers, Tile targetTile)
         {
             if (attackers == null || attackers.Count == 0 || targetTile == null)
@@ -42,6 +73,53 @@ namespace Wism.Client.AI.Services
             List<Army> defenders)
         {
             var attackerClan = attackers[0].Clan;
+            var cache = decisionDefenders;
+            if (cache == null)
+            {
+                return this.EstimateAttackUncached(attackers, targetTile, orderedAttackers, defenders, attackerClan);
+            }
+
+            if (!cache.TryGetValue((targetTile, attackerClan), out var side))
+            {
+                MusterOrderedDefenders(targetTile, attackerClan, defenders);
+                side = new DefenderSide
+                {
+                    Ordered = defenders.ToArray(),
+                    Modifier = defenders.Count == 0 ? 0 : ForceCombatModifier.Defense(defenders, targetTile)
+                };
+                cache.Add((targetTile, attackerClan), side);
+            }
+
+            if (side.Ordered.Length == 0)
+            {
+                return EmptyDefenseEstimate(attackers, targetTile, attackerClan);
+            }
+
+            orderedAttackers.AddRange(attackers);
+            orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
+            var attackerModifier = ForceCombatModifier.Attack(orderedAttackers, targetTile);
+            return Estimate(orderedAttackers, side.Ordered, targetTile, attackerModifier, side.Modifier);
+        }
+
+        private CombatEstimate EstimateAttackUncached(List<Army> attackers, Tile targetTile, List<Army> orderedAttackers,
+            List<Army> defenders, Clan attackerClan)
+        {
+            MusterOrderedDefenders(targetTile, attackerClan, defenders);
+            if (defenders.Count == 0)
+            {
+                return EmptyDefenseEstimate(attackers, targetTile, attackerClan);
+            }
+
+            orderedAttackers.AddRange(attackers);
+            orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
+
+            var attackerModifier = ForceCombatModifier.Attack(orderedAttackers, targetTile);
+            var defenderModifier = ForceCombatModifier.Defense(defenders, targetTile);
+            return Estimate(orderedAttackers, defenders, targetTile, attackerModifier, defenderModifier);
+        }
+
+        private static void MusterOrderedDefenders(Tile targetTile, Clan attackerClan, List<Army> defenders)
+        {
             // Same list as MusterArmy, then filtered in place, preserving order.
             targetTile.MusterArmyInto(defenders);
             var kept = 0;
@@ -54,20 +132,21 @@ namespace Wism.Client.AI.Services
             }
 
             defenders.RemoveRange(kept, defenders.Count - kept);
-
-            if (defenders.Count == 0)
+            if (defenders.Count > 0)
             {
-                var emptyEnemyCity = targetTile.HasCity() && targetTile.City.Clan != attackerClan;
-                return new CombatEstimate(emptyEnemyCity ? 1.0 : 0.0, attackers.Count, 0);
+                defenders.Sort(new ByArmyBattleOrder(targetTile));
             }
+        }
 
-            orderedAttackers.AddRange(attackers);
-            var orderedDefenders = defenders;
-            orderedAttackers.Sort(new ByArmyBattleOrder(targetTile));
-            orderedDefenders.Sort(new ByArmyBattleOrder(targetTile));
+        private static CombatEstimate EmptyDefenseEstimate(List<Army> attackers, Tile targetTile, Clan attackerClan)
+        {
+            var emptyEnemyCity = targetTile.HasCity() && targetTile.City.Clan != attackerClan;
+            return new CombatEstimate(emptyEnemyCity ? 1.0 : 0.0, attackers.Count, 0);
+        }
 
-            var attackerModifier = ForceCombatModifier.Attack(orderedAttackers, targetTile);
-            var defenderModifier = ForceCombatModifier.Defense(orderedDefenders, targetTile);
+        private static CombatEstimate Estimate(List<Army> orderedAttackers, IReadOnlyList<Army> orderedDefenders,
+            Tile targetTile, int attackerModifier, int defenderModifier)
+        {
             var probabilityCache = new double?[orderedAttackers.Count + 1, orderedDefenders.Count + 1];
             var winProbability = EstimateStackWinProbability(
                 orderedAttackers,
