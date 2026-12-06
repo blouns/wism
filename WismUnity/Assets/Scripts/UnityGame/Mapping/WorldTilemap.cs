@@ -3,10 +3,12 @@ using Assets.Scripts.Managers;
 using Assets.Scripts.UI;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Tilemaps;
 using Wism.Client.Core;
 using Wism.Client.Modules;
+using Wism.Client.Modules.Profiles;
 using Terrain = Wism.Client.MapObjects.Terrain;
 using Tile = Wism.Client.Core.Tile;
 
@@ -32,6 +34,40 @@ namespace Assets.Scripts.Tilemaps
             MapBuilder.Initialize(gameManager.ModPath, gameManager.WorldName);
             debugManager.LogInformation("Initialized MapBuilder");
 
+            Tile[,] gameMap;
+            if (ShouldBuildFromMapJson(gameManager.ModPath, gameManager.WorldName))
+            {
+                gameMap = CreateGameMapFromMapJson(gameManager.ModPath, gameManager.WorldName, out var repainted);
+                debugManager.LogInformation($"Loaded map from {WorldMapJson.FileName}; repainted {repainted} scene cells");
+            }
+            else
+            {
+                gameMap = CreateGameMapFromTiles();
+                debugManager.LogInformation("Loaded map from Unity Tiles");
+            }
+
+            MapBuilder.AffixMapObjects(gameMap);
+
+            debugManager.LogInformation("Affixed map objects");
+            World.CreateWorld(gameMap);
+            debugManager.LogInformation("Created world from game map");
+            World.Current.Name = gameManager.WorldName;
+
+            return World.Current;
+        }
+
+        /// <summary>
+        /// Builds the game map from the world's Map.json when the active mod root is a named root
+        /// (it has modroot.json, as imported roots do). Bundled content keeps using the scene tiles.
+        /// </summary>
+        internal static bool ShouldBuildFromMapJson(string modPath, string worldName)
+        {
+            return !string.IsNullOrWhiteSpace(ModRootManifest.ReadId(modPath)) &&
+                   WorldMapJson.Exists(modPath, worldName);
+        }
+
+        private Tile[,] CreateGameMapFromTiles()
+        {
             TileBase[] tilemapTiles = GetUnityTiles(out int boundsX, out int boundsY);
             Tile[,] gameMap = new Tile[boundsX, boundsY];
 
@@ -45,15 +81,7 @@ namespace Assets.Scripts.Tilemaps
 
                     if (unityTile != null)
                     {
-                        foreach (Terrain terrain in MapBuilder.TerrainKinds.Values)
-                        {
-                            if (unityTile.name.ToLowerInvariant().Contains(terrain.ShortName.ToLowerInvariant()))
-                            {
-                                gameTile.Terrain = terrain;
-                                break;
-                            }
-                        }
-
+                        gameTile.Terrain = ClassifyTile(unityTile);
                         if (gameTile.Terrain == null)
                         {
                             throw new InvalidOperationException("Failed to create world; unknown terrain type: " + unityTile.name);
@@ -67,15 +95,107 @@ namespace Assets.Scripts.Tilemaps
                 }
             }
 
-            debugManager.LogInformation("Loaded map from Unity Tiles");
-            MapBuilder.AffixMapObjects(gameMap);
+            return gameMap;
+        }
 
-            debugManager.LogInformation("Affixed map objects");
-            World.CreateWorld(gameMap);
-            debugManager.LogInformation("Created world from game map");
-            World.Current.Name = gameManager.WorldName;
+        /// <summary>
+        /// Builds the game map from Map.json, then repaints only the scene cells whose base terrain differs,
+        /// so a world that matches the scene keeps its hand-placed art (coastlines, roads, structures).
+        /// A world of another size is painted in full with one tile per terrain and has no structure art yet.
+        /// </summary>
+        private Tile[,] CreateGameMapFromMapJson(string modPath, string worldName, out int repainted)
+        {
+            var entity = WorldMapJson.Read(modPath, worldName);
+            var gameMap = WorldMapJson.BuildTerrainGrid(entity, MapBuilder.TerrainKinds, WorldMapJson.MapPath(modPath, worldName));
+            var width = gameMap.GetLength(0);
+            var height = gameMap.GetLength(1);
 
-            return World.Current;
+            var tilemap = GetComponent<Tilemap>();
+            var sceneTiles = GetUnityTiles(out int boundsX, out int boundsY);
+            var palette = BuildTerrainPalette(sceneTiles);
+            var origin = tilemap.cellBounds.min;
+            var sameSize = boundsX == width && boundsY == height;
+            if (!sameSize)
+            {
+                tilemap.ClearAllTiles();
+            }
+
+            // Map.json holds base terrain only. Scene tiles whose terrain the file never uses (castles,
+            // temples, ruins and other structures) are overlays drawn over that base, so they stay.
+            var usedTerrain = new HashSet<string>(gameMap.Cast<Tile>().Select(tile => tile.Terrain.ShortName));
+
+            repainted = 0;
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    var terrain = gameMap[x, y].Terrain;
+                    if (sameSize)
+                    {
+                        var sceneTile = sceneTiles[x + y * boundsX];
+                        var sceneTerrain = sceneTile == null ? MapBuilder.TerrainKinds["Void"] : ClassifyTile(sceneTile);
+                        if (sceneTerrain != null &&
+                            (sceneTerrain.ShortName == terrain.ShortName || !usedTerrain.Contains(sceneTerrain.ShortName)))
+                        {
+                            continue;
+                        }
+                    }
+
+                    var cell = new Vector3Int(origin.x + x, origin.y + y, 0);
+                    if (terrain.ShortName == WorldMapJson.VoidTerrainShortName)
+                    {
+                        tilemap.SetTile(cell, null);
+                    }
+                    else if (palette.TryGetValue(terrain.ShortName, out var paint))
+                    {
+                        tilemap.SetTile(cell, paint);
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException(
+                            $"Failed to create world; the scene has no tile to draw terrain '{terrain.ShortName}' at ({x},{y}).");
+                    }
+
+                    repainted++;
+                }
+            }
+
+            if (!sameSize)
+            {
+                tilemap.CompressBounds();
+            }
+
+            return gameMap;
+        }
+
+        /// <summary>One scene tile per terrain, chosen by name so the choice is stable between runs.</summary>
+        private static Dictionary<string, TileBase> BuildTerrainPalette(TileBase[] sceneTiles)
+        {
+            var palette = new Dictionary<string, TileBase>();
+            foreach (var tile in sceneTiles.Where(t => t != null).Distinct().OrderBy(t => t.name, StringComparer.Ordinal))
+            {
+                var terrain = ClassifyTile(tile);
+                if (terrain != null && !palette.ContainsKey(terrain.ShortName))
+                {
+                    palette[terrain.ShortName] = tile;
+                }
+            }
+
+            return palette;
+        }
+
+        private static Terrain ClassifyTile(TileBase unityTile)
+        {
+            var name = unityTile.name.ToLowerInvariant();
+            foreach (Terrain terrain in MapBuilder.TerrainKinds.Values)
+            {
+                if (name.Contains(terrain.ShortName.ToLowerInvariant()))
+                {
+                    return terrain;
+                }
+            }
+
+            return null;
         }
 
         internal List<(int, int)> GetLocationsWithCityTerrain()
