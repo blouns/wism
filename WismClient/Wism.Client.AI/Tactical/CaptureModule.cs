@@ -585,8 +585,40 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return true;
         }
 
-        var bestWinProbability = defenderTiles
-            .Select(tile => this.combatEstimator.EstimateAttack(armies, tile).WinProbability)
+        // Every tile of this city musters the same garrison, and the estimate depends on the target
+        // tile only through its terrain name, so same-terrain city tiles share one estimate.
+        var winProbabilities = new List<double>(defenderTiles.Count);
+        List<KeyValuePair<string, double>> cityTerrainEstimates = null;
+        foreach (var tile in defenderTiles)
+        {
+            if (!tile.HasCity() || !ReferenceEquals(tile.City, city))
+            {
+                winProbabilities.Add(this.combatEstimator.EstimateAttack(armies, tile).WinProbability);
+                continue;
+            }
+
+            cityTerrainEstimates ??= new List<KeyValuePair<string, double>>(4);
+            var terrainName = tile.Terrain.ShortName;
+            var found = false;
+            for (var i = 0; i < cityTerrainEstimates.Count; i++)
+            {
+                if (string.Equals(cityTerrainEstimates[i].Key, terrainName, StringComparison.Ordinal))
+                {
+                    winProbabilities.Add(cityTerrainEstimates[i].Value);
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                var winProbability = this.combatEstimator.EstimateAttack(armies, tile).WinProbability;
+                cityTerrainEstimates.Add(new KeyValuePair<string, double>(terrainName, winProbability));
+                winProbabilities.Add(winProbability);
+            }
+        }
+
+        var bestWinProbability = winProbabilities
             .DefaultIfEmpty(0.0)
             .Max();
 

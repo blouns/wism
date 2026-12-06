@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
@@ -96,6 +97,51 @@ public class CaptureBlockerLegalityTests
         AssertRealRouteAndOdds(f, favorable: false);
         Assert.That(f.Module.GenerateBids(World.Current), Is.Empty);
         Assert.That(f.Module.GenerateCommands(f.Attackers, World.Current), Is.Empty);
+    }
+
+    [Test]
+    public void PursuitTakesBestDefendedCityTileAcrossMixedTerrain()
+    {
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.NewGame(controllers, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(controllers), Is.EqualTo(ActionState.Succeeded));
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("Elvallie")));
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        Game.Current.Players.Add(enemy);
+        player.IsHuman = false;
+        player.AiDifficulty = AiDifficultyTier.Lord;
+        var map = new Tile[9, 9];
+        for (var x = 0; x < map.GetLength(0); x++)
+            for (var y = 0; y < map.GetLength(1); y++)
+                map[x, y] = new Tile { Terrain = MapBuilder.TerrainKinds["Grass"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        var city = AddCity(enemy, "Objective", map[5, 5]);
+        var tiles = city.GetTiles();
+        // The weak terrain comes first, so reusing one estimate per city would hide the strong tile.
+        var terrains = new[] { "Hill", "Forest", "Forest", "Hill" };
+        for (var i = 0; i < tiles.Length; i++) tiles[i].Terrain = MapBuilder.TerrainKinds[terrains[i]];
+        var defender = enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), tiles[0]);
+        defender.Strength = 4;
+        var attacker = player.ConscriptArmy(ArmyInfo.GetArmyInfo("ElvenArchers"), map[1, 1]);
+        attacker.Strength = 4;
+        var armies = new List<Army> { attacker };
+        var module = new CaptureModule(controllers.ArmyController, controllers.CityController,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        var threshold = (double)typeof(CaptureModule).GetMethod("GetMinimumCityAttackWinProbability", flags)!
+            .Invoke(null, new object[] { armies, city })!;
+        var weak = new CombatEstimator().EstimateAttack(armies, tiles[0]).WinProbability;
+        var best = tiles.Max(tile => new CombatEstimator().EstimateAttack(armies, tile).WinProbability);
+        Assert.That(weak, Is.LessThan(threshold), "setup: the first city tile alone must not justify pursuit");
+        Assert.That(best, Is.GreaterThanOrEqualTo(threshold), "setup: a later terrain must justify pursuit");
+
+        var canPursue = (bool)typeof(CaptureModule).GetMethod("CanPursueCity", flags)!
+            .Invoke(module, new object[] { armies, city })!;
+
+        Assert.That(canPursue, Is.True);
     }
 
     private static Fixture CreateFixture(string blockerTerrain, bool favorable)
