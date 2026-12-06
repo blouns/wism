@@ -142,6 +142,173 @@ namespace Wism.Client.Test.AI
             }
         }
 
+        [Test]
+        public void Flood_MatchesSortedSetReference_OnMixedTerrainWithTies()
+        {
+            var road = MakeTerrain("road", movement: 1, walk: true);
+            var hill = MakeTerrain("hill", movement: 2, walk: true);
+            var forest = MakeTerrain("forest", movement: 3, walk: true);
+            var water = MakeTerrain("water", movement: 1, float_: true, fly: true);
+            var mountain = MakeTerrain("mountain", movement: 5, fly: true);
+            var palette = new[] { road, hill, forest, road, water, mountain, hill };
+
+            var map = new Tile[23, 17];
+            for (var x = 0; x < 23; x++)
+            {
+                for (var y = 0; y < 17; y++)
+                {
+                    map[x, y] = new Tile { X = x, Y = y, Terrain = palette[((x * 7) + (y * 3) + (x * y)) % palette.Length] };
+                }
+            }
+
+            var friendly = new[]
+            {
+                Land(1, 1, 8.0), Land(1, 1, 4.0), Land(12, 8, Strong), Source(20, 3, 6.0, fly: true),
+                Source(5, 14, 10.0, float_: true), Land(-1, 3, Strong)
+            };
+            var enemy = new[] { Land(21, 15, 20.0), Land(11, 8, 12.0), Source(3, 9, 9.0, walk: true, fly: true) };
+
+            var field = new ForwardFeedInfluenceMap { Lambda = 0.2 };
+            for (var pass = 0; pass < 2; pass++)
+            {
+                field.Compute(map, friendly, enemy);
+                var expectedFriendly = ReferenceFlood(map, friendly, 0.2);
+                var expectedEnemy = ReferenceFlood(map, enemy, 0.2);
+                for (var x = 0; x < 23; x++)
+                {
+                    for (var y = 0; y < 17; y++)
+                    {
+                        Assert.That(field.GetRawFriendly(map[x, y]), Is.EqualTo(expectedFriendly[x, y]), $"friendly ({x},{y}) pass {pass}");
+                        Assert.That(field.GetRawEnemy(map[x, y]), Is.EqualTo(expectedEnemy[x, y]), $"enemy ({x},{y}) pass {pass}");
+                    }
+                }
+
+                (friendly, enemy) = (enemy, friendly);
+            }
+        }
+
+        [Test]
+        public void RepeatedCompute_AllocatesOnlyEscapingFields()
+        {
+            var map = FillMap(32, 32, MakeTerrain("road", movement: 1, walk: true));
+            var friendly = new[] { Land(2, 2, Strong), Land(20, 9, Weak), Source(30, 30, 9.0, fly: true) };
+            var enemy = new[] { Land(15, 15, Strong), Land(4, 28, 12.0) };
+            var field = new ForwardFeedInfluenceMap { Momentum = 0.5 };
+            for (var warmup = 0; warmup < 5; warmup++)
+            {
+                field.Compute(map, friendly, enemy);
+            }
+
+            const int Rounds = 10;
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var round = 0; round < Rounds; round++)
+            {
+                field.Compute(map, friendly, enemy);
+            }
+
+            var perCompute = (System.GC.GetAllocatedBytesForCurrentThread() - before) / Rounds;
+
+            // Two raw plus two calibrated 32x32 double fields escape each Compute; scratch,
+            // frontier, and momentum history are reused.
+            const long EscapingFields = 4 * ((32 * 32 * 8) + 64);
+            Assert.That(perCompute, Is.LessThanOrEqualTo(EscapingFields + 512));
+        }
+
+        private static double[,] ReferenceFlood(Tile[,] map, InfluenceSource[] sources, double lambda)
+        {
+            var width = map.GetLength(0);
+            var height = map.GetLength(1);
+            var raw = new double[width, height];
+            var dist = new double[width, height];
+            var strength = new double[width, height];
+            var walk = new bool[width, height];
+            var flt = new bool[width, height];
+            var fly = new bool[width, height];
+            for (var x = 0; x < width; x++)
+            {
+                for (var y = 0; y < height; y++)
+                {
+                    dist[x, y] = double.PositiveInfinity;
+                }
+            }
+
+            var frontier = new SortedSet<(double Cost, int X, int Y)>();
+            foreach (var s in sources)
+            {
+                if (s.X < 0 || s.Y < 0 || s.X >= width || s.Y >= height)
+                {
+                    continue;
+                }
+
+                if (dist[s.X, s.Y] != 0.0)
+                {
+                    dist[s.X, s.Y] = 0.0;
+                    frontier.Add((0.0, s.X, s.Y));
+                }
+
+                strength[s.X, s.Y] += s.Strength;
+                walk[s.X, s.Y] |= s.CanWalk;
+                flt[s.X, s.Y] |= s.CanFloat;
+                fly[s.X, s.Y] |= s.CanFly;
+            }
+
+            var maxCost = -System.Math.Log(0.02) / lambda;
+            while (frontier.Count > 0)
+            {
+                var c = frontier.Min;
+                frontier.Remove(c);
+                for (var dy = -1; dy <= 1; dy++)
+                {
+                    for (var dx = -1; dx <= 1; dx++)
+                    {
+                        var nx = c.X + dx;
+                        var ny = c.Y + dy;
+                        if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= width || ny >= height)
+                        {
+                            continue;
+                        }
+
+                        var terrain = map[nx, ny].Terrain;
+                        if (!terrain.CanTraverse(walk[c.X, c.Y], flt[c.X, c.Y], fly[c.X, c.Y]))
+                        {
+                            continue;
+                        }
+
+                        var nd = c.Cost + (fly[c.X, c.Y] ? 1.0 : terrain.MovementCost);
+                        if (nd > maxCost || nd >= dist[nx, ny])
+                        {
+                            continue;
+                        }
+
+                        if (!double.IsPositiveInfinity(dist[nx, ny]))
+                        {
+                            frontier.Remove((dist[nx, ny], nx, ny));
+                        }
+
+                        dist[nx, ny] = nd;
+                        strength[nx, ny] = strength[c.X, c.Y];
+                        walk[nx, ny] = walk[c.X, c.Y];
+                        flt[nx, ny] = flt[c.X, c.Y];
+                        fly[nx, ny] = fly[c.X, c.Y];
+                        frontier.Add((nd, nx, ny));
+                    }
+                }
+            }
+
+            for (var x = 0; x < width; x++)
+            {
+                for (var y = 0; y < height; y++)
+                {
+                    if (!double.IsPositiveInfinity(dist[x, y]))
+                    {
+                        raw[x, y] = strength[x, y] * System.Math.Exp(-lambda * dist[x, y]);
+                    }
+                }
+            }
+
+            return raw;
+        }
+
         private static InfluenceSource Land(int x, int y, double strength) =>
             new InfluenceSource(x, y, strength, canWalk: true, canFloat: false, canFly: false);
 
