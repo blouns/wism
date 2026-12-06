@@ -184,6 +184,15 @@ namespace Wism.Client.Modules.Profiles
                 if (pack.Kind == FeaturePackKind.Visual)
                 {
                     ValidatePackFile(report, modRoot, pack.Id, pack.PresentationCatalog, packPath, "visual-catalog-missing");
+                    var catalogPath = ResolvePackFile(modRoot, pack.Id, pack.PresentationCatalog);
+                    if (!string.IsNullOrWhiteSpace(pack.PresentationCatalog) && File.Exists(catalogPath))
+                    {
+                        var catalog = LoadObject(new ModKitValidationReport(), catalogPath, "pack-file-json-invalid");
+                        if (catalog != null)
+                        {
+                            PresentationSprites.Validate(report, Path.Combine(modRoot, "FeaturePacks", pack.Id), catalog, catalogPath);
+                        }
+                    }
                 }
                 else if (pack.Kind == FeaturePackKind.Flavor)
                 {
