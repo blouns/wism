@@ -363,12 +363,15 @@ namespace Wism.Client.Pathing
             private readonly Tile target;
             private readonly bool ignoreClan;
             private readonly Predicate<Tile> admitTile;
-            private readonly PathNode[,] nodes;
-            private readonly bool[,] evaluated;
+            // Flattened x-major (index = x * height + y); multi-dimensional indexing is measurably slower here.
+            private readonly PathNode[] nodes;
+            private readonly bool[] evaluated;
+            private readonly int width;
+            private readonly int height;
             private readonly bool targetFree;
             private bool memoizeMovementCost;
-            public int Width => this.map.GetLength(0);
-            public int Height => this.map.GetLength(1);
+            public int Width => this.width;
+            public int Height => this.height;
 
             public LazyGraph(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan, Predicate<Tile> admitTile,
                 bool targetFree = false)
@@ -379,8 +382,10 @@ namespace Wism.Client.Pathing
                 this.ignoreClan = ignoreClan;
                 this.admitTile = admitTile;
                 this.targetFree = targetFree;
-                this.nodes = new PathNode[map.GetLength(0), map.GetLength(1)];
-                this.evaluated = new bool[map.GetLength(0), map.GetLength(1)];
+                this.width = map.GetLength(0);
+                this.height = map.GetLength(1);
+                this.nodes = new PathNode[this.width * this.height];
+                this.evaluated = new bool[this.width * this.height];
                 this.memoizeMovementCost = (admitTile == null || CostNeutralTileAdmission.IsCostNeutral(admitTile)) &&
                     HasBuiltInCosts(armies);
             }
@@ -455,7 +460,8 @@ namespace Wism.Client.Pathing
                 }
 
                 var cost = PathNode.GetMovementCost(tile, armiesToMove);
-                if (this.terrainCosts == null) this.terrainCosts = new TerrainCostEntry[8];
+                // Sized for every built-in terrain with and without a city, so it rarely grows.
+                if (this.terrainCosts == null) this.terrainCosts = new TerrainCostEntry[32];
                 else if (this.terrainCostCount == this.terrainCosts.Length)
                     Array.Resize(ref this.terrainCosts, this.terrainCostCount * 2);
                 this.terrainCosts[this.terrainCostCount++] = new TerrainCostEntry(info, terrainCost, hasCity, cost);
@@ -501,16 +507,17 @@ namespace Wism.Client.Pathing
             // Reads an already evaluated node without evaluating it; evaluation order affects memoization.
             public PathNode Peek(int x, int y)
             {
-                if (x < 0 || y < 0 || x >= this.Width || y >= this.Height || !this.evaluated[x, y]) return null;
-                return this.nodes[x, y];
+                if (x < 0 || y < 0 || x >= this.Width || y >= this.Height || !this.evaluated[x * this.height + y]) return null;
+                return this.nodes[x * this.height + y];
             }
 
             public PathNode this[int x, int y]
             {
                 get
                 {
-                    if (this.evaluated[x, y]) return this.nodes[x, y];
-                    this.evaluated[x, y] = true;
+                    var index = x * this.height + y;
+                    if (this.evaluated[index]) return this.nodes[index];
+                    this.evaluated[index] = true;
                     var tile = this.map[x, y];
                     // Naval traversal can inspect resident armies' virtual CanFloat property.
                     // Disable before invoking it; no full-world scan or cross-query state.
@@ -519,17 +526,25 @@ namespace Wism.Client.Pathing
                         this.memoizeMovementCost = false;
                     if (this.admitTile != null && !this.admitTile(tile)) return null;
                     if (!this.ignoreClan &&
-                        ((tile.HasArmies() && tile.Armies.Exists(army => army.Clan != this.armies[0].Clan)) ||
-                         (tile.HasVisitingArmies() && tile.VisitingArmies.Exists(army => army.Clan != this.armies[0].Clan))))
+                        ((tile.HasArmies() && HasOtherClan(tile.Armies, this.armies[0].Clan)) ||
+                         (tile.HasVisitingArmies() && HasOtherClan(tile.VisitingArmies, this.armies[0].Clan))))
                         return null;
                     // Leaving an occupied tile is not entering it: passengers may land
                     // after their carrier leaves. Destinations still require traversal.
                     if (tile.CanTraverseHere(this.armies, this.ignoreClan) ||
                         ReferenceEquals(tile, this.armies[0].Tile) ||
                         (this.ignoreClan && !this.targetFree && x == this.target.X && y == this.target.Y))
-                        this.nodes[x, y] = new IndexedPathNode { Distance = int.MaxValue, Value = tile, ArrayX = x, ArrayY = y };
-                    return this.nodes[x, y];
+                        this.nodes[index] = new IndexedPathNode { Distance = int.MaxValue, Value = tile, ArrayX = x, ArrayY = y };
+                    return this.nodes[index];
                 }
+            }
+
+            // Same order and predicate as List.Exists, without a closure allocation per evaluated tile.
+            private static bool HasOtherClan(List<Army> occupants, Clan clan)
+            {
+                for (var i = 0; i < occupants.Count; i++)
+                    if (occupants[i].Clan != clan) return true;
+                return false;
             }
         }
 
@@ -663,6 +678,11 @@ namespace Wism.Client.Pathing
 
             [ThreadStatic] private static PathNodeQueue spare;
 
+            // Largest buffer a released queue needed, capped below the large-object heap. A fresh source tree
+            // rents this size once instead of growing through every power of two; heap order is unaffected.
+            private const int MaxCapacityHint = 4096;
+            [ThreadStatic] private static int capacityHint;
+
             private PathNodeQueueEntry[] entries = Array.Empty<PathNodeQueueEntry>();
             private int count;
 
@@ -709,7 +729,8 @@ namespace Wism.Client.Pathing
             private void Grow()
             {
                 var old = this.entries;
-                var grown = ArrayPool<PathNodeQueueEntry>.Shared.Rent(Math.Max(InitialCapacity, old.Length * 2));
+                var size = old.Length == 0 ? Math.Max(InitialCapacity, capacityHint) : old.Length * 2;
+                var grown = ArrayPool<PathNodeQueueEntry>.Shared.Rent(size);
                 Array.Copy(old, grown, this.count);
                 if (old.Length > 0)
                 {
@@ -718,6 +739,10 @@ namespace Wism.Client.Pathing
                 }
 
                 this.entries = grown;
+                if (grown.Length > capacityHint)
+                {
+                    capacityHint = Math.Min(grown.Length, MaxCapacityHint);
+                }
             }
 
             public void Enqueue(PathNode node, float distance)

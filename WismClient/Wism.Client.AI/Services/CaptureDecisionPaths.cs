@@ -54,8 +54,10 @@ namespace Wism.Client.AI.Services
         // an LRU smaller than a cyclic pass evicts every tree before its reuse.
         private const int MaxTrees = 32;
         private readonly DijkstraPathingStrategy treeRouter = new DijkstraPathingStrategy();
-        private readonly List<KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>> trees =
-            new List<KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>>();
+        // Least-recently-used order is kept by use stamps rather than move-to-front shifting; eviction picks
+        // the oldest stamp, which is the entry move-to-front would have left last.
+        private readonly List<TreeEntry> trees = new List<TreeEntry>();
+        private long treeClock;
 
         private bool TryTreeRoute(Tile[,] map, List<Army> armies, Tile target, bool ignoreClan,
             out IList<Tile> path, out float distance)
@@ -69,17 +71,15 @@ namespace Wism.Client.AI.Services
             else if (Inner.GetType() == typeof(AStarPathingStrategy)) dijkstra = treeRouter;
             else return false;
 
-            var key = new Query(map, armies, null, ignoreClan);
-            DijkstraPathingStrategy.SourceTree tree = null;
-            var treeIndex = -1;
+            TreeEntry entry = null;
             for (var i = 0; i < trees.Count; i++)
             {
-                if (!trees[i].Key.Equals(key)) continue;
-                tree = trees[i].Value;
-                treeIndex = i;
+                if (!trees[i].Key.Matches(map, armies, null, ignoreClan)) continue;
+                entry = trees[i];
                 break;
             }
 
+            var tree = entry?.Tree;
             if (tree == null)
             {
                 // Copy: the tree outlives this call, and callers may reuse their list.
@@ -94,20 +94,25 @@ namespace Wism.Client.AI.Services
             catch
             {
                 // A search interrupted mid-relaxation cannot be resumed exactly.
-                if (treeIndex >= 0) trees.RemoveAt(treeIndex);
+                if (entry != null) trees.Remove(entry);
                 tree.Release();
                 throw;
             }
 
-            if (treeIndex != 0)
+            if (entry != null)
             {
-                if (treeIndex > 0) trees.RemoveAt(treeIndex);
-                trees.Insert(0, new KeyValuePair<Query, DijkstraPathingStrategy.SourceTree>(key, tree));
-                if (trees.Count > MaxTrees)
-                {
-                    trees[trees.Count - 1].Value.Release();
-                    trees.RemoveAt(trees.Count - 1);
-                }
+                entry.LastUse = ++treeClock;
+                return true;
+            }
+
+            trees.Add(new TreeEntry(new Query(map, armies, null, ignoreClan), tree, ++treeClock));
+            if (trees.Count > MaxTrees)
+            {
+                var oldest = 0;
+                for (var i = 1; i < trees.Count; i++)
+                    if (trees[i].LastUse < trees[oldest].LastUse) oldest = i;
+                trees[oldest].Tree.Release();
+                trees.RemoveAt(oldest);
             }
             return true;
         }
@@ -117,11 +122,24 @@ namespace Wism.Client.AI.Services
             if (disposed) return;
             disposed = true;
             routes.Clear();
-            foreach (var entry in trees) entry.Value.Release();
+            foreach (var entry in trees) entry.Tree.Release();
             trees.Clear();
             var callback = release;
             release = null;
             callback?.Invoke();
+        }
+
+        private sealed class TreeEntry
+        {
+            internal readonly Query Key;
+            internal readonly DijkstraPathingStrategy.SourceTree Tree;
+            internal long LastUse;
+            internal TreeEntry(Query key, DijkstraPathingStrategy.SourceTree tree, long lastUse)
+            {
+                Key = key;
+                Tree = tree;
+                LastUse = lastUse;
+            }
         }
 
         private sealed class Route
@@ -161,6 +179,16 @@ namespace Wism.Client.AI.Services
                     armies.Length != other.armies.Length) return false;
                 for (var i = 0; i < armies.Length; i++)
                     if (!ReferenceEquals(armies[i], other.armies[i])) return false;
+                return true;
+            }
+
+            // Equals against the key the arguments would build, without building it.
+            internal bool Matches(Tile[,] otherMap, List<Army> otherArmies, Tile otherTarget, bool otherIgnoreClan)
+            {
+                if (!ReferenceEquals(map, otherMap) || !ReferenceEquals(target, otherTarget) ||
+                    ignoreClan != otherIgnoreClan || armies.Length != otherArmies.Count) return false;
+                for (var i = 0; i < armies.Length; i++)
+                    if (!ReferenceEquals(armies[i], otherArmies[i])) return false;
                 return true;
             }
             public override bool Equals(object obj) => obj is Query other && Equals(other);

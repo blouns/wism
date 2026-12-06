@@ -255,6 +255,46 @@ namespace Wism.Client.Test.AI
         }
 
         [Test]
+        public void OverflowEvictsLeastRecentlyUsedSearchAndKeepsRefreshedOne()
+        {
+            // Exactness guard for the 32-search bound: a refreshed search survives, the stalest is evicted.
+            var openMap = new Tile[16, 12];
+            var grass = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            for (var x = 0; x < openMap.GetLength(0); x++)
+                for (var y = 0; y < openMap.GetLength(1); y++)
+                    openMap[x, y] = new Tile { X = x, Y = y, Terrain = grass };
+            World.CreateWorld(openMap);
+            var player = Game.Current.GetCurrentPlayer();
+            var stacks = new List<List<Army>>();
+            for (var i = 0; i < 33; i++)
+                stacks.Add(new List<Army> { player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), openMap[1 + (i % 12), 1 + (i % 4)]) });
+            var far = openMap[15, 11];
+            var mid = openMap[14, 10];
+
+            var cache = Create();
+            using ((IDisposable)cache)
+            {
+                for (var i = 0; i < 32; i++)
+                    cache.FindShortestRoute(openMap, stacks[i], far, out _, out _, false);
+                // Refresh the oldest search, then overflow with a new stack.
+                cache.FindShortestRoute(openMap, stacks[0], mid, out _, out _, false);
+                cache.FindShortestRoute(openMap, stacks[32], far, out _, out _, false);
+
+                foreach (var (index, evicted) in new[] { (0, false), (2, false), (1, true) })
+                {
+                    var target = openMap[13 - index, 9];
+                    new DijkstraPathingStrategy().FindShortestRoute(openMap, stacks[index], target, out var expected, out var expectedCost, false);
+                    probe.ResetPaths();
+                    cache.FindShortestRoute(openMap, stacks[index], target, out var actual, out var actualCost, false);
+                    Assert.That(actual, Is.EqualTo(expected), $"Route {index}");
+                    Assert.That(actualCost, Is.EqualTo(expectedCost), $"Cost {index}");
+                    if (evicted) Assert.That(probe.ExpandedNodes, Is.GreaterThan(0), $"Stack {index} should have been evicted");
+                    else Assert.That(probe.ExpandedNodes, Is.Zero, $"Stack {index} should still be cached");
+                }
+            }
+        }
+
+        [Test]
         public void DisposalReleasesOnceAndNextScopeRecomputes()
         {
             var releases = 0;
