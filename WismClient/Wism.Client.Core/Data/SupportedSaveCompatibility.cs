@@ -13,6 +13,7 @@ namespace Wism.Client.Data
         public const string OriginalIlluriaFingerprint = "4637685eeeef639796d5089d7dc1eb151125f61ba2fef0a1f668897473c97eb4";
         public const string CorrectedIlluriaFingerprint = "6f0f8e55063948014dab9a93dcd496393523269a2cdbe57d5f4b7c9620b543c8";
         public const string TombArtIlluriaFingerprint = "b4f5ee3b87981333a21ea6ef6777634c3ec0d937aaea351ed973d861d5e75613";
+        public const string IlluriaOnlyFingerprint = "33e568ccb5d74c7414d6360b48717fe7532c73a276fdb7bf7af187105717d1d0";
 
         private sealed class Site
         {
@@ -124,11 +125,13 @@ namespace Wism.Client.Data
                 return false;
 
             var original = IsBundledIlluria(saved, OriginalIlluriaFingerprint);
+            var restricted = IsBundledIlluria(installed.Selection, IlluriaOnlyFingerprint);
             var correctedToArt = IsBundledIlluria(saved, CorrectedIlluriaFingerprint) &&
-                IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint);
+                (IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint) || restricted);
+            var tombToRestricted = IsBundledIlluria(saved, TombArtIlluriaFingerprint) && restricted;
             if (!(original && (IsBundledIlluria(installed.Selection, CorrectedIlluriaFingerprint) ||
-                               IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint))) &&
-                !correctedToArt)
+                               IsBundledIlluria(installed.Selection, TombArtIlluriaFingerprint) || restricted)) &&
+                !correctedToArt && !tombToRestricted)
                 return false;
 
             try { ValidateSiteLinks(world); }
@@ -136,7 +139,7 @@ namespace Wism.Client.Data
 
             // A resaved historical campaign retains its 39 sites even under the corrected selection.
             return MatchesSites(world, OriginalSites) ||
-                (correctedToArt && MatchesSites(world, CorrectedSites));
+                ((correctedToArt || tombToRestricted) && MatchesSites(world, CorrectedSites));
         }
 
         private static bool MatchesSites(WorldEntity world, Dictionary<string, Site> sites)

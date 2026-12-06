@@ -279,6 +279,90 @@ Monolyth,94,33,Ruins";
         return world;
     }
 
+    [TestCase(SupportedSaveCompatibility.OriginalIlluriaFingerprint, true)]
+    [TestCase(SupportedSaveCompatibility.CorrectedIlluriaFingerprint, true)]
+    [TestCase(SupportedSaveCompatibility.CorrectedIlluriaFingerprint, false)]
+    [TestCase(SupportedSaveCompatibility.TombArtIlluriaFingerprint, true)]
+    [TestCase(SupportedSaveCompatibility.TombArtIlluriaFingerprint, false)]
+    public void IlluriaOnlyDistribution_LoadsExactPriorUnmoddedLayoutsWithoutMutation(string fingerprint, bool historical)
+    {
+        var directory = CreateIlluriaDistribution();
+        var world = historical ? OriginalWorld() : CorrectedWorld();
+        world.Locations[0].Searched = true;
+        world.Locations[1].Monster = "Dragon";
+        var saved = Selection(fingerprint);
+        var before = JsonConvert.SerializeObject(new { world, saved });
+        var report = ModKitSelectionService.VerifySavedSelection(directory, saved);
+        Assert.That(report.Selection!.ContentFingerprint, Is.EqualTo(SupportedSaveCompatibility.IlluriaOnlyFingerprint));
+        Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, world), Is.True);
+        Assert.That(JsonConvert.SerializeObject(new { world, saved }), Is.EqualTo(before));
+        var current = ModKitSelectionService.VerifySavedSelection(directory, report.Selection);
+        Assert.That(current.IsLoadable, Is.True, "A save recorded under the new exact selection must reload normally.");
+    }
+
+    [Test]
+    public void IlluriaOnlyDistribution_ContainsOnlyRequiredBaseAndIlluriaData()
+    {
+        var source = Path.Combine(TestContext.CurrentContext.TestDirectory, "mod");
+        var directory = CreateIlluriaDistribution();
+        var expected = new[]
+        {
+            "Army.json", "Artifact.json", "Clan.json", "ClanTerrainModifier.json", "Hero.json", "Terrain.json",
+            "Profiles/classic-warlords/profile.json", "Worlds/Illuria/City.json",
+            "Worlds/Illuria/Location.json", "Worlds/Illuria/Map.json", "Worlds/Illuria/SiteAnchor.json"
+        };
+        var actual = Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(directory, path).Replace('\\', '/')).ToArray();
+        Assert.That(actual, Is.EquivalentTo(expected));
+        foreach (var name in expected.Where(name => !name.StartsWith("Profiles/", StringComparison.Ordinal)))
+            Assert.That(File.ReadAllBytes(Path.Combine(directory, name)), Is.EqualTo(File.ReadAllBytes(Path.Combine(source, name))));
+        Assert.That(ModKitValidator.ValidateModRoot(directory).IsValid, Is.True);
+        var profile = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(directory, expected[6])));
+        Assert.That(((Newtonsoft.Json.Linq.JArray)profile["enabledPacks"]!).Count, Is.Zero);
+    }
+
+    [TestCase("unknown-source")]
+    [TestCase("unknown-destination")]
+    [TestCase("pack")]
+    [TestCase("site-move")]
+    [TestCase("site-terrain")]
+    [TestCase("other-error")]
+    [TestCase("original-with-corrected-world")]
+    public void IlluriaOnlyDistribution_RejectsUnreviewedTransitions(string change)
+    {
+        var world = CorrectedWorld();
+        var saved = Selection(SupportedSaveCompatibility.TombArtIlluriaFingerprint);
+        var report = Installed();
+        report.Selection.ContentFingerprint = SupportedSaveCompatibility.IlluriaOnlyFingerprint;
+        switch (change)
+        {
+            case "unknown-source": saved.ContentFingerprint = new string('0', 64); break;
+            case "unknown-destination": report.Selection.ContentFingerprint = new string('1', 64); break;
+            case "pack": saved.PackIds = new[] { "pack-dusklands-visual" }; break;
+            case "site-move":
+                var site = world.Locations[0];
+                world.Tiles[site.X + site.Y * 109].LocationShortName = null;
+                site.X = 0; site.Y = 0;
+                world.Tiles[0].LocationShortName = site.LocationShortName;
+                world.Tiles[0].TerrainShortName = "Temple";
+                SupportedSaveCompatibility.ValidateSiteLinks(world);
+                break;
+            case "site-terrain": world.Tiles[world.Locations[0].X + world.Locations[0].Y * 109].TerrainShortName = "Grass"; break;
+            case "other-error": report.Add(ModKitValidationSeverity.Error, "invalid-content", "Invalid.", null); break;
+            case "original-with-corrected-world": saved.ContentFingerprint = SupportedSaveCompatibility.OriginalIlluriaFingerprint; break;
+        }
+        var before = JsonConvert.SerializeObject(new { world, saved });
+        Assert.That(SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(report, saved, world), Is.False);
+        Assert.That(JsonConvert.SerializeObject(new { world, saved }), Is.EqualTo(before));
+    }
+
+    private static string CreateIlluriaDistribution()
+    {
+        var path = Path.Combine(TestContext.CurrentContext.WorkDirectory, "illuria-distribution-" + Guid.NewGuid().ToString("N"));
+        IlluriaDistributionContent.CopyTo(Path.Combine(TestContext.CurrentContext.TestDirectory, "mod"), path);
+        return path; // Retained fixture content; never touches player saves.
+    }
+
     private static ModKitSelectionEntity Selection(string fingerprint) => new()
     {
         SchemaVersion = 1, ProfileId = "classic-warlords", ProfileVersion = "1.0.0",

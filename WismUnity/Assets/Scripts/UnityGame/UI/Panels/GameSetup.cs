@@ -179,6 +179,7 @@ public class GameSetup : MonoBehaviour
 
     public void ModSettingsButton()
     {
+        if (!Application.CanStreamedLevelBeLoaded(ModSettingsScene)) return;
         if (startPresentation != null && startPresentation.IsPresenting) return;
         if (!UnityModKitRuntimeSelection.HasSelection)
         {
@@ -750,6 +751,12 @@ public class GameSetup : MonoBehaviour
 
     private void EnsureModSettingsButton()
     {
+        if (!Application.CanStreamedLevelBeLoaded(ModSettingsScene))
+        {
+            var unavailable = GameObject.Find(ModSettingsButtonName);
+            if (unavailable != null) unavailable.SetActive(false);
+            return;
+        }
         if (GameObject.Find(ModSettingsButtonName) != null)
         {
             return;
