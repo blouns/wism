@@ -11,6 +11,8 @@
   "checksumAsset": "SHA256SUMS.txt",
   "requirements": {
     "bundledSavedGames": 0,
+    "bundledWorlds": ["Illuria"],
+    "bundledOptionalMods": [],
     "preserveExistingUserSaves": true,
     "exactBuildSourceAndRuntimeHashes": true
   },
