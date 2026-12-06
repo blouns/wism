@@ -220,6 +220,7 @@ public sealed class LazyPathingEquivalenceTests
     [TestCase("LightInfantry", 6)]
     [TestCase("Pegasus", 4)]
     [TestCase("Navy", 5)]
+    [TestCase("Mounted", 6)]
     public void ConstrainedSourceTreeAndCostNeutralAdmissionMatchIndependentConstrainedSearch(string kind, int budget)
     {
         // Mirrors GarrisonPolicy's approach admission: a room check plus a box around the mover.
@@ -249,8 +250,26 @@ public sealed class LazyPathingEquivalenceTests
                         map[x, y].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Water"));
         }
 
-        var mover = player.ConscriptArmy(ModFactory.FindArmyInfo(kind), source);
+        var mover = player.ConscriptArmy(ModFactory.FindArmyInfo(kind == "Mounted" ? "Pegasus" : kind), source);
         var armies = new List<Army> { mover };
+        if (kind == "Mounted")
+        {
+            // A hero riding a flyer pays 1 on city tiles and 2 on other grass: same terrain, different cost.
+            armies.Add(player.HireHero(source));
+            foreach (var corner in new[] { map[3, 2], map[10, 9] })
+            {
+                var city = City.Create(new Wism.Client.Modules.Infos.CityInfo
+                {
+                    ShortName = "Mounted" + corner.X, DisplayName = "Mounted" + corner.X, Income = 20,
+                    ProductionInfos = Array.Empty<Wism.Client.Modules.Infos.ProductionInfo>()
+                });
+                World.Current.AddCity(city, corner);
+                player.ClaimCity(city);
+                foreach (var cell in city.GetTiles())
+                    cell.Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));
+            }
+        }
+
         foreach (var point in new[] { (5, 5), (9, 7), (8, 4), (6, 8) })
         {
             map[point.Item1, point.Item2].Terrain = Terrain.Create(ModFactory.FindTerrainInfo("Grass"));

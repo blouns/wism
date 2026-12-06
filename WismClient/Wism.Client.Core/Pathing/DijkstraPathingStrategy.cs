@@ -428,8 +428,66 @@ namespace Wism.Client.Pathing
                     : ComputeDiagonalBias(dx, dy);
                 var indexed = (IndexedPathNode)neighbor;
                 if (!indexed.MovementCost.HasValue)
-                    indexed.MovementCost = PathNode.GetMovementCost(neighbor.Value, armiesToMove);
+                    indexed.MovementCost = this.GetTileMovementCost(neighbor.Value, armiesToMove);
                 return diagonalBias + indexed.MovementCost.Value;
+            }
+
+            // With the built-in rules, a fixed stack's cost to enter a tile depends only on the terrain's
+            // info and movement cost and on whether the tile has a city, except for the Navy coastal-water rule.
+            private TerrainCostEntry[] terrainCosts;
+            private int terrainCostCount;
+            private int navyInStack = -1;
+
+            private int GetTileMovementCost(Tile tile, List<Army> armiesToMove)
+            {
+                var terrain = tile.Terrain;
+                if (!ReferenceEquals(armiesToMove, this.armies) || terrain == null || this.IsNavyWater(terrain))
+                    return PathNode.GetMovementCost(tile, armiesToMove);
+
+                var info = terrain.Info;
+                var terrainCost = terrain.MovementCost;
+                var hasCity = tile.HasCity();
+                for (var i = 0; i < this.terrainCostCount; i++)
+                {
+                    var entry = this.terrainCosts[i];
+                    if (ReferenceEquals(entry.Info, info) && entry.TerrainCost == terrainCost && entry.HasCity == hasCity)
+                        return entry.Cost;
+                }
+
+                var cost = PathNode.GetMovementCost(tile, armiesToMove);
+                if (this.terrainCosts == null) this.terrainCosts = new TerrainCostEntry[8];
+                else if (this.terrainCostCount == this.terrainCosts.Length)
+                    Array.Resize(ref this.terrainCosts, this.terrainCostCount * 2);
+                this.terrainCosts[this.terrainCostCount++] = new TerrainCostEntry(info, terrainCost, hasCity, cost);
+                return cost;
+            }
+
+            private bool IsNavyWater(Terrain terrain)
+            {
+                if (this.navyInStack < 0)
+                {
+                    this.navyInStack = 0;
+                    foreach (var army in this.armies)
+                        if (army.ShortName == "Navy") this.navyInStack = 1;
+                }
+
+                return this.navyInStack == 1 && terrain.ShortName == "Water";
+            }
+
+            private struct TerrainCostEntry
+            {
+                public readonly Wism.Client.Modules.Infos.TerrainInfo Info;
+                public readonly int TerrainCost;
+                public readonly bool HasCity;
+                public readonly int Cost;
+
+                public TerrainCostEntry(Wism.Client.Modules.Infos.TerrainInfo info, int terrainCost, bool hasCity, int cost)
+                {
+                    this.Info = info;
+                    this.TerrainCost = terrainCost;
+                    this.HasCity = hasCity;
+                    this.Cost = cost;
+                }
             }
 
             private static readonly float UnitDiagonalBias = ComputeDiagonalBias(1, 1);
