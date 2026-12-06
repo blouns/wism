@@ -17,6 +17,7 @@ try
         "validate" => RunValidate(options),
         "proof" => RunProof(options),
         "world" => RunWorld(args, options),
+        "import-warlords" => RunImportWarlords(options),
         _ => Usage()
     };
 }
@@ -109,6 +110,75 @@ static int RunWorldBuildNearIlluria(CliOptions options)
     }
 
     return 0;
+}
+
+static int RunImportWarlords(CliOptions options)
+{
+    if (string.IsNullOrWhiteSpace(options.WarlordsFolder) || string.IsNullOrWhiteSpace(options.Output))
+    {
+        Console.Error.WriteLine("Usage: Wism.ModKit.Cli import-warlords warlords=<your Warlords folder> out=<new mod folder> [modId=warlords-classic] [overwrite=true] [--json]");
+        return 2;
+    }
+
+    var import = Wism.ModKit.Warlords.WarlordsModImporter.Import(new Wism.ModKit.Warlords.WarlordsImportOptions
+    {
+        SourceFolder = options.WarlordsFolder,
+        OutputFolder = Path.GetFullPath(options.Output),
+        ModId = options.ImportModId,
+        Overwrite = options.Overwrite
+    });
+
+    ModKitValidationReport modKit = null;
+    WorldKitValidationReport worldKit = null;
+    if (import.Succeeded)
+    {
+        modKit = ModKitValidator.ValidateModRoot(import.OutputFolder);
+        worldKit = WorldKitValidator.ValidateModRoot(import.OutputFolder, import.WorldId);
+    }
+
+    var ok = import.Succeeded && modKit.IsValid && worldKit.IsValid;
+    if (options.Json)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            status = ok ? "Passed" : "Failed",
+            import.BuildId,
+            import.ProfileId,
+            import.WorldId,
+            import.ClanCount,
+            import.CityCount,
+            import.LocationCount,
+            import.Errors,
+            import.Warnings,
+            import.FilesWritten,
+            modKitIssues = modKit?.Issues.Select(issue => issue.ToString()),
+            worldKitIssues = worldKit?.Issues.Select(issue => issue.ToString())
+        }, JsonOptions()));
+    }
+    else
+    {
+        if (!import.Succeeded)
+        {
+            Console.WriteLine("Warlords import failed:");
+            foreach (var error in import.Errors)
+            {
+                Console.WriteLine("  " + error);
+            }
+
+            return 1;
+        }
+
+        Console.WriteLine($"Imported build {import.BuildId} to {import.OutputFolder}");
+        Console.WriteLine($"Profile {import.ProfileId}, world {import.WorldId}: {import.ClanCount} clans, {import.CityCount} cities, {import.LocationCount} locations.");
+        Console.WriteLine($"Mod Kit validation: {(modKit.IsValid ? "Passed" : "Failed")}; world validation: {worldKit.Status}.");
+        foreach (var issue in modKit.Issues.Select(i => i.ToString()).Concat(worldKit.Issues.Select(i => i.ToString())))
+        {
+            Console.WriteLine("  " + issue);
+        }
+    }
+
+    return ok ? 0 : 1;
 }
 
 static int RunValidate(CliOptions options)
@@ -555,7 +625,7 @@ static void PrintWorldValidation(WorldKitValidationReport report)
 
 static int Usage()
 {
-    Console.WriteLine("Usage: Wism.ModKit.Cli [validate|proof] [repo=path] [modRoot=path] [profile=classic-warlords] [packs=a,b] [out=path] [runId=id] [unityManifest=path] [unityStatusManifest=path] [unityTestResults=path] [runAgent=true] [--json]");
+    Console.WriteLine("Usage: Wism.ModKit.Cli [validate|proof|import-warlords] [repo=path] [modRoot=path] [profile=classic-warlords] [packs=a,b] [out=path] [runId=id] [unityManifest=path] [unityStatusManifest=path] [unityTestResults=path] [runAgent=true] [--json]");
     Console.WriteLine("       Wism.ModKit.Cli world validate [repo=path] [modRoot=path] [world=TestWorld] [players=N] [clans=a,b] [--json]");
     Console.WriteLine("       Wism.ModKit.Cli world build-near-illuria [repo=path] [source=Illuria] [world=Near-Illuria] [profile=near-illuria] [unityModRoot=path] [copyUnity=true] [--json]");
     return 2;
@@ -588,6 +658,9 @@ sealed class CliOptions
     public bool CopyToUnity { get; private set; } = true;
     public bool ProfileWasSpecified { get; private set; }
     public bool WorldWasSpecified { get; private set; }
+    public string WarlordsFolder { get; private set; } = string.Empty;
+    public string ImportModId { get; private set; } = "warlords-classic";
+    public bool Overwrite { get; private set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -620,6 +693,9 @@ sealed class CliOptions
         options.ActiveClans = ReadCsv(values, "clans");
         options.RunAgentPlayground = ReadBool(values, "runAgent", options.RunAgentPlayground);
         options.CopyToUnity = ReadBool(values, "copyUnity", options.CopyToUnity);
+        options.WarlordsFolder = Read(values, "warlords", options.WarlordsFolder);
+        options.ImportModId = Read(values, "modId", options.ImportModId);
+        options.Overwrite = ReadBool(values, "overwrite", options.Overwrite);
         return options;
     }
 

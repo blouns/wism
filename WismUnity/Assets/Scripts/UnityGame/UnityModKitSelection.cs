@@ -15,6 +15,76 @@ namespace Assets.Scripts.UnityGame.ModKit
     {
         public const string PluginModRoot = @"Assets\Plugins\WismClient\Mods";
 
+        /// <summary>Command-line switch that picks a named mod root for new games: -wismModRoot &lt;id&gt;.</summary>
+        public const string ModRootArgument = "-wismModRoot";
+
+        /// <summary>Folder that holds imported and other named mod roots, one folder per root.</summary>
+        public static string UserModsFolder => Path.Combine(Application.persistentDataPath, "Mods");
+
+        public static IReadOnlyList<ModRootEntry> DiscoverNamedModRoots()
+        {
+            return ModRootCatalog.Discover(new[] { UserModsFolder });
+        }
+
+        /// <summary>
+        /// The mod root for new games: the named root given by -wismModRoot, or the bundled plugin root.
+        /// An unknown id fails loudly rather than silently starting the bundled game.
+        /// </summary>
+        public static string SelectedModRoot
+        {
+            get
+            {
+                var id = ReadArgument(ModRootArgument);
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    return PluginModRoot;
+                }
+
+                var entry = ModRootCatalog.FindById(id, new[] { UserModsFolder });
+                if (entry == null)
+                {
+                    throw new InvalidOperationException($"Mod root '{id}' was not found in {UserModsFolder}.");
+                }
+
+                return entry.Path;
+            }
+        }
+
+        static string ReadArgument(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (var i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return args[i + 1];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The mod root a save needs. A save that names a root is loaded only from that root; a save
+        /// without one uses the bundled root as before.
+        /// </summary>
+        static string ResolveSavedModRoot(ModKitSelectionEntity savedSelection, string modRootOverride)
+        {
+            if (!string.IsNullOrWhiteSpace(modRootOverride) || string.IsNullOrWhiteSpace(savedSelection?.ModRootId))
+            {
+                return ResolveDefaultModRoot(modRootOverride, true);
+            }
+
+            var entry = ModRootCatalog.FindById(savedSelection.ModRootId, new[] { UserModsFolder });
+            if (entry == null)
+            {
+                throw new InvalidOperationException(
+                    $"This save needs the mod root '{savedSelection.ModRootId}', which is not installed in {UserModsFolder}.");
+            }
+
+            return entry.Path;
+        }
+
         public static UnityModKitSelectionReport Inspect(
             string profileId,
             string[] packIds,
@@ -75,7 +145,7 @@ namespace Assets.Scripts.UnityGame.ModKit
             ModKitSelectionEntity savedSelection,
             string modRootOverride)
         {
-            var modRoot = ResolveDefaultModRoot(modRootOverride, true);
+            var modRoot = ResolveSavedModRoot(savedSelection, modRootOverride);
             var report = CreateBaseReport(
                 savedSelection == null ? ModularGameProfileCatalog.DefaultProfileId : savedSelection.ProfileId,
                 savedSelection == null ? Array.Empty<string>() : savedSelection.PackIds,

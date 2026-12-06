@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Wism.Client.Core\Wism.Client.Core.csproj" />
+    <ProjectReference Include="..\Wism.ModKit.Warlords\Wism.ModKit.Warlords.csproj" />
   </ItemGroup>
 
 </Project>

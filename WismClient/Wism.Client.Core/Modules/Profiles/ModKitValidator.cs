@@ -25,6 +25,7 @@ namespace Wism.Client.Modules.Profiles
                 return report;
             }
 
+            ValidateModRootManifest(report, modRoot);
             var clans = LoadStableIds<ClanInfo>(report, modRoot, "Clan.json", info => info.ShortName);
             var armies = LoadStableIds<ArmyInfo>(report, modRoot, "Army.json", info => info.ShortName);
             var artifacts = LoadStableIds<ArtifactInfo>(report, modRoot, "Artifact.json", info => info.ShortName);
@@ -34,6 +35,31 @@ namespace Wism.Client.Modules.Profiles
             ValidateFeaturePacks(report, modRoot, clans, armies, artifacts);
 
             return report;
+        }
+
+        private static void ValidateModRootManifest(ModKitValidationReport report, string modRoot)
+        {
+            var path = Path.Combine(modRoot, ModRootManifest.FileName);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var manifest = LoadManifest<ModRootManifest>(report, path, "mod-root-manifest-invalid");
+            if (manifest == null)
+            {
+                return;
+            }
+
+            if (!ModRootManifest.IsValidId(manifest.Id))
+            {
+                report.Add(ModKitValidationSeverity.Error, "mod-root-id-invalid", "modroot.json requires an id of 1-64 ASCII letters, digits, '-', '_' or '.'.", path);
+            }
+
+            if (manifest.SchemaVersion != 1)
+            {
+                report.Add(ModKitValidationSeverity.Error, "mod-root-schema-unsupported", $"modroot.json schema version {manifest.SchemaVersion} is not supported.", path);
+            }
         }
 
         private static void ValidateClanPresentation(ModKitValidationReport report, string modRoot)
@@ -96,6 +122,19 @@ namespace Wism.Client.Modules.Profiles
                 {
                     ValidateWorldExists(report, modRoot, profile.Launch.World, profilePath, "profile-launch-world-missing");
                 }
+
+                if (profile.Launch?.Clans != null)
+                {
+                    var playable = LaunchClanCount.PlayableClanShortNames(modRoot).Count;
+                    if (profile.Launch.Clans.Value < 1 || profile.Launch.Clans.Value > playable)
+                    {
+                        report.Add(
+                            ModKitValidationSeverity.Error,
+                            "profile-launch-clans-invalid",
+                            $"Profile launch asks for {profile.Launch.Clans.Value} clans, but Clan.json has {playable} playable clans.",
+                            profilePath);
+                    }
+                }
             }
         }
 
@@ -145,6 +184,15 @@ namespace Wism.Client.Modules.Profiles
                 if (pack.Kind == FeaturePackKind.Visual)
                 {
                     ValidatePackFile(report, modRoot, pack.Id, pack.PresentationCatalog, packPath, "visual-catalog-missing");
+                    var catalogPath = ResolvePackFile(modRoot, pack.Id, pack.PresentationCatalog);
+                    if (!string.IsNullOrWhiteSpace(pack.PresentationCatalog) && File.Exists(catalogPath))
+                    {
+                        var catalog = LoadObject(new ModKitValidationReport(), catalogPath, "pack-file-json-invalid");
+                        if (catalog != null)
+                        {
+                            PresentationSprites.Validate(report, Path.Combine(modRoot, "FeaturePacks", pack.Id), catalog, catalogPath);
+                        }
+                    }
                 }
                 else if (pack.Kind == FeaturePackKind.Flavor)
                 {
