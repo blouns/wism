@@ -214,6 +214,69 @@ namespace Wism.Client.Test.AI
             Assert.That(perCompute, Is.LessThanOrEqualTo(EscapingFields + 512));
         }
 
+        [Test]
+        public void RepeatedCompute_ReusesOutputFields()
+        {
+            var map = FillMap(32, 32, MakeTerrain("road", movement: 1, walk: true));
+            var friendly = new[] { Land(2, 2, Strong), Land(20, 9, Weak) };
+            var enemy = new[] { Land(15, 15, Strong) };
+            var field = new ForwardFeedInfluenceMap();
+            for (var warmup = 0; warmup < 3; warmup++)
+            {
+                field.Compute(map, friendly, enemy);
+            }
+
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            field.Compute(map, friendly, enemy);
+            var allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+
+            // Less than one 32x32 double field: no output grid is allocated per turn.
+            Assert.That(allocated, Is.LessThan(32 * 32 * 8));
+        }
+
+        [Test]
+        public void ReusedField_MatchesFreshField_WhenReachShrinksOrSourcesVanish()
+        {
+            var road = MakeTerrain("road", movement: 1, walk: true);
+            var hill = MakeTerrain("hill", movement: 3, walk: true);
+            var map = new Tile[19, 13];
+            for (var x = 0; x < 19; x++)
+            {
+                for (var y = 0; y < 13; y++)
+                {
+                    map[x, y] = new Tile { X = x, Y = y, Terrain = (x + y) % 4 == 0 ? hill : road };
+                }
+            }
+
+            var wide = new[] { Land(1, 1, Strong), Land(17, 11, Strong), Land(9, 6, 20.0) };
+            var narrow = new[] { Land(4, 4, Weak) };
+            var passes = new[]
+            {
+                (wide, (InfluenceSource[])wide),
+                (narrow, NoSources),
+                (NoSources, narrow),
+                (wide, narrow)
+            };
+
+            var reused = new ForwardFeedInfluenceMap();
+            foreach (var (friendly, enemy) in passes)
+            {
+                reused.Compute(map, friendly, enemy);
+                var fresh = new ForwardFeedInfluenceMap();
+                fresh.Compute(map, friendly, enemy);
+                for (var x = 0; x < 19; x++)
+                {
+                    for (var y = 0; y < 13; y++)
+                    {
+                        Assert.That(reused.GetRawFriendly(map[x, y]), Is.EqualTo(fresh.GetRawFriendly(map[x, y])));
+                        Assert.That(reused.GetRawEnemy(map[x, y]), Is.EqualTo(fresh.GetRawEnemy(map[x, y])));
+                        Assert.That(reused.GetFriendly(x, y), Is.EqualTo(fresh.GetFriendly(x, y)));
+                        Assert.That(reused.GetEnemy(x, y), Is.EqualTo(fresh.GetEnemy(x, y)));
+                    }
+                }
+            }
+        }
+
         private static double[,] ReferenceFlood(Tile[,] map, InfluenceSource[] sources, double lambda)
         {
             var width = map.GetLength(0);

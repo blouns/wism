@@ -115,11 +115,12 @@ namespace Wism.Client.AI.InfluenceMaps
             this.width = map.GetLength(0);
             this.height = map.GetLength(1);
 
-            this.friendlyRaw = this.FloodChannel(friendlySources);
-            this.enemyRaw = this.FloodChannel(enemySources);
+            // Output grids are private and fully rewritten, so the previous turn's buffers are reused.
+            this.friendlyRaw = this.FloodChannel(friendlySources, this.friendlyRaw);
+            this.enemyRaw = this.FloodChannel(enemySources, this.enemyRaw);
 
-            this.friendlyCal = this.Calibrate(this.friendlyRaw);
-            this.enemyCal = this.Calibrate(this.enemyRaw);
+            this.friendlyCal = this.Calibrate(this.friendlyRaw, this.friendlyCal);
+            this.enemyCal = this.Calibrate(this.enemyRaw, this.enemyCal);
 
             this.ApplyMomentum();
         }
@@ -198,11 +199,12 @@ namespace Wism.Client.AI.InfluenceMaps
         ///     movement mask of the dominant (nearest) source reaching it; raw influence at a cell
         ///     is that strength attenuated by exp(-lambda * costDistance).
         /// </summary>
-        private double[,] FloodChannel(IReadOnlyList<InfluenceSource> sources)
+        private double[,] FloodChannel(IReadOnlyList<InfluenceSource> sources, double[,] buffer)
         {
-            var raw = new double[this.width, this.height];
+            var raw = this.FitGrid(buffer);
             if (sources == null || sources.Count == 0)
             {
+                Array.Clear(raw, 0, raw.Length);
                 return raw;
             }
 
@@ -337,19 +339,25 @@ namespace Wism.Client.AI.InfluenceMaps
             {
                 for (var y = 0; y < this.height; y++)
                 {
-                    if (!double.IsPositiveInfinity(dist[x, y]))
-                    {
-                        raw[x, y] = ownerStrength[x, y] * Math.Exp(-this.Lambda * dist[x, y]);
-                    }
+                    raw[x, y] = double.IsPositiveInfinity(dist[x, y])
+                        ? 0.0
+                        : ownerStrength[x, y] * Math.Exp(-this.Lambda * dist[x, y]);
                 }
             }
 
             return raw;
         }
 
-        private double[,] Calibrate(double[,] rawField)
+        private double[,] FitGrid(double[,] buffer)
         {
-            var calibrated = new double[this.width, this.height];
+            return buffer != null && buffer.GetLength(0) == this.width && buffer.GetLength(1) == this.height
+                ? buffer
+                : new double[this.width, this.height];
+        }
+
+        private double[,] Calibrate(double[,] rawField, double[,] buffer)
+        {
+            var calibrated = this.FitGrid(buffer);
             var denominator = this.CalibrationReference > 0.0 ? this.CalibrationReference : 1.0;
 
             for (var x = 0; x < this.width; x++)
