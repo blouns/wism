@@ -790,21 +790,81 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         // Inspect a combat route for an adjacent blocker, but never issue movement
         // along that hypothetical route. Ordinary movement must avoid hostile stacks.
-        this.CapturePathing.FindShortestRoute(
-            World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
-        if (combatPath != null && combatPath.Count > 1)
+        // Built-in routes step to an adjacent tile first, so with no adjacent hostile army
+        // the combat route cannot yield a blocker and its search is skipped.
+        if (!HasAdjacentRouteSteps() || HasAdjacentHostileArmy(World.Current.Map, armies[0]))
         {
-            var next = combatPath[1];
-            if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
-                AiUtilities.IsInAttackRange(armies, next))
+            this.CapturePathing.FindShortestRoute(
+                World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
+            if (combatPath != null && combatPath.Count > 1)
             {
-                return next;
+                var next = combatPath[1];
+                if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
+                    AiUtilities.IsInAttackRange(armies, next))
+                {
+                    return next;
+                }
             }
         }
 
         this.CapturePathing.FindShortestRoute(
             World.Current.Map, armies, destination, out path, out _, ignoreClan: false);
         return null;
+    }
+
+    private static bool HasAdjacentRouteSteps()
+    {
+        var strategy = Game.Current.PathingStrategy;
+        return strategy != null && (strategy.GetType() == typeof(DijkstraPathingStrategy) ||
+            strategy.GetType() == typeof(AStarPathingStrategy));
+    }
+
+    private static bool HasAdjacentHostileArmy(Tile[,] map, Army army)
+    {
+        if (map == null)
+        {
+            return true;
+        }
+
+        var clan = army.Clan;
+        for (var dx = -1; dx <= 1; dx++)
+        {
+            for (var dy = -1; dy <= 1; dy++)
+            {
+                var x = army.X + dx;
+                var y = army.Y + dy;
+                if ((dx == 0 && dy == 0) || x < 0 || y < 0 || x >= map.GetLength(0) || y >= map.GetLength(1))
+                {
+                    continue;
+                }
+
+                var tile = map[x, y];
+                if (tile != null && (HasHostile(tile.VisitingArmies, clan) || HasHostile(tile.Armies, clan)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasHostile(List<Army> armies, Clan clan)
+    {
+        if (armies == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < armies.Count; i++)
+        {
+            if (armies[i].Clan != clan)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<Army> GetUsableSameTileArmies(IEnumerable<Army> armies)

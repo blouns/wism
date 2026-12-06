@@ -144,6 +144,69 @@ public class CaptureBlockerLegalityTests
         Assert.That(canPursue, Is.True);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BlockerProbeMatchesDirectSearchesAndSkipsCombatSearchWithoutAdjacentHostiles(bool adjacentHostile)
+    {
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.NewGame(controllers, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(controllers), Is.EqualTo(ActionState.Succeeded));
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("Sirians")));
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        Game.Current.Players.Add(enemy);
+        var map = new Tile[11, 11];
+        for (var x = 0; x < map.GetLength(0); x++)
+            for (var y = 0; y < map.GetLength(1); y++)
+                map[x, y] = new Tile { Terrain = MapBuilder.TerrainKinds["Grass"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        var attacker = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[2, 2]);
+        attacker.MovesRemaining = 30;
+        // Hostiles sit on the diagonal route either next to the stack or farther along it.
+        enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), adjacentHostile ? map[3, 3] : map[5, 5]);
+        var armies = new List<Army> { attacker };
+        var destination = map[8, 8];
+
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, armies, destination,
+            out var combatRoute, out _, ignoreClan: true);
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, armies, destination,
+            out var ordinaryRoute, out _, ignoreClan: false);
+        Assert.That(combatRoute.Count, Is.GreaterThan(1));
+        var expectedBlocker = adjacentHostile ? combatRoute[1] : null;
+        if (adjacentHostile) Assert.That(expectedBlocker, Is.SameAs(map[3, 3]), "setup: the hostile must be the next step");
+
+        var module = new CaptureModule(controllers.ArmyController, controllers.CityController,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        var find = typeof(CaptureModule).GetMethod("FindEnemyBlockerOnRoute", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var args = new object[] { armies, destination, null };
+        var probe = new Wism.Client.Diagnostics.PerformanceProbe(_ => { });
+        var prior = Wism.Client.Diagnostics.PerformanceProbe.Current;
+        Wism.Client.Diagnostics.PerformanceProbe.Current = probe;
+        object blocker;
+        try
+        {
+            blocker = find.Invoke(module, args);
+        }
+        finally
+        {
+            Wism.Client.Diagnostics.PerformanceProbe.Current = prior;
+        }
+
+        Assert.That(blocker, Is.SameAs(expectedBlocker));
+        if (adjacentHostile)
+        {
+            Assert.That(args[2], Is.Null);
+            Assert.That(probe.PathQueries, Is.EqualTo(1));
+        }
+        else
+        {
+            Assert.That((IList<Tile>)args[2], Is.EqualTo(ordinaryRoute));
+            Assert.That(probe.PathQueries, Is.EqualTo(1), "The combat route cannot matter without an adjacent hostile.");
+        }
+    }
+
     private static Fixture CreateFixture(string blockerTerrain, bool favorable)
     {
         var controllers = TestUtilities.CreateControllerProvider();
