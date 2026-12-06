@@ -89,6 +89,19 @@ namespace Wism.Client.Factories
 
         private static Game LoadSnapshot(GameEntity snapshot)
         {
+            Wism.Client.Modules.ModFactory.EnterLoadScope();
+            try
+            {
+                return LoadSnapshotCore(snapshot);
+            }
+            finally
+            {
+                Wism.Client.Modules.ModFactory.ExitLoadScope();
+            }
+        }
+
+        private static Game LoadSnapshotCore(GameEntity snapshot)
+        {
             Game.CreateEmpty();
 
             // Game settings

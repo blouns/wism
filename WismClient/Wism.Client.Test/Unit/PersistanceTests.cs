@@ -329,6 +329,38 @@ public class PersistanceTests
         // Performance guard: one location-mod read per world load, not one per location.
         Assert.That(LocationFactory.BuildersCreatedOnThread - buildersBefore, Is.EqualTo(1));
     }
+    [Test]
+    public void Load_ArtifactBoonsGetFreshInfosFromOneArtifactModRead()
+    {
+        var stonehenge = MapBuilder.FindLocation("Stonehenge");
+        stonehenge.Boon = new ArtifactBoon(new Artifact(ModFactory.FindArtifactInfo("Firesword")));
+        World.Current.AddLocation(stonehenge, World.Current.Map[2, 2]);
+        var crypt = MapBuilder.FindLocation("CryptKeeper");
+        crypt.Boon = new ArtifactBoon(new Artifact(ModFactory.FindArtifactInfo("Firesword")));
+        World.Current.AddLocation(crypt, World.Current.Map[2, 3]);
+        var snapshot = Game.Current.Snapshot();
+        var readsBefore = ModFactory.ArtifactInfoFileReadsOnThread;
+
+        GameFactory.Load(snapshot);
+
+        Assert.That(ModFactory.ArtifactInfoFileReadsOnThread - readsBefore, Is.EqualTo(1));
+        var expected = ModFactory.FindArtifactInfo("Firesword");
+        var infos = World.Current.GetLocations()
+            .FindAll(l => l.ShortName == "Stonehenge" || l.ShortName == "CryptKeeper")
+            .ConvertAll(l => ((ArtifactBoon)l.Boon).Artifact.Info);
+        Assert.That(infos, Has.Count.EqualTo(2));
+        foreach (var info in infos)
+        {
+            Assert.That(info.ShortName, Is.EqualTo(expected.ShortName));
+            Assert.That(info.DisplayName, Is.EqualTo(expected.DisplayName));
+            Assert.That(info.CombatBonus, Is.EqualTo(expected.CombatBonus));
+            Assert.That(info.CommandBonus, Is.EqualTo(expected.CommandBonus));
+            Assert.That(info.Interaction, Is.EqualTo(expected.Interaction));
+        }
+
+        // Each lookup still yields its own instance, as a per-lookup parse did.
+        Assert.That(infos[1], Is.Not.SameAs(infos[0]));
+    }
     [TestCase(false)]
     [TestCase(true)]
     public void Load_BlessingsReferenceRestoredWorldAndCanBeSavedAgain(bool replaceWorld)
