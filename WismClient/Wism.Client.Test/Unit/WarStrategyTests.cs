@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
@@ -236,6 +236,48 @@ public class WarStrategyTests
         Assert.That(friendlyGarrison.IsDead, Is.False);
         Assert.That(friendlyGarrison.Tile, Is.EqualTo(friendlyCityTile));
         Assert.That(enemy.GetArmies(), Is.Empty);
+    }
+
+    [TestCase(null, 5, 5, 5)]
+    [TestCase("other", 5, 5, 5)]
+    [TestCase("warlords-classic", 0, 0, 0)]
+    [TestCase("warlords-classic", 1, 0, 0)]
+    [TestCase("warlords-classic", 2, 1, 1)]
+    [TestCase("warlords-classic", 3, 1, 2)]
+    [TestCase("warlords-classic", 4, 1, 3)]
+    [TestCase("warlords-classic", 5, 1, 4)]
+    [TestCase("warlords-classic", 6, 1, 5)]
+    [TestCase("warlords-classic", 7, 2, 6)]
+    [TestCase("warlords-classic", 8, 2, 7)]
+    [TestCase("warlords-classic", 9, 3, 8)]
+    public void FortificationTier_DeterminesCombatBonusAndCaptureDamage(string root, int tier, int bonus, int remaining)
+    {
+        Game.CreateDefaultGame();
+        Game.Current.ModKitSelection = new Wism.Client.Data.Entities.ModKitSelectionEntity { ModRootId = root };
+        var owner = Game.Current.Players[1];
+        MapBuilder.AddCity(World.Current, 2, 2, "BanesCitadel", owner.Clan.ShortName);
+        var city = World.Current.Map[2, 2].City;
+        city.Defense = tier;
+        Assert.That(city.CombatDefenseBonus, Is.EqualTo(bonus));
+        city.CaptureAfterBattle(Game.Current.Players[0]);
+        Assert.That(city.Defense, Is.EqualTo(remaining));
+        city.CaptureAfterBattle(Game.Current.Players[0]);
+        Assert.That(city.Defense, Is.EqualTo(remaining));
+    }
+
+    [Test]
+    public void ImportedTreasury_CapsGrossBeforeUpkeep()
+    {
+        Game.CreateDefaultGame();
+        Game.Current.ModKitSelection = new Wism.Client.Data.Entities.ModKitSelectionEntity { ModRootId = "warlords-classic" };
+        var player = Game.Current.GetCurrentPlayer();
+        MapBuilder.AddCity(World.Current, 2, 2, "Marthos", player.Clan.ShortName);
+        player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[1, 1]).Upkeep = 4;
+        player.Gold = 30000;
+        int upkeep = player.GetUpkeep();
+        Assert.That(upkeep, Is.Positive);
+        player.StartTurn();
+        Assert.That(player.Gold, Is.EqualTo(30000 - upkeep));
     }
 
     [Test]

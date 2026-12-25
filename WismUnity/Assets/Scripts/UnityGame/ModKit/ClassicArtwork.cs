@@ -15,8 +15,10 @@ namespace Assets.Scripts.UnityGame.ModKit
         static readonly string[] Units = { "GiantWarriors", "HeavyInfantry", "LightInfantry", "DwarvenLegion",
             "Cavalry", "Navy", "ElvenArchers", "WolfRiders", "Pegasus", "Griffins", "Wizards", "Undead",
             "Dragons", "Demons", "Devils", "Hero" };
-        static readonly int[] Colors = { 0x000000, 0x0000aa, 0x006500, 0x0086c7, 0xc70000, 0xc700c7,
-            0x965500, 0x969696, 0x555555, 0x0055c7, 0x559655, 0x288628, 0x653400, 0x970097, 0xc7c700, 0xf7f7f7 };
+        // The standard sheets use a different index order from the EGA alternatives.
+        // Values are already display RGB. Only army index zero is a transparent mask.
+        static readonly int[] Colors = { 0x000000, 0xf7f7f7, 0x969696, 0x757575, 0x555555, 0x000000,
+            0x965500, 0x653400, 0x0086c7, 0x0055c7, 0x006500, 0x288628, 0x559655, 0xc70000, 0xc78600, 0xc7c700 };
         static readonly Dictionary<int, MapTile> Tiles = new Dictionary<int, MapTile>();
         internal static bool Active => scenery != null;
         static Texture2D scenery;
@@ -59,7 +61,7 @@ namespace Assets.Scripts.UnityGame.ModKit
             {
                 var index = pixels[i];
                 var value = Colors[index];
-                var alpha = name == IndexedSheet.Armies && index == 13 ? 0 : 255;
+                var alpha = name == IndexedSheet.Armies && index == 0 ? 0 : 255;
                 var pos = (h - 1 - i / w) * 2 * w + i % w;
                 rgba[pos] = rgba[pos + w] = new Color32((byte)(value >> 16), (byte)(value >> 8), (byte)value, (byte)alpha);
             }

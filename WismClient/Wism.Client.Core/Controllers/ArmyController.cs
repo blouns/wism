@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wism.Client.Common;
@@ -460,7 +460,7 @@ namespace Wism.Client.Controllers
                 if (targetTile.HasCity())
                 {
                     var player = attackingArmies[0].Player;
-                    player.ClaimCity(targetTile.City);
+                    targetTile.City.CaptureAfterBattle(player);
                 }
 
                 var remainingAttackers = attackingArmies[0].Tile.VisitingArmies;

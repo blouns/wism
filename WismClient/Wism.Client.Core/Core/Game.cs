@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wism.Client.Common;
@@ -53,6 +53,9 @@ namespace Wism.Client.Core
         public int RandomSeed { get; set; }
 
         public ModKitSelectionEntity ModKitSelection { get; set; }
+
+        internal bool IsImportedClassic =>
+            string.Equals(ModKitSelection?.ModRootId, "warlords-classic", StringComparison.OrdinalIgnoreCase);
 
         public StrategicPlanEntity[] StrategicPlans { get; set; }
 

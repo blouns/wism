@@ -141,12 +141,9 @@ namespace Wism.Client.Core.Armies.WarStrategies
             compositeAFCM = ForceCombatModifier.Attack(attackers, target);
             compositeDFCM = ForceCombatModifier.Defense(defenders, target);
 
-            // City defense bonus added once for the whole defending force (Warlords DFCM rule).
-            // Neutral cities already defend with a generated neutral garrison whose strength is
-            // equal to the city defense rating, so applying the city bonus again would double-count.
-            if (target.HasCity() && target.City.Clan.ShortName != "Neutral")
+            if (target.HasCity())
             {
-                compositeDFCM += target.City.Defense;
+                compositeDFCM += target.City.CombatDefenseBonus;
             }
 
             // Tower defense bonus: fixed +2 when defenders occupy a tower tile

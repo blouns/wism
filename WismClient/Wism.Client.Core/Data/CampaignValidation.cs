@@ -40,6 +40,9 @@ namespace Wism.Client.Data
             foreach (var city in world.Cities ?? Array.Empty<CityEntity>())
             {
                 if (city == null || !OnMap(city.X, city.Y)) throw Invalid("city position");
+                if (string.Equals(game.ModKitSelection?.ModRootId, "warlords-classic", StringComparison.OrdinalIgnoreCase) &&
+                    (city.Defense < 0 || city.Defense > Wism.Client.MapObjects.City.MaxDefense))
+                    throw Invalid("city defense tier");
                 if (clans.Contains(city.ClanShortName)) continue;
                 var guard = world.Tiles[city.X + city.Y * world.MapXUpperBound]?.ArmyIds;
                 if (guard != null && guard.Length > 0 &&

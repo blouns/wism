@@ -441,6 +441,13 @@ namespace Wism.Client.Core
         /// </summary>
         private void DoTheBooks()
         {
+            if (Game.Current.IsImportedClassic)
+            {
+                // Cap the gross balance before upkeep. Production charges follow accounting.
+                this.Gold = (int)Math.Max(0L, Math.Min(30000L, (long)this.Gold + this.GetIncome()) - this.GetUpkeep());
+                return;
+            }
+
             this.Gold += this.GetIncome() - this.GetUpkeep();
             if (this.Gold < 0)
             {

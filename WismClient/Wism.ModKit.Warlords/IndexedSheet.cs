@@ -8,8 +8,8 @@ namespace Wism.ModKit.Warlords
     {
         public const int Width = 640;
         public const int Height = 200;
-        public const string Armies = "Earmies";
-        public const string Scenery = "Escenery";
+        public const string Armies = "Armies";
+        public const string Scenery = "Scenery";
 
         public static string RelativePath(string name) => "Visuals/" + name + ".idx";
 
@@ -17,8 +17,8 @@ namespace Wism.ModKit.Warlords
         {
             var pictures = Path.Combine(folder, "PICTS");
             var file = Directory.Exists(pictures) ? WarlordsBuildCatalog.FindFile(pictures, name + ".pck") : null;
-            var expected = name == Armies ? "7dfd45c0d9873220311d4ad67222e88573806c4ca1bae454a8d1ac60181b339b"
-                : name == Scenery ? "49095d582ff19b322f3ae399ba828f64adaacb7357415c6f95da30d81fd18541"
+            var expected = name == Armies ? "cc8d9f3ea335b196c179ba02266aede387198a99f33691e081f537b1b8d5f378"
+                : name == Scenery ? "bdf25823c200f78b80c98ea8e2e14eb82d1ca7c3eed3a0e05bee9c467acac47a"
                 : throw new ArgumentException("Unknown sheet.");
             if (file == null || new FileInfo(file).Length > 262144)
                 throw new InvalidDataException($"Restore PICTS/{name}.pck from the supported installation.");
@@ -32,8 +32,8 @@ namespace Wism.ModKit.Warlords
 
         public static void Verify(string name, byte[] pixels)
         {
-            var expected = name == Armies ? "ed5fd75cadaefbdffe91c8d5bac94a91ebf9836cb2a8a3492ca51fad3b6f5d61"
-                : name == Scenery ? "76a3a2ff103aaeaf92587d3112ca23c00e1a93cbd395d53c9ab919c2e359d548"
+            var expected = name == Armies ? "b8b81d75b6b753b6f944298a1877bebd3e19677e42d271024d81bccb71194945"
+                : name == Scenery ? "b2a2838c314766b6956a2a8291ba883eecd39d5786112bbd05eb5103caf55941"
                 : throw new ArgumentException("Unknown sheet.");
             if (pixels.Length != Width * Height || WarlordsBuildCatalog.Sha256(pixels) != expected)
                 throw new InvalidDataException($"The {name} artwork has changed. Verify and import again.");

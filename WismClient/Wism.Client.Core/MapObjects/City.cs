@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wism.Client.Core;
@@ -23,6 +23,27 @@ namespace Wism.Client.MapObjects
         }
 
         public int Defense { get; set; }
+
+        // A fortification tier is distinct from the per-defender combat modifier.
+        private static readonly int[] ClassicDefenseBonuses = { 0, 0, 1, 1, 1, 1, 1, 2, 2, 3 };
+
+        internal int CombatDefenseBonus
+        {
+            get
+            {
+                if (Clan.ShortName == "Neutral") return 0; // The generated guard already uses the tier.
+                if (!Game.Current.IsImportedClassic) return Defense;
+                if (Defense < 0 || Defense > MaxDefense) throw new InvalidOperationException("Invalid city defense tier.");
+                return ClassicDefenseBonuses[Defense];
+            }
+        }
+
+        internal void CaptureAfterBattle(Player winner)
+        {
+            bool damage = Game.Current.IsImportedClassic && Clan != winner.Clan && Clan.ShortName != "Neutral";
+            winner.ClaimCity(this);
+            if (damage && Defense > 0) Defense--;
+        }
 
         public Clan Clan { get; private set; }
 
