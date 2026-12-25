@@ -283,9 +283,147 @@ public sealed partial class ArmyUiInputTests
         }
     }
 
+    [UnityTest]
+    public IEnumerator BattlePresentation_MarksActualCasualtyInsteadOfFirstDisplayedDefender()
+    {
+        var defender = Game.Current.Players[1];
+        var city = defender.Capitol;
+        var infantry = defender.ConscriptArmy(
+            Wism.Client.Modules.ModFactory.FindArmyInfo("LightInfantry"), city.Tile);
+        var undead = defender.ConscriptArmy(
+            Wism.Client.Modules.ModFactory.FindArmyInfo("Undead"), city.Tile);
+        var panel = unity.WarPanel;
+        manager.WarTime = 10;
+        panel.Initialize(new List<Army> { hero }, new List<Army> { undead, infantry }, city.Tile);
+        try
+        {
+            var defenders = panel.GetComponentsInChildren<Image>(true)
+                .Where(image => image.gameObject.name == panel.DefenderPrefab.name + "(Clone)").ToArray();
+            Assert.That(defenders, Has.Length.EqualTo(2));
+
+            panel.UpdateBattle();
+            Assert.That(BattleClones(panel.KilledPrefab), Is.Zero, "A living roster has no casualties.");
+
+            undead.Kill();
+            panel.UpdateBattle();
+            var marker = panel.GetComponentsInChildren<Image>(true)
+                .Single(image => image.gameObject.name == panel.KilledPrefab.name + "(Clone)");
+            Assert.That(marker.transform.position, Is.EqualTo(defenders[1].transform.position));
+            Assert.That(infantry.IsDead, Is.False);
+
+            panel.UpdateBattle();
+            Assert.That(BattleClones(panel.KilledPrefab), Is.EqualTo(1), "A casualty is shown only once.");
+        }
+        finally
+        {
+            panel.Teardown();
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator BattlePresentation_QueuedCastleCapture() => QueuedCastle(false);
+
+    [UnityTest]
+    public IEnumerator BattlePresentation_QueuedCastleRepulse() => QueuedCastle(true);
+
+    private IEnumerator QueuedCastle(bool repulsed)
+    {
+        var attacker = hero.Player;
+        var defender = Game.Current.Players[1];
+        var city = defender.Capitol;
+        var info = Wism.Client.Modules.ModFactory.FindArmyInfo("LightInfantry");
+        var first = defender.ConscriptArmy(info, city.Tile);
+        var second = defender.ConscriptArmy(info, city.Tile);
+        first.Strength = 2;
+        second.Strength = 5;
+        city.Defense = 0;
+        hero.Strength = 9;
+        manager.SelectArmies(new List<Army> { hero });
+        yield return WaitFor(() => Game.Current.ArmiesSelected());
+        manager.MoveSelectedArmies(city.X - 1, city.Y);
+        yield return new Assets.Tests.PlayMode.WaitForLastCommand(manager.ControllerProvider);
+
+        var oldStep = Time.fixedDeltaTime;
+        var random = Game.Current.Random;
+        unity.enabled = input.enabled = false;
+        try
+        {
+            unity.InteractiveUI = true;
+            manager.WarTime = 0.2f;
+            var panel = unity.WarPanel;
+            var before = unity.LastCommandId;
+            manager.AttackWithSelectedArmies(city.X, city.Y);
+            var queue = manager.ControllerProvider.CommandController.GetCommandsAfterId(before).ToArray();
+            Assert.That(queue.Select(c => c.GetType()), Is.EqualTo(new[]
+                { typeof(PrepareForBattleCommand), typeof(AttackOnceCommand), typeof(CompleteBattleCommand) }));
+            var attack = (AttackOnceCommand)queue[1];
+            var complete = (CompleteBattleCommand)queue[2];
+            bool prepared = false, sawFirstDeath = false, sawLastDeath = false;
+            Vector3 left = default, right = default, attackerPosition = default;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (unity.LastCommandId < complete.Id)
+            {
+                Assert.That(watch.Elapsed.TotalSeconds, Is.LessThan(25));
+                unity.FixedUpdate();
+                if (!prepared && panel.gameObject.activeSelf)
+                {
+                    var images = panel.GetComponentsInChildren<Image>(true);
+                    var defenders = images.Where(i => i.name == panel.DefenderPrefab.name + "(Clone)").ToArray();
+                    Assert.That(defenders, Has.Length.EqualTo(2));
+                    left = defenders[0].transform.position;
+                    right = defenders[1].transform.position;
+                    attackerPosition = images.Single(i => i.name == panel.AttackerPrefab.name + "(Clone)").transform.position;
+                    Assert.That(right, Is.Not.EqualTo(left));
+                    // Force a different combat order after the display order is fixed.
+                    first.Strength = 7;
+                    second.Strength = 1;
+                    Game.Current.Random = new DefenderVictoryRolls(false);
+                    prepared = true;
+                }
+                if (prepared && panel.gameObject.activeSelf)
+                {
+                    var markers = panel.GetComponentsInChildren<Image>(true)
+                        .Where(i => i.name == panel.KilledPrefab.name + "(Clone)").Select(i => i.transform.position).ToArray();
+                    if (!second.IsDead) Assert.That(markers, Is.Empty);
+                    else if (!sawFirstDeath)
+                    {
+                        Assert.That(first.IsDead || hero.IsDead, Is.False);
+                        Assert.That(markers, Is.EqualTo(new[] { right }));
+                        sawFirstDeath = true;
+                        Game.Current.Random = new DefenderVictoryRolls(repulsed);
+                    }
+                    else if (!sawLastDeath && (hero.IsDead || first.IsDead))
+                    {
+                        Assert.That(markers, Has.Member(repulsed ? attackerPosition : left));
+                        Assert.That(markers, Has.No.Member(repulsed ? left : attackerPosition));
+                        sawLastDeath = true;
+                    }
+                }
+                if (unity.LastCommandId < complete.Id) yield return null;
+            }
+            Assert.That(sawFirstDeath && sawLastDeath, Is.True);
+            Assert.That(second.IsDead, Is.True);
+            Assert.That(first.IsDead, Is.EqualTo(!repulsed));
+            Assert.That(hero.IsDead, Is.EqualTo(repulsed));
+            Assert.That(attack.Result, Is.EqualTo(repulsed ? ActionState.Failed : ActionState.Succeeded));
+            Assert.That(complete.Result, Is.EqualTo(attack.Result));
+            Assert.That(city.Player, Is.SameAs(repulsed ? defender : attacker));
+        }
+        finally
+        {
+            Game.Current.Random = random;
+            Time.fixedDeltaTime = oldStep;
+            unity.InteractiveUI = false;
+            unity.enabled = input.enabled = true;
+        }
+    }
+
     private sealed class DefenderVictoryRolls : System.Random
     {
-        private bool attackerRoll = true;
+        private bool attackerRoll;
+
+        public DefenderVictoryRolls(bool defenderWins = true) => attackerRoll = defenderWins;
 
         public override int Next(int minValue, int maxValue)
         {

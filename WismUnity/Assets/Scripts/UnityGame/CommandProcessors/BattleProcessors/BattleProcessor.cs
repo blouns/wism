@@ -36,7 +36,7 @@ namespace Assets.Scripts.CommandProcessors
 
             if (presentedBattle)
             {
-                this.unityGame.WarPanel.UpdateBattle(this.unityGame.CurrentAttackers, this.unityGame.CurrentDefenders);
+                this.unityGame.WarPanel.UpdateBattle();
             }
 
             return result;

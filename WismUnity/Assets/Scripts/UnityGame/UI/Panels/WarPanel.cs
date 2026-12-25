@@ -20,9 +20,6 @@ namespace Assets.Scripts.UI
         private readonly List<GameObject> battleObjects = new List<GameObject>();
         private ArmyManager armyManager;
 
-        private int currentAttackerIndex;
-        private int currentDefenderIndex;
-
         public void Initialize(List<Army> attackers, List<Army> defenders, Tile targetTile)
         {
             if (attackers is null)
@@ -55,8 +52,6 @@ namespace Assets.Scripts.UI
             this.armyManager = GameObject.FindGameObjectWithTag("UnityManager")
                 .GetComponent<ArmyManager>();
 
-            this.currentAttackerIndex = 0;
-            this.currentDefenderIndex = 0;
 
             List<Army> attackingArmies = new List<Army>(attackers);
             attackingArmies.Sort(new ByArmyBattleOrder(targetTile));
@@ -128,57 +123,35 @@ namespace Assets.Scripts.UI
             this.defenderPanelObjects.Clear();
         }
 
-        public void UpdateBattle(List<Army> attackers, List<Army> defenders)
+        public void UpdateBattle()
         {
-            if (defenders.Count == 0)
+            ShowCasualties(this.attackerPanelObjects);
+            ShowCasualties(this.defenderPanelObjects);
+        }
+
+        private void ShowCasualties(Dictionary<Army, GameObject> roster)
+        {
+            // Combat can reorder the surviving force. Only actual deaths belong in the display.
+            var casualties = new List<Army>();
+            foreach (var entry in roster)
             {
-                Debug.Log("The garrison has fled before you!", this);
-                return;
+                if (entry.Key.IsDead) casualties.Add(entry.Key);
             }
 
-            var attacker = attackers[this.currentAttackerIndex];
-            var defender = defenders[this.currentDefenderIndex];
-            bool didAttackerWin;
-            Army losingArmy;
-
-            if (attacker.IsDead)
+            foreach (var casualty in casualties)
             {
-                didAttackerWin = false;
-                losingArmy = attacker;
-                this.currentAttackerIndex = (this.currentAttackerIndex + 1 == attackers.Count) ?
-                    this.currentAttackerIndex :
-                    this.currentAttackerIndex + 1;
+                var armyObject = roster[casualty];
+                var position = armyObject.transform.position;
+                var killed = Instantiate(this.KilledPrefab, position, Quaternion.identity, this.transform);
+                this.battleObjects.Add(killed);
+                killed.SetActive(true);
+
+                var duration = GameObject.FindGameObjectWithTag("UnityManager")
+                    .GetComponent<UnityManager>().GameManager.WarTime;
+                Destroy(killed, duration);
+                Destroy(armyObject, duration);
+                roster.Remove(casualty);
             }
-            else
-            {
-                didAttackerWin = true;
-                losingArmy = defender;
-                this.currentDefenderIndex = (this.currentDefenderIndex + 1 == defenders.Count) ?
-                    this.currentDefenderIndex :
-                    this.currentDefenderIndex + 1;
-            }
-
-            Dictionary<Army, GameObject> losingArmies = (didAttackerWin) ? this.defenderPanelObjects : this.attackerPanelObjects;
-
-            if (!losingArmies.ContainsKey(losingArmy))
-            {
-                Debug.LogWarningFormat("WarPanel: Losing army not present in the armies collection: Army: {0}", losingArmy.ToString());
-            }
-            GameObject losingArmyPanelObject = losingArmies[losingArmy];
-            Vector3 position = losingArmyPanelObject.transform.position;
-
-            // Draw killed sprite over defeated army
-            this.KilledPrefab.transform.SetPositionAndRotation(position, Quaternion.identity);
-            GameObject killedPanelObject = Instantiate(this.KilledPrefab, position, Quaternion.identity, this.gameObject.transform);
-            this.battleObjects.Add(killedPanelObject);
-            killedPanelObject.SetActive(true);
-
-            // Remove killed sprite and army from panel after an interval
-            var unityManager = GameObject.FindGameObjectWithTag("UnityManager")
-                .GetComponent<UnityManager>();
-            Destroy(killedPanelObject, unityManager.GameManager.WarTime);
-            Destroy(losingArmyPanelObject, unityManager.GameManager.WarTime);
-            losingArmies.Remove(losingArmy);
         }
     }
 }
