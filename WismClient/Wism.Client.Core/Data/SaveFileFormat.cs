@@ -37,10 +37,7 @@ namespace Wism.Client.Data
 
         public static JObject Read(string json)
         {
-            var root = JObject.Parse(json, new JsonLoadSettings
-            {
-                DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
-            });
+            var root = SaveEnvelope.Open(json);
             foreach (var property in root.Properties())
             {
                 if (string.Equals(property.Name, "SaveFormat", StringComparison.OrdinalIgnoreCase) && property.Name != "SaveFormat")

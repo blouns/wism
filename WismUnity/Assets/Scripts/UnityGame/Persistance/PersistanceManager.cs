@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.Persistance.Entities;
+using Assets.Scripts.Persistance.Entities;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using System;
@@ -112,7 +112,7 @@ namespace Assets.Scripts.Managers
             snapshot.WismGameEntity.World.Name = snapshot.WorldName;
 
             var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver() };
-            return JsonConvert.SerializeObject(snapshot, settings);
+            return SaveEnvelope.Seal(JsonConvert.SerializeObject(snapshot, settings), saveGameName);
         }
 
         /// <summary>

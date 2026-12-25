@@ -21,16 +21,14 @@ public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
     public IEnumerator CampaignSave_RejectedLoadPreservesActiveGameAndReturnsControl()
-        => RejectedLoadJourney(new[] { "malformed", "missing-core", "camera", "world", "deleted", "future-format", "invalid-format" }, true);
+        => RejectedLoadJourney(new[] { "malformed", "missing-core", "camera", "world", "deleted", "tampered", "future-format", "invalid-format" }, true);
 
-    // A load that fails after mutation latches the context fault (UnityManager.ObserveCommittedCommand),
-    // so each deep failure runs in its own fixture and proves containment instead of continued play.
     [UnityTest]
-    public IEnumerator CampaignSave_DeepRandomLoadFailureHaltsAndDeniesSaves()
+    public IEnumerator CampaignSave_InvalidRandomRefusedBeforeMutation()
         => RejectedLoadJourney(new[] { "deep-random" }, false);
 
     [UnityTest]
-    public IEnumerator CampaignSave_DeepCityLoadFailureHaltsAndDeniesSaves()
+    public IEnumerator CampaignSave_InvalidCityRefusedBeforeMutation()
         => RejectedLoadJourney(new[] { "deep-city" }, false);
 
     private IEnumerator RejectedLoadJourney(string[] failures, bool loadLegacy)
@@ -63,8 +61,12 @@ public sealed partial class ArmyUiInputTests
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().path;
             foreach (var failure in failures)
             {
-                var deep = failure.StartsWith("deep-", StringComparison.Ordinal);
-                var json = Newtonsoft.Json.Linq.JObject.Parse(valid);
+                var json = Wism.Client.Data.SaveFileFormat.Read(valid);
+                if (failure == "tampered")
+                {
+                    json = Newtonsoft.Json.Linq.JObject.Parse(valid);
+                    json["Payload"] = "X" + (string)json["Payload"];
+                }
                 if (failure == "missing-core") json["WismGameEntity"] = null;
                 if (failure == "future-format") json["SaveFormat"]["SchemaVersion"] = Wism.Client.Data.SaveFileFormat.CurrentVersion + 1;
                 if (failure == "invalid-format") json["SaveFormat"]["SchemaVersion"] = "one";
@@ -87,14 +89,8 @@ public sealed partial class ArmyUiInputTests
                 var picker = unity.SaveLoadPicker;
                 yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
                 if (failure == "deleted") File.Delete(path);
-                if (deep) LogAssert.Expect(LogType.Error, new Regex("WISM execution halted"));
                 yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load"));
-                if (deep)
-                    yield return WaitFor(() => unity.IsExecutionHalted &&
-                        unity.LastCommandId >= manager.ControllerProvider.CommandController.GetLastCommand().Id,
-                        () => $"Load fault={failure}; halted={unity.IsExecutionHalted}; mode={input.InputMode}; picker={picker.OkCancelResult}");
-                else
-                    yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput,
+                yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput,
                         () => $"Load rejection={failure}; mode={input.InputMode}; picker={picker.OkCancelResult}");
                 Assert.That(Game.Current, Is.SameAs(game), failure);
                 Assert.That(PersistanceManager.GetLastSnapshot(), Is.SameAs(previousSnapshot), failure);
@@ -106,38 +102,24 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(Wism.Client.Modules.ModFactory.WorldPath, Is.EqualTo(worldPath), failure);
                 Assert.That(Wism.Client.Modules.ModFactory.ActiveFeaturePackIds, Is.EqualTo(packs), failure);
                 if (failure != "deleted") Assert.That(File.ReadAllBytes(path), Is.EqualTo(originalBytes), failure);
-                var messagePrefix = failure == "future-format" ? "This save requires a newer WISM save reader." :
+                var messagePrefix = failure == "tampered" ? "Save integrity or format check failed." :
+                    failure == "deep-random" ? "Invalid campaign state" :
+                    failure == "deep-city" ? "Invalid city position" :
+                    failure == "future-format" ? "This save requires a newer WISM save reader." :
                     failure == "invalid-format" ? "This save has an invalid compatibility version." :
                     failure == "missing-core" ? "This save is missing its campaign data." : "Could not load the game.";
                 Assert.That(GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text,
                     Does.StartWith(messagePrefix), failure);
-                if (deep)
-                {
-                    var command = manager.ControllerProvider.CommandController.GetLastCommand();
-                    Assert.That(command.Result, Is.EqualTo(Wism.Client.Controllers.ActionState.Failed));
-                    var after = new CountingCommand(Game.Current.GetCurrentPlayer());
-                    manager.ControllerProvider.CommandController.AddCommand(after);
-                    for (int frame = 0; frame < 10; frame++) yield return null;
-                    Assert.That(unity.LastCommandId, Is.EqualTo(command.Id), "A failed load must not be resubmitted each frame.");
-                    Assert.That(after.Executions, Is.Zero, failure + ": commands behind the load fault must not run.");
-                    Assert.That(unity.IsExecutionHalted, Is.True, failure);
-                    Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.True, failure);
-                    Assert.That(unity.FaultSummary, Does.Contain("LoadGameCommand"), failure);
-                    Assert.That(unity.HasCurrentSavePermit(), Is.False, failure);
-                    Assert.That(input.CanAcceptGameplayInput, Is.False, failure);
-                    Assert.That(unity.GetComponent<RecoveryPanel>()?.IsShown, Is.True, failure);
-                    Assert.Throws<InvalidOperationException>(() => PersistanceManager.Save("WISM2.SAV", "Suspect context", unity), failure);
-                    Assert.That(File.Exists(Path.Combine(directory, "WISM2.SAV")), Is.False, failure);
-                }
-                else
-                {
-                    Assert.That(unity.IsExecutionHalted, Is.False, failure + ": a preflight refusal must not fault.");
-                    yield return WaitFor(() => unity.HasCurrentSavePermit(),
-                        () => failure + ": a preflight refusal must keep the game saveable; " + SavePermitTestWait.Describe(unity));
-                }
+                Assert.That(unity.IsExecutionHalted, Is.False, failure + ": a preflight refusal must not fault.");
+                Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.False, failure);
+                yield return WaitFor(() => unity.HasCurrentSavePermit(),
+                    () => failure + ": a preflight refusal must keep the game saveable; " + SavePermitTestWait.Describe(unity));
+                PersistanceManager.Save("WISM2.SAV", "Recovery check", unity);
+                Assert.That(Wism.Client.Data.SaveFileFormat.Read(File.ReadAllText(Path.Combine(directory, "WISM2.SAV")))["WismGameEntity"],
+                    Is.Not.Null, failure);
             }
             if (!loadLegacy) yield break;
-            var legacy = Newtonsoft.Json.Linq.JObject.Parse(valid);
+            var legacy = Wism.Client.Data.SaveFileFormat.Read(valid);
             legacy.Remove("SaveFormat");
             File.WriteAllText(path, legacy.ToString());
             var legacyBytes = File.ReadAllBytes(path);

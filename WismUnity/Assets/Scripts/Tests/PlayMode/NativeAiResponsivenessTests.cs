@@ -106,7 +106,7 @@ public sealed partial class GameSetupPointerMatrixTests
                     Assert.That((item.Attributes & FileAttributes.ReparsePoint) == 0, Is.True, "Plain artifact input only");
                 inputGuard = new FileStream(midgamePath, FileMode.Open, FileAccess.Read, FileShare.Read);
                 Assert.That(NativeAiFileHash(midgamePath), Is.EqualTo(midgameHash).IgnoreCase);
-                loadedExpected = JObject.Parse(File.ReadAllText(midgamePath));
+                loadedExpected = Wism.Client.Data.SaveFileFormat.Read(File.ReadAllText(midgamePath));
                 Assert.That(loadedExpected["SaveFormat"], Is.TypeOf<JObject>(), "Real production save required; no diagnostic envelope repair");
                 Assert.That(loadedExpected["PendingPlayerControls"], Is.TypeOf<JArray>());
                 Assert.That(((JArray)loadedExpected["PendingPlayerControls"]).Count, Is.Zero);

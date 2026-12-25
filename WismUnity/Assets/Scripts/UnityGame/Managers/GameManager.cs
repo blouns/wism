@@ -367,7 +367,7 @@ namespace Assets.Scripts.Managers
                 try
                 {
                     if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
-                    else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, UnityModKitSelection.PluginModRoot);
+                    else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, null);
                     Wism.Client.Factories.GameFactory.ValidateLoad(snapshot.WismGameEntity);
                 }
                 catch (Exception error)
@@ -391,7 +391,7 @@ namespace Assets.Scripts.Managers
             try
             {
                 if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
-                else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, UnityModKitSelection.PluginModRoot);
+                else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, null);
                 this.pendingLoads.Add(command, pending);
                 this.commandController.AddCommand(command);
             }
@@ -435,26 +435,31 @@ namespace Assets.Scripts.Managers
             savedWorld = SavedWorldIdentity.Resolve(snapshot.WorldName, snapshot.WismGameEntity.World.Name);
             savedSelection = snapshot.ModKitSelection ?? snapshot.WismGameEntity.ModKitSelection;
             loadSelection = savedSelection;
+            if (savedSelection == null && !System.IO.Directory.Exists(UnityModKitSelection.PluginModRoot))
+                throw new Wism.Client.Data.SaveCompatibilityException(
+                    "This older save needs the original bundled content. Open it with its matching version. Your save is unchanged.");
             if (!SupportedSaveCompatibility.SelectionsAgree(snapshot.ModKitSelection, snapshot.WismGameEntity.ModKitSelection) ||
                 (savedSelection != null && !string.Equals(savedSelection.World, savedWorld, StringComparison.Ordinal)))
                 throw new Wism.Client.Data.SaveCompatibilityException("The saved game's content selections disagree.");
+            Wism.Client.Factories.GameFactory.ValidateSnapshotData(snapshot.WismGameEntity);
             SupportedSaveCompatibility.ValidateSiteLinks(snapshot.WismGameEntity.World);
             if (savedSelection != null)
             {
                 var compatibility = Wism.Client.Modules.Profiles.ModKitSelectionService.VerifySavedSelection(
-                    UnityModKitSelection.PluginModRoot, savedSelection, UnityModKitSelection.ResolveWismVersion());
+                    UnityModKitSelection.ResolveSavedModRoot(savedSelection), savedSelection, UnityModKitSelection.ResolveWismVersion());
                 if (!compatibility.IsLoadable)
                 {
                     if (!SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(
                         compatibility, savedSelection, snapshot.WismGameEntity.World))
                         throw new Wism.Client.Data.SaveCompatibilityException(
+                            compatibility.Issues.FirstOrDefault(issue => issue.Code == "save-file-changed")?.Message ??
                             "This save requires different world or mod content. Restore the matching content before loading; the save has not been changed.");
                     // Apply the verified installed context without rewriting the snapshot's provenance or coordinates.
                     loadSelection = compatibility.Selection;
                 }
             }
             var explicitScene = savedSelection == null ? null : UnityModKitSelection.Inspect(
-                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, UnityModKitSelection.PluginModRoot).unityScene;
+                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, UnityModKitSelection.ResolveSavedModRoot(savedSelection)).unityScene;
             var savedScene = UnityWorldSceneCatalog.Resolve(savedWorld, explicitScene);
             if (savedScene == null) throw new System.IO.InvalidDataException("The saved world's scene is not included in this build.");
             return savedScene;

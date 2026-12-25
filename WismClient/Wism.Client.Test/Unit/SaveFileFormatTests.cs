@@ -16,6 +16,32 @@ public sealed class SaveFileFormatTests
     };
 
     [Test]
+    public void ProtectedCampaignRoundTripsWithoutTrustingPickerLabel()
+    {
+        var original = Current();
+        var file = JObject.Parse(SaveEnvelope.Seal(original.ToString(), "My save"));
+        file["DisplayName"] = "Other label";
+        Assert.That(JToken.DeepEquals(original, SaveFileFormat.Read(file.ToString())), Is.True);
+        Assert.Throws<SaveCompatibilityException>(() => SaveEnvelope.Open(file.ToString(), "Terminal"));
+    }
+
+    [TestCase("payload")]
+    [TestCase("mac")]
+    [TestCase("kind")]
+    [TestCase("version")]
+    [TestCase("missing")]
+    public void RejectsDamagedEnvelope(string field)
+    {
+        var file = JObject.Parse(SaveEnvelope.Seal(Current().ToString(), "save"));
+        if (field == "payload") file["Payload"] = "A" + (string)file["Payload"];
+        if (field == "mac") file["Integrity"]["Mac"] = "wrong";
+        if (field == "kind") file["SaveFormat"]["Kind"] = "Terminal";
+        if (field == "version") file["SaveFormat"]["MinimumReaderVersion"] = 1;
+        if (field == "missing") file.Remove("Integrity");
+        Assert.Throws<SaveCompatibilityException>(() => SaveFileFormat.Read(file.ToString()));
+    }
+
+    [Test]
     public void LegacyNormalizationPreservesPayloadAndSource()
     {
         const string source = "{\"WismGameEntity\":{\"CurrentPlayerIndex\":3,\"Random\":{\"Seed\":17}},\"CustomOptional\":42}";

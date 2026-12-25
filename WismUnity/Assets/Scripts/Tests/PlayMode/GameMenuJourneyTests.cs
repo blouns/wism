@@ -112,7 +112,7 @@ public sealed partial class ArmyUiInputTests
             var snapshot = PersistanceManager.GetLastSnapshot();
             foreach (var fault in new[] { "duplicate", "unknown", "difficulty", "legacy" })
             {
-                var json = Newtonsoft.Json.Linq.JObject.Parse(valid);
+                var json = Wism.Client.Data.SaveFileFormat.Read(valid);
                 var choices = (Newtonsoft.Json.Linq.JArray)json["PendingPlayerControls"];
                 if (fault == "duplicate") choices.Add(choices[0].DeepClone());
                 if (fault == "unknown") choices[0]["ClanName"] = "missing-clan";
@@ -401,7 +401,7 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(unity.SoundEnabled, Is.EqualTo(enabled));
                 Assert.That(AudioListener.volume, Is.Zero);
             }
-            var legacy = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path));
+            var legacy = Wism.Client.Data.SaveFileFormat.Read(File.ReadAllText(path));
             legacy.Remove("SoundEnabled");
             File.WriteAllText(path, legacy.ToString());
             Assert.That(PersistanceManager.LoadEntities(path, unity).SoundEnabled, Is.True,

@@ -28,6 +28,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Wism.ModKit.Cli", "Wism.Mod
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Wism.Client.Terminal", "Wism.Client.Terminal\Wism.Client.Terminal.csproj", "{1A3BF606-EAA7-4723-9D27-93E5127C861B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wism.ModKit.Warlords", "Wism.ModKit.Warlords\Wism.ModKit.Warlords.csproj", "{F8CAC992-F430-4315-BFC3-12BE4A1D4C34}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -78,6 +80,10 @@ Global
 		{1A3BF606-EAA7-4723-9D27-93E5127C861B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1A3BF606-EAA7-4723-9D27-93E5127C861B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1A3BF606-EAA7-4723-9D27-93E5127C861B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F8CAC992-F430-4315-BFC3-12BE4A1D4C34}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F8CAC992-F430-4315-BFC3-12BE4A1D4C34}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F8CAC992-F430-4315-BFC3-12BE4A1D4C34}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F8CAC992-F430-4315-BFC3-12BE4A1D4C34}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

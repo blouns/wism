@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 using Wism.Client.CommandProcessors;
 using Wism.Client.Commands;
@@ -86,7 +87,7 @@ public sealed class TerminalGameSession
         ConfigureModRoot(selection.ModRoot, selection.PackIds);
 
         WismGame.CreateDefaultGame(worldName);
-        ReplacePlayers(options.ClanCount ?? selection.Launch.Clans ?? 8, selection.ModRoot);
+        ReplacePlayers(options.ClanCount ?? selection.Launch.Clans, selection.ModRoot);
         CreateWorldFromMod(selection.ModRoot, worldName);
 
         var compatibility = ModKitSelectionService.VerifySelection(selection.ModRoot, selection.Profile.Id, selection.PackIds, worldName);
@@ -293,7 +294,8 @@ public sealed class TerminalGameSession
             : Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(target) ?? Environment.CurrentDirectory);
         var settings = new JsonSerializerSettings { ContractResolver = new JsonContractResolver() };
-        File.WriteAllText(target, JsonConvert.SerializeObject(WismGame.Current.Snapshot(), settings));
+        new Wism.Client.Persistence.AtomicSaveStore().Write(target, SaveEnvelope.Seal(
+            JsonConvert.SerializeObject(WismGame.Current.Snapshot(), settings), WorldName, "Terminal"));
         SetStatus($"Saved {target}");
         return true;
     }
@@ -307,15 +309,40 @@ public sealed class TerminalGameSession
         }
 
         var settings = new JsonSerializerSettings { ContractResolver = new JsonContractResolver() };
-        var snapshot = JsonConvert.DeserializeObject<GameEntity>(File.ReadAllText(path), settings);
+        GameEntity? snapshot;
+        try
+        {
+            snapshot = SaveEnvelope.Open(File.ReadAllText(path), "Terminal").ToObject<GameEntity>(JsonSerializer.Create(settings));
+        }
+        catch (Exception error) when (error is JsonException or IOException or InvalidDataException)
+        {
+            SetStatus("Cannot read this save. Restore a compatible backup.");
+            return false;
+        }
         if (snapshot == null)
         {
             SetStatus($"Save file could not be read: {path}");
             return false;
         }
 
-        ConfigureModRoot(Selection.ModRoot, Selection.PackIds);
-        GameFactory.Load(snapshot);
+        var saved = snapshot.ModKitSelection;
+        if (saved == null ? ModRootManifest.ReadId(Selection.ModRoot) != null :
+            saved.World != snapshot.World?.Name || saved.ProfileId != Selection.Profile.Id ||
+            !(saved.PackIds ?? Array.Empty<string>()).SequenceEqual(Selection.PackIds) ||
+            !ModKitSelectionService.VerifySavedSelection(Selection.ModRoot, saved).IsLoadable)
+        {
+            SetStatus("Restore the campaign's original world and mod selection before loading.");
+            return false;
+        }
+        try
+        {
+            GameFactory.Load(snapshot);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or InvalidOperationException)
+        {
+            SetStatus("Campaign could not be restored. Try a compatible backup.");
+            return false;
+        }
         WorldName = snapshot.World?.Name ?? WorldName;
         Recorder.RecordSnapshot("load", WismGame.Current.GetCurrentPlayer().Turn);
         SetStatus($"Loaded {path}");
@@ -367,11 +394,14 @@ public sealed class TerminalGameSession
         ModFactory.ResetCache();
     }
 
-    private static void ReplacePlayers(int clanCount, string modRoot)
+    private static void ReplacePlayers(int? requestedClanCount, string modRoot)
     {
-        var clans = ModFactory.LoadClans(modRoot)
-            .Where(clan => !string.Equals(clan.ShortName, "Neutral", StringComparison.OrdinalIgnoreCase))
-            .Take(Math.Clamp(clanCount, 2, 8))
+        var playable = ModFactory.LoadClans(modRoot)
+            .Where(clan => clan.Info.Playable &&
+                !string.Equals(clan.ShortName, LaunchClanCount.NeutralClanShortName, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var clans = playable
+            .Take(LaunchClanCount.Resolve(requestedClanCount, playable.Length))
             .ToArray();
 
         WismGame.Current.Players.Clear();

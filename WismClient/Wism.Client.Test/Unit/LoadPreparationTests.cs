@@ -73,6 +73,32 @@ public class LoadPreparationTests
         Assert.DoesNotThrow(() => GameFactory.Load(game.Snapshot()));
     }
 
+    [TestCase("index")]
+    [TestCase("clan")]
+    [TestCase("size")]
+    [TestCase("coordinate")]
+    [TestCase("occupant")]
+    [TestCase("state")]
+    public void InvalidCampaignCannotBePublished(string field)
+    {
+        var game = Game.Current;
+        var world = World.Current;
+        var snapshot = game.Snapshot();
+        switch (field)
+        {
+            case "index": snapshot.CurrentPlayerIndex = snapshot.Players.Length; break;
+            case "clan": snapshot.Players[1].ClanShortName = snapshot.Players[0].ClanShortName; break;
+            case "size": snapshot.World.MapXUpperBound++; break;
+            case "coordinate": snapshot.World.Tiles[0].X = -1; break;
+            case "occupant": snapshot.World.Tiles[0].ArmyIds = new[] { int.MaxValue }; break;
+            case "state": snapshot.GameState = (GameState)9999; break;
+        }
+        Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => GameFactory.Load(snapshot));
+        Assert.That(Game.Current, Is.SameAs(game));
+        Assert.That(World.Current, Is.SameAs(world));
+        Assert.DoesNotThrow(() => GameFactory.Load(game.Snapshot()));
+    }
+
     [TestCase("valid")]
     [TestCase("random")]
     [TestCase("terrain")]

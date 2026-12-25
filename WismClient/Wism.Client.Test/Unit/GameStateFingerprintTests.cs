@@ -201,7 +201,8 @@ public sealed class GameStateFingerprintTests
             TestUtilities.CreateControllerProvider().GameController, snapshot);
         Assert.That(command.Execute(), Is.EqualTo(ActionState.Failed));
         Assert.That(command.Result, Is.EqualTo(ActionState.Failed));
-        Assert.That(command.FailureReason, Does.Contain(nameof(NullReferenceException)));
+        Assert.That(command.FailureReason, Does.Contain(nameof(Wism.Client.Data.SaveCompatibilityException)));
+        Assert.That(command.FailureReason, Does.Contain("Invalid campaign state"));
         Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(command), Does.Not.Contain("FailureReason"));
         Assert.That(command.ToExecutedEvent(command.Result).Parameters["LoadSuccess"], Is.EqualTo(false));
         Assert.That(Game.Current, Is.SameAs(game));

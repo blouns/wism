@@ -80,7 +80,7 @@ namespace Assets.Scripts
                     newGameEntity.ModKitSelection.ProfileId,
                     newGameEntity.ModKitSelection.PackIds,
                     newGameEntity.ModKitSelection.World,
-                    UnityModKitSelection.PluginModRoot);
+                    UnityModKitSelection.ResolveSavedModRoot(newGameEntity.ModKitSelection));
                 if (!report.isGreen)
                 {
                     throw new InvalidOperationException(report.outcome);
@@ -153,9 +153,22 @@ namespace Assets.Scripts
             this.debugManager = this.debugManager = UnityUtilities.GameObjectHardFind("UnityManager")
                     .GetComponent<DebugManager>();
 
-            // Create temporary Game to bootstrap loader
-            Game.CreateDefaultGame();
-            World.CreateDefaultWorld();
+            // A cold load has no prior map or mod cache. Prepare the selected content
+            // for the picker without treating it as the requested save's identity.
+            var selection = UnityModKitRuntimeSelection.CurrentSelection;
+            if (!string.IsNullOrWhiteSpace(selection?.ModRootId))
+            {
+                UnityModKitSelection.ApplySavedSelection(this.unityManager, selection, null);
+                this.WorldName = selection.World;
+                this.ModPath = Wism.Client.Modules.ModFactory.ModPath;
+                Game.CreateDefaultGame(selection.World);
+                this.unityManager.WorldTilemap.CreateWorldFromScene();
+            }
+            else
+            {
+                Game.CreateDefaultGame();
+                World.CreateDefaultWorld();
+            }
 
             // UnityManager opens the picker after every component has run Start.
         }

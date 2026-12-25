@@ -81,6 +81,12 @@ public class GameSetup : MonoBehaviour
     public void Start()
     {
         WismUiInputAdapter.ConfigureGameEventSystem();
+        if (!Application.isEditor && UnityModKitSelection.ActiveRootId == null &&
+            !Directory.Exists(UnityModKitSelection.PluginModRoot))
+        {
+            gameObject.AddComponent<ClassicSetup>().Open();
+            return;
+        }
         if (this.playerToggles == null || this.playerToggles.Length == 0)
         {
             throw new InvalidOperationException("Must have at least one player.");
@@ -183,8 +189,8 @@ public class GameSetup : MonoBehaviour
         if (startPresentation != null && startPresentation.IsPresenting) return;
         if (!UnityModKitRuntimeSelection.HasSelection)
         {
-            var report = UnityModKitSelection.Inspect(ModularGameProfileCatalog.DefaultProfileId,
-                Array.Empty<string>(), worldName, UnityModKitSelection.PluginModRoot);
+            var report = UnityModKitSelection.Inspect(UnityModKitSelection.SelectedProfile,
+                Array.Empty<string>(), worldName, UnityModKitSelection.SelectedModRoot);
             if (report.isLoadable) UnityModKitRuntimeSelection.Set(report);
         }
         pendingChoices = clanChoices.ToDictionary(pair => pair.Key, pair => pair.Value.Copy(), StringComparer.OrdinalIgnoreCase);
@@ -287,7 +293,7 @@ public class GameSetup : MonoBehaviour
                 settings.ModKitSelection.ProfileId,
                 settings.ModKitSelection.PackIds,
                 settings.ModKitSelection.World,
-                UnityModKitSelection.PluginModRoot);
+                UnityModKitSelection.SelectedModRoot);
             if (!report.isGreen)
             {
                 return GameSetupValidation.Invalid(report.outcome);
@@ -441,7 +447,7 @@ public class GameSetup : MonoBehaviour
                 UnityModKitRuntimeSelection.CurrentSelection.ProfileId,
                 UnityModKitRuntimeSelection.CurrentSelection.PackIds,
                 UnityModKitRuntimeSelection.CurrentSelection.World,
-                UnityModKitSelection.PluginModRoot);
+                UnityModKitSelection.SelectedModRoot);
             if (report.isLoadable)
             {
                 ModFactory.ModPath = report.modRoot;
@@ -807,10 +813,10 @@ public class GameSetup : MonoBehaviour
         }
 
         var report = UnityModKitSelection.Inspect(
-            ModularGameProfileCatalog.DefaultProfileId,
+            UnityModKitSelection.SelectedProfile,
             null,
             string.Empty,
-            UnityModKitSelection.PluginModRoot);
+            UnityModKitSelection.SelectedModRoot);
         if (report.isLoadable)
         {
             UnityModKitRuntimeSelection.Set(report);
@@ -822,8 +828,8 @@ public class GameSetup : MonoBehaviour
         try
         {
             var selection = ModularGameProfileCatalog.ResolveFromModRoot(
-                UnityModKitSelection.PluginModRoot,
-                ModularGameProfileCatalog.DefaultProfileId,
+                UnityModKitSelection.SelectedModRoot,
+                UnityModKitSelection.SelectedProfile,
                 null);
             if (!string.IsNullOrWhiteSpace(selection.Launch.World))
             {
@@ -845,8 +851,9 @@ public class GameSetup : MonoBehaviour
 
     private static string ResolveDefaultModRoot()
     {
-        return Directory.Exists(UnityModKitSelection.PluginModRoot)
-            ? UnityModKitSelection.PluginModRoot
+        var selected = UnityModKitSelection.SelectedModRoot;
+        return Directory.Exists(selected)
+            ? selected
             : GameManager.DefaultModPath;
     }
 

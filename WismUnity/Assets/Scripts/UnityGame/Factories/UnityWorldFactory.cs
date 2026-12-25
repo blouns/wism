@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.Managers;
+using Assets.Scripts.Managers;
 using Assets.Scripts.Tilemaps;
 using System;
 using Wism.Client.Data.Entities;
@@ -38,6 +38,22 @@ namespace Assets.Scripts.UnityGame.Factories
             entity.Tiles = CreateTiles(unityManager.WorldTilemap, out int mapWidth, out int mapHeight);
             entity.MapXUpperBound = mapWidth;
             entity.MapYUpperBound = mapHeight;
+
+            if (WorldTilemap.ShouldBuildFromMapJson(Wism.Client.Modules.ModFactory.ModPath, worldName))
+            {
+                var folder = System.IO.Path.Combine(Wism.Client.Modules.ModFactory.ModPath,
+                    Wism.Client.Modules.ModFactory.WorldsPath, worldName);
+                var cities = new System.Collections.Generic.List<CityEntity>();
+                foreach (var city in Wism.Client.Modules.ModFactory.LoadCityInfos(folder))
+                    cities.Add(new CityEntity { CityShortName = city.ShortName, ClanShortName = city.ClanName,
+                        Defense = city.Defense, X = city.X, Y = city.Y });
+                entity.Cities = cities.ToArray();
+                var sites = new System.Collections.Generic.List<LocationEntity>();
+                foreach (Wism.Client.Modules.Infos.LocationInfo site in Wism.Client.Modules.ModFactory.LoadLocationInfos(folder))
+                    sites.Add(new LocationEntity { LocationShortName = site.ShortName, X = site.X, Y = site.Y });
+                entity.Locations = sites.ToArray();
+                return entity;
+            }
 
             var cityFactory = new UnityCityFactory(this.debugManager);
             entity.Cities = cityFactory.CreateCities(worldName, unityManager);

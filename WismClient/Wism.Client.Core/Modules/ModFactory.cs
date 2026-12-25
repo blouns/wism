@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.Serialization.Json;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -91,8 +90,12 @@ namespace Wism.Client.Modules
                     typeName = (string)jObj["RecruitingStrategy"]["TypeName"];
                 }
 
-                var recruitAssembly = Assembly.Load(assemblyName);
-                recruitHeroStrategy = (IRecruitHeroStrategy)recruitAssembly.CreateInstance(typeName);
+                // Older data used the original assembly version. Never load code named in a pack.
+                if (typeName != typeof(DefaultRecruitHeroStrategy).FullName ||
+                    (assemblyName != typeof(DefaultRecruitHeroStrategy).Assembly.FullName &&
+                     assemblyName != "Wism.Client.Core, Version=0.2.0.0, Culture=neutral, PublicKeyToken=null"))
+                    throw new InvalidDataException("Unsupported hero recruitment strategy. Restore the original Hero.json.");
+                recruitHeroStrategy = new DefaultRecruitHeroStrategy();
             }
 
             return recruitHeroStrategy;

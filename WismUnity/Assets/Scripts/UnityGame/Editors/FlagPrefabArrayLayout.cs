@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.Managers;
+using Assets.Scripts.Managers;
 using System;
 using UnityEngine;
 using Wism.Client.Modules;
@@ -24,7 +24,11 @@ namespace Assets.Scripts.Editors
 
         public FlagPrefabArrayLayout()
         {
+            // Player prefabs supply the serialized rows. Loading editor templates here
+            // would read the bundled mod before the campaign has selected a root.
+#if UNITY_EDITOR
             Initialize();
+#endif
         }
 
         public void Initialize()

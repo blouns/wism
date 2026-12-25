@@ -86,20 +86,26 @@ namespace Wism.Client.Factories
             }
         }
 
-        private static Game LoadSnapshot(GameEntity snapshot)
+        public static void ValidateSnapshotData(GameEntity snapshot)
         {
+            if (snapshot == null) throw new SaveCompatibilityException("Missing saved campaign.");
+            CampaignValidation.Check(snapshot);
             if (snapshot.WarStrategy == null || snapshot.PathingStrategy == null ||
                 snapshot.TraversalStrategies == null || snapshot.TraversalStrategies.Length == 0 ||
                 snapshot.MovementStrategies == null || snapshot.MovementStrategies.Length == 0)
                 throw new SaveCompatibilityException("The save is missing campaign strategies.");
 
-            var combat = GetWarStrategy(snapshot.WarStrategy);
-            var traversal = GetTraversalStrategy(snapshot.TraversalStrategies);
-            var movement = GetMovementCoordinator(snapshot.MovementStrategies);
-            var pathing = GetPathingStrategy(snapshot.PathingStrategy);
+            GetWarStrategy(snapshot.WarStrategy);
+            GetTraversalStrategy(snapshot.TraversalStrategies);
+            GetMovementCoordinator(snapshot.MovementStrategies);
+            GetPathingStrategy(snapshot.PathingStrategy);
             foreach (var location in snapshot.World.Locations ?? Array.Empty<LocationEntity>())
                 if (location.Boon != null) BoonFactory.Validate(location.Boon);
+        }
 
+        private static Game LoadSnapshot(GameEntity snapshot)
+        {
+            ValidateSnapshotData(snapshot);
             Game.CreateEmpty();
 
             // Game settings
@@ -107,10 +113,10 @@ namespace Wism.Client.Factories
             Game.Current.RandomSeed = snapshot.Random.Seed;
             Game.Current.ModKitSelection = snapshot.ModKitSelection;
             Game.Current.StrategicPlans = snapshot.StrategicPlans;
-            Game.Current.WarStrategy = combat;
-            Game.Current.TraversalStrategy = traversal;
-            Game.Current.MovementCoordinator = movement;
-            Game.Current.PathingStrategy = pathing;
+            Game.Current.WarStrategy = GetWarStrategy(snapshot.WarStrategy);
+            Game.Current.TraversalStrategy = GetTraversalStrategy(snapshot.TraversalStrategies);
+            Game.Current.MovementCoordinator = GetMovementCoordinator(snapshot.MovementStrategies);
+            Game.Current.PathingStrategy = GetPathingStrategy(snapshot.PathingStrategy);
             Game.Current.Transition(snapshot.GameState);
             Game.Current.CurrentPlayerIndex = snapshot.CurrentPlayerIndex;
 

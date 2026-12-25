@@ -73,6 +73,16 @@ namespace Wism.Client.Modules.Profiles
                 return legacy;
             }
 
+            if (savedSelection.SchemaVersion != CurrentSchemaVersion ||
+                string.IsNullOrWhiteSpace(savedSelection.ProfileId) || string.IsNullOrWhiteSpace(savedSelection.World) ||
+                string.IsNullOrWhiteSpace(savedSelection.ContentFingerprint))
+            {
+                var invalid = new ModKitCompatibilityReport { Status = ModKitCompatibilityStatus.Invalid };
+                invalid.Add(ModKitValidationSeverity.Error, "save-selection-invalid",
+                    "The save requires missing or unsupported content metadata.", modRoot);
+                return invalid;
+            }
+
             var report = VerifySelection(
                 modRoot,
                 savedSelection.ProfileId,
@@ -81,9 +91,33 @@ namespace Wism.Client.Modules.Profiles
                 wismVersion ?? CurrentWismVersion);
 
             if (report.Selection != null
+                && !string.Equals(NormalizeRootId(report.Selection.ModRootId), NormalizeRootId(savedSelection.ModRootId), StringComparison.OrdinalIgnoreCase))
+            {
+                report.Status = ModKitCompatibilityStatus.ModRootMismatch;
+                report.Add(
+                    ModKitValidationSeverity.Error,
+                    "save-mod-root-mismatch",
+                    $"Saved game was made with mod root '{DescribeRootId(savedSelection.ModRootId)}', but the installed mod root is '{DescribeRootId(report.Selection.ModRootId)}'.",
+                    modRoot);
+                return report;
+            }
+
+            if (report.Selection != null
                 && !string.Equals(report.Selection.ContentFingerprint, savedSelection.ContentFingerprint, StringComparison.OrdinalIgnoreCase))
             {
                 report.Status = ModKitCompatibilityStatus.FingerprintMismatch;
+                if (savedSelection.ContentFiles != null)
+                {
+                    var current = report.Selection.ContentFiles;
+                    foreach (var item in savedSelection.ContentFiles)
+                    {
+                        if (current.TryGetValue(item.Key, out var hash) && hash == item.Value) continue;
+                        if (string.IsNullOrWhiteSpace(item.Key) || item.Key.Length > 180 ||
+                            item.Key.Any(c => char.IsControl(c) || c == '<' || c == '>')) continue;
+                        report.Add(ModKitValidationSeverity.Error, "save-file-changed",
+                            $"Restore the saved version of {item.Key} and try again.", modRoot);
+                    }
+                }
                 report.Add(
                     ModKitValidationSeverity.Error,
                     "save-mod-fingerprint-mismatch",
@@ -110,6 +144,7 @@ namespace Wism.Client.Modules.Profiles
                 ? selection.BaseWorld
                 : worldOverride;
 
+            var files = new Dictionary<string, string>(StringComparer.Ordinal);
             return new ModKitSelectionEntity
             {
                 SchemaVersion = CurrentSchemaVersion,
@@ -119,8 +154,20 @@ namespace Wism.Client.Modules.Profiles
                 PackIds = selection.PackIds,
                 PackVersions = selection.Packs.Select(pack => pack.Version ?? string.Empty).ToArray(),
                 World = world,
-                ContentFingerprint = ComputeFingerprint(modRoot, selection, world)
+                ContentFingerprint = ComputeFingerprint(modRoot, selection, world, files),
+                ContentFiles = files,
+                ModRootId = ModRootManifest.ReadId(modRoot)
             };
+        }
+
+        private static string NormalizeRootId(string id)
+        {
+            return string.IsNullOrWhiteSpace(id) ? string.Empty : id.Trim();
+        }
+
+        private static string DescribeRootId(string id)
+        {
+            return string.IsNullOrWhiteSpace(id) ? "(bundled)" : id.Trim();
         }
 
         private static void ApplyCompatibility(
@@ -211,7 +258,8 @@ namespace Wism.Client.Modules.Profiles
                 : value.Trim().TrimStart('v', 'V');
         }
 
-        private static string ComputeFingerprint(string modRoot, ModularGameProfileSelection selection, string world)
+        private static string ComputeFingerprint(string modRoot, ModularGameProfileSelection selection, string world,
+            Dictionary<string, string> manifest)
         {
             var files = BuildFingerprintFiles(modRoot, selection, world)
                 .Where(File.Exists)
@@ -226,7 +274,10 @@ namespace Wism.Client.Modules.Profiles
                     var relative = RelativePath(modRoot, path).Replace('\\', '/').ToLowerInvariant();
                     var pathBytes = Encoding.UTF8.GetBytes(relative + "\n");
                     sha.TransformBlock(pathBytes, 0, pathBytes.Length, null, 0);
-                    var fileHash = SHA256.Create().ComputeHash(File.ReadAllBytes(path));
+                    using var content = File.OpenRead(path);
+                    using var digest = SHA256.Create();
+                    var fileHash = digest.ComputeHash(content);
+                    manifest.Add(relative, ToHex(fileHash));
                     sha.TransformBlock(fileHash, 0, fileHash.Length, null, 0);
                 }
 
@@ -237,6 +288,10 @@ namespace Wism.Client.Modules.Profiles
 
         private static IEnumerable<string> BuildFingerprintFiles(string modRoot, ModularGameProfileSelection selection, string world)
         {
+            // Retain the historical fingerprint recipe for unnamed Beta installations.
+            if (!string.IsNullOrWhiteSpace(ModRootManifest.ReadId(modRoot)))
+                yield return Path.Combine(modRoot, "Hero.json");
+            yield return Path.Combine(modRoot, ModRootManifest.FileName);
             yield return Path.Combine(modRoot, "Clan.json");
             yield return Path.Combine(modRoot, "Army.json");
             yield return Path.Combine(modRoot, "Artifact.json");
