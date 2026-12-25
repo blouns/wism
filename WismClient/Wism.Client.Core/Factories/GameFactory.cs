@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Wism.Client.Core;
 using Wism.Client.Core.Armies;
 using Wism.Client.Core.Armies.MovementStrategies;
@@ -89,6 +88,18 @@ namespace Wism.Client.Factories
 
         private static Game LoadSnapshot(GameEntity snapshot)
         {
+            if (snapshot.WarStrategy == null || snapshot.PathingStrategy == null ||
+                snapshot.TraversalStrategies == null || snapshot.TraversalStrategies.Length == 0 ||
+                snapshot.MovementStrategies == null || snapshot.MovementStrategies.Length == 0)
+                throw new SaveCompatibilityException("The save is missing campaign strategies.");
+
+            var combat = GetWarStrategy(snapshot.WarStrategy);
+            var traversal = GetTraversalStrategy(snapshot.TraversalStrategies);
+            var movement = GetMovementCoordinator(snapshot.MovementStrategies);
+            var pathing = GetPathingStrategy(snapshot.PathingStrategy);
+            foreach (var location in snapshot.World.Locations ?? Array.Empty<LocationEntity>())
+                if (location.Boon != null) BoonFactory.Validate(location.Boon);
+
             Game.CreateEmpty();
 
             // Game settings
@@ -96,10 +107,10 @@ namespace Wism.Client.Factories
             Game.Current.RandomSeed = snapshot.Random.Seed;
             Game.Current.ModKitSelection = snapshot.ModKitSelection;
             Game.Current.StrategicPlans = snapshot.StrategicPlans;
-            Game.Current.WarStrategy = GetWarStrategy(snapshot.WarStrategy);
-            Game.Current.TraversalStrategy = GetTraversalStrategy(snapshot.TraversalStrategies);
-            Game.Current.MovementCoordinator = GetMovementCoordinator(snapshot.MovementStrategies);
-            Game.Current.PathingStrategy = GetPathingStrategy(snapshot.PathingStrategy);
+            Game.Current.WarStrategy = combat;
+            Game.Current.TraversalStrategy = traversal;
+            Game.Current.MovementCoordinator = movement;
+            Game.Current.PathingStrategy = pathing;
             Game.Current.Transition(snapshot.GameState);
             Game.Current.CurrentPlayerIndex = snapshot.CurrentPlayerIndex;
 
@@ -158,94 +169,49 @@ namespace Wism.Client.Factories
             armies.AddRange(ordered);
         }
 
-        private static T CreateObject<T>(AssemblyEntity entity)
+        // Legacy snapshots store CLR names. Compare them as data only.
+        private static bool Is<T>(AssemblyEntity entry) =>
+            entry?.AssemblyName == typeof(T).Assembly.FullName && entry.TypeName == typeof(T).FullName;
+
+        private static SaveCompatibilityException Unsupported(string kind) =>
+            new SaveCompatibilityException($"Unsupported {kind} strategy in this save. Restore a compatible save.");
+
+        private static IWarStrategy GetWarStrategy(AssemblyEntity entry) =>
+            entry == null || Is<DefaultWarStrategy>(entry) ? new DefaultWarStrategy() : throw Unsupported("combat");
+
+        private static IPathingStrategy GetPathingStrategy(AssemblyEntity entry)
         {
-            var assembly = Assembly.Load(entity.AssemblyName);
-            return (T)assembly.CreateInstance(entity.TypeName);
+            if (entry == null || Is<DijkstraPathingStrategy>(entry)) return new DijkstraPathingStrategy();
+            if (Is<AStarPathingStrategy>(entry)) return new AStarPathingStrategy();
+            throw Unsupported("pathing");
         }
 
-        private static IWarStrategy GetWarStrategy(AssemblyEntity entity)
+        private static ITraversalStrategy GetTraversalStrategy(AssemblyEntity[] entries)
         {
-            IWarStrategy warStrategy;
-
-            try
+            if (entries == null) return CompositeTraversalStrategy.CreateDefault();
+            var strategies = new List<ITraversalStrategy>();
+            foreach (var entry in entries)
             {
-                warStrategy = CreateObject<IWarStrategy>(entity);
+                if (Is<StandardTraversalStrategy>(entry)) strategies.Add(new StandardTraversalStrategy());
+                else if (Is<NavalTraversalStrategy>(entry)) strategies.Add(new NavalTraversalStrategy());
+                else if (Is<HeroFlightTraversalStrategy>(entry)) strategies.Add(new HeroFlightTraversalStrategy());
+                else throw Unsupported("traversal");
             }
-            catch
-            {
-                // Use default to protect against missing or corrupt mods
-                warStrategy = new DefaultWarStrategy();
-            }
-
-            return warStrategy;
+            return new CompositeTraversalStrategy(strategies);
         }
 
-        private static IPathingStrategy GetPathingStrategy(AssemblyEntity entity)
+        private static MovementStrategyCoordinator GetMovementCoordinator(AssemblyEntity[] entries)
         {
-            IPathingStrategy strategy;
-
-            try
+            if (entries == null) return MovementStrategyCoordinator.CreateDefault();
+            var strategies = new List<IMovementStrategy>();
+            foreach (var entry in entries)
             {
-                strategy = CreateObject<IPathingStrategy>(entity);
+                if (Is<StandardMovementStrategy>(entry)) strategies.Add(new StandardMovementStrategy());
+                else if (Is<NavalMovementStrategy>(entry)) strategies.Add(new NavalMovementStrategy());
+                else if (Is<HeroFlightMovementStrategy>(entry)) strategies.Add(new HeroFlightMovementStrategy());
+                else throw Unsupported("movement");
             }
-            catch
-            {
-                // Use default to protect against missing or corrupt mods
-                strategy = new DijkstraPathingStrategy();
-            }
-
-            return strategy;
-        }
-
-        private static ITraversalStrategy GetTraversalStrategy(AssemblyEntity[] traversalEntities)
-        {
-            CompositeTraversalStrategy traversalStrategy;
-
-            try
-            {
-                var strategies = new List<ITraversalStrategy>();
-                for (var i = 0; i < traversalEntities.Length; i++)
-                {
-                    var strategyEntity = traversalEntities[i];
-                    var strategy = CreateObject<ITraversalStrategy>(strategyEntity);
-                    strategies.Add(strategy);
-                }
-
-                traversalStrategy = new CompositeTraversalStrategy(strategies);
-            }
-            catch
-            {
-                // Use default to protect against missing or corrupt mods
-                traversalStrategy = CompositeTraversalStrategy.CreateDefault();
-            }
-
-            return traversalStrategy;
-        }
-
-        private static MovementStrategyCoordinator GetMovementCoordinator(AssemblyEntity[] strategyEntities)
-        {
-            MovementStrategyCoordinator movementCoordinator;
-
-            try
-            {
-                var strategies = new List<IMovementStrategy>();
-                for (var i = 0; i < strategyEntities.Length; i++)
-                {
-                    var strategyEntity = strategyEntities[i];
-                    var strategy = CreateObject<IMovementStrategy>(strategyEntity);
-                    strategies.Add(strategy);
-                }
-
-                movementCoordinator = new MovementStrategyCoordinator(strategies);
-            }
-            catch
-            {
-                // Use default to protect against missing or corrupt mods
-                movementCoordinator = MovementStrategyCoordinator.CreateDefault();
-            }
-
-            return movementCoordinator;
+            return new MovementStrategyCoordinator(strategies);
         }
 
         private static void CreatePlayers(GameEntity settings, Game current)

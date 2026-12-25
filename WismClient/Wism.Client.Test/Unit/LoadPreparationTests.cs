@@ -1,6 +1,8 @@
 using System;
 using NUnit.Framework;
 using Wism.Client.Core;
+using Wism.Client.Core.Boons;
+using Wism.Client.Data.Entities;
 using Wism.Client.Factories;
 using Wism.Client.MapObjects;
 using Wism.Client.Test.Common;
@@ -15,6 +17,60 @@ public class LoadPreparationTests
     {
         Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
         Game.CreateDefaultGame(TestUtilities.DefaultTestWorld);
+    }
+
+    [TestCase("war")]
+    [TestCase("path")]
+    [TestCase("movement")]
+    [TestCase("traversal")]
+    [TestCase("assembly")]
+    public void UnknownStrategyCannotReplaceCampaign(string field)
+    {
+        var game = Game.Current;
+        var world = World.Current;
+        var random = game.Random;
+        var id = ArmyFactory.LastId;
+        var snapshot = game.Snapshot();
+        switch (field)
+        {
+            case "war": snapshot.WarStrategy.TypeName = "Unknown"; break;
+            case "path": snapshot.PathingStrategy.TypeName = "Unknown"; break;
+            case "movement": snapshot.MovementStrategies[0].TypeName = "Unknown"; break;
+            case "traversal": snapshot.TraversalStrategies[0].TypeName = "Unknown"; break;
+            case "assembly": snapshot.WarStrategy.AssemblyName = "Missing"; break;
+        }
+        Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => GameFactory.ValidateLoad(snapshot));
+        Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => GameFactory.Load(snapshot));
+        Assert.That(Game.Current, Is.SameAs(game));
+        Assert.That(World.Current, Is.SameAs(world));
+        Assert.That(Game.Current.Random, Is.SameAs(random));
+        Assert.That(ArmyFactory.LastId, Is.EqualTo(id));
+        Assert.DoesNotThrow(() => GameFactory.Load(game.Snapshot()));
+    }
+
+    [TestCase("unknown")]
+    [TestCase("assembly")]
+    [TestCase("unexpected payload")]
+    public void RejectsUnsupportedSiteRewardBeforeLoadingWorld(string field)
+    {
+        var game = Game.Current;
+        var world = World.Current;
+        var snapshot = game.Snapshot();
+        var reward = new BoonEntity
+        {
+            BoonTypeName = typeof(GoldBoon).FullName,
+            BoonAssemblyName = typeof(GoldBoon).Assembly.FullName
+        };
+        Assert.That(BoonFactory.Load(reward), Is.TypeOf<GoldBoon>());
+        if (field == "unknown") reward.BoonTypeName = "Unknown";
+        if (field == "assembly") reward.BoonAssemblyName = "Missing";
+        if (field == "unexpected payload") reward.ArtifactShortName = "Unexpected";
+        snapshot.World.Locations = new[] { new LocationEntity { Boon = reward } };
+        Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => BoonFactory.Load(reward));
+        Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => GameFactory.Load(snapshot));
+        Assert.That(Game.Current, Is.SameAs(game));
+        Assert.That(World.Current, Is.SameAs(world));
+        Assert.DoesNotThrow(() => GameFactory.Load(game.Snapshot()));
     }
 
     [TestCase("valid")]
