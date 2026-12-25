@@ -99,9 +99,8 @@ namespace Assets.Scripts.Tilemaps
         }
 
         /// <summary>
-        /// Builds the game map from Map.json, then repaints only the scene cells whose base terrain differs,
-        /// so a world that matches the scene keeps its hand-placed art (coastlines, roads, structures).
-        /// A world of another size is painted in full with one tile per terrain and has no structure art yet.
+        /// Classic draws terrain and sites from the selected world before CityManager applies ownership.
+        /// Other named roots without sheet art can reuse matching tiles from the scene.
         /// </summary>
         private Tile[,] CreateGameMapFromMapJson(string modPath, string worldName, out int repainted)
         {
@@ -123,8 +122,15 @@ namespace Assets.Scripts.Tilemaps
                 tilemap.ClearAllTiles();
             }
 
-            // Map.json holds base terrain only. Scene tiles whose terrain the file never uses (castles,
-            // temples, ruins and other structures) are overlays drawn over that base, so they stay.
+            // The installed Classic sheets cover every cell. Other packs can still reuse scene overlays.
+            var classic = UnityGame.ModKit.ClassicArtwork.Active;
+            var sites = new Dictionary<Vector2Int, string>();
+            if (classic)
+            {
+                var folder = System.IO.Path.Combine(modPath, ModFactory.WorldsPath, worldName);
+                foreach (var site in ModFactory.LoadLocationInfos(folder))
+                    sites.Add(new Vector2Int(site.X, site.Y), site.Terrain);
+            }
             var usedTerrain = new HashSet<string>(gameMap.Cast<Tile>().Select(tile => tile.Terrain.ShortName));
 
             repainted = 0;
@@ -136,8 +142,10 @@ namespace Assets.Scripts.Tilemaps
                     var cell = new Vector3Int(origin.x + x, origin.y + y, 0);
                     int road = words[x, y] == "0x8117" && terrain.ShortName == "Road"
                         ? UnityGame.ModKit.ClassicArtwork.RoadVariant(gameMap, x, y) : -1;
-                    var art = UnityGame.ModKit.ClassicArtwork.Terrain(words[x, y], terrain.ShortName, cell, road);
-                    if (sameSize)
+                    var art = sites.TryGetValue(new Vector2Int(x, y), out var siteTerrain)
+                        ? UnityGame.ModKit.ClassicArtwork.Site(words[x, y], siteTerrain)
+                        : UnityGame.ModKit.ClassicArtwork.Terrain(words[x, y], terrain.ShortName, road);
+                    if (sameSize && !classic)
                     {
                         var sceneTile = sceneTiles[x + y * boundsX];
                         var sceneTerrain = sceneTile == null ? MapBuilder.TerrainKinds["Void"] : ClassifyTile(sceneTile);
@@ -175,7 +183,7 @@ namespace Assets.Scripts.Tilemaps
                 tilemap.CompressBounds();
             }
 
-            tilemap.RefreshAllTiles();
+            if (classic) tilemap.RefreshAllTiles();
             return gameMap;
         }
 

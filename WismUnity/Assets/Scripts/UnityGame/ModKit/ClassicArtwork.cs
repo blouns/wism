@@ -18,7 +18,7 @@ namespace Assets.Scripts.UnityGame.ModKit
         static readonly int[] Colors = { 0x000000, 0x0000aa, 0x006500, 0x0086c7, 0xc70000, 0xc700c7,
             0x965500, 0x969696, 0x555555, 0x0055c7, 0x559655, 0x288628, 0x653400, 0x970097, 0xc7c700, 0xf7f7f7 };
         static readonly Dictionary<int, MapTile> Tiles = new Dictionary<int, MapTile>();
-        static readonly Dictionary<Vector3Int, Sprite> Sites = new Dictionary<Vector3Int, Sprite>();
+        internal static bool Active => scenery != null;
         static Texture2D scenery;
         static Sprite[,] castles;
 
@@ -30,7 +30,6 @@ namespace Assets.Scripts.UnityGame.ModKit
                 UnityEngine.Object.Destroy(tile);
             }
             Tiles.Clear();
-            Sites.Clear();
             scenery = null;
             castles = null;
         }
@@ -112,8 +111,17 @@ namespace Assets.Scripts.UnityGame.ModKit
             return fallback;
         }
 
-        internal static Sprite Site(Vector3Int position, Sprite fallback) =>
-            Sites.TryGetValue(position, out var sprite) ? sprite : fallback;
+        internal static MapTile Site(string word, string terrain)
+        {
+            int index = terrain == "Temple" ? 11 : word == "0x8C07" ? 12 : 10;
+            if (Tiles.TryGetValue(index, out var site)) return site;
+            site = ScriptableObject.CreateInstance<MapTile>();
+            site.name = terrain + "-" + index;
+            site.sprite = Cut(scenery, "location/" + index, index * 40, 0);
+            site.colliderType = MapTile.ColliderType.None;
+            Tiles.Add(index, site);
+            return site;
+        }
 
         // NESW connections, indexed by N=1, E=2, S=4, W=8. Only structural markers
         // lack a native road variant. Keep the source variant on ordinary cells.
@@ -132,13 +140,16 @@ namespace Assets.Scripts.UnityGame.ModKit
             return RoadVariants[mask];
         }
 
-        internal static MapTile Terrain(string word, string terrain, Vector3Int position, int roadVariant)
+        internal static MapTile Terrain(string word, string terrain, int roadVariant)
         {
             if (scenery == null || word == null || word.Length != 6 || !word.StartsWith("0x", StringComparison.Ordinal) ||
                 !ushort.TryParse(word.Substring(2), System.Globalization.NumberStyles.HexNumber,
                     System.Globalization.CultureInfo.InvariantCulture, out var raw)) return null;
             var index = raw == 0 || raw == 0x8007 ? 9 : (raw >> 8) - 128;
-            if (raw == 0x8117)
+            // City and site records own their positions. Source footprints are grass beneath them.
+            if (raw == 0x8a07 || raw == 0x8b07 || raw == 0x8c07 ||
+                ((raw & 255) == 0x27 && index >= 86 && index <= 121)) index = 9;
+            else if (raw == 0x8117)
             {
                 // These structural markers inherit their surrounding terrain in Map.json.
                 switch (terrain)
@@ -152,17 +163,6 @@ namespace Assets.Scripts.UnityGame.ModKit
                 }
             }
             else if (raw != 0 && ((raw & 255) != 7 || index < 9 || (index > 85 && (index < 122 || index > 125)))) return null;
-            if (index >= 10 && index <= 12)
-            {
-                if (!Tiles.TryGetValue(index, out var site))
-                {
-                    site = ScriptableObject.CreateInstance<MapTile>();
-                    site.sprite = Cut(scenery, "location/" + index, index * 40, 0);
-                    Tiles.Add(index, site);
-                }
-                Sites[position] = site.sprite;
-                return null;
-            }
             if (Tiles.TryGetValue(index, out var tile)) return tile;
             tile = ScriptableObject.CreateInstance<MapTile>();
             tile.name = terrain + "-" + index;
