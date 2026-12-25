@@ -445,6 +445,17 @@ namespace Assets.Scripts.Managers
             SupportedSaveCompatibility.ValidateSiteLinks(snapshot.WismGameEntity.World);
             if (savedSelection != null)
             {
+                if (savedSelection.ModRootId == UnityModKitSelection.ClassicId)
+                {
+                    var root = UnityModKitSelection.ResolveSavedModRoot(savedSelection);
+                    try { ClassicArtwork.Verify(root); }
+                    catch (Exception error) when (error is System.IO.IOException || error is System.IO.InvalidDataException ||
+                        error is UnauthorizedAccessException)
+                    {
+                        throw new Wism.Client.Data.SaveCompatibilityException(
+                            "Classic artwork is missing or changed. Verify and import again. Your save is unchanged.");
+                    }
+                }
                 var compatibility = Wism.Client.Modules.Profiles.ModKitSelectionService.VerifySavedSelection(
                     UnityModKitSelection.ResolveSavedModRoot(savedSelection), savedSelection, UnityModKitSelection.ResolveWismVersion());
                 if (!compatibility.IsLoadable)

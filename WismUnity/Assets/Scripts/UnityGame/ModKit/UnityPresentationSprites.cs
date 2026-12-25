@@ -37,12 +37,15 @@ namespace Assets.Scripts.UnityGame.ModKit
                 }
             }
 
+            foreach (var sprite in sprites.Values)
+                if (sprite != null) UnityEngine.Object.Destroy(sprite);
+            ClassicArtwork.Reset();
             textures.Clear();
             sprites.Clear();
             loadedFor = null;
         }
 
-        static void EnsureLoaded()
+        internal static void EnsureLoaded()
         {
             var packIds = ModFactory.ActiveFeaturePackIds ?? new List<string>();
             var identity = ModFactory.ModPath + "|" + string.Join(",", packIds);
@@ -52,6 +55,10 @@ namespace Assets.Scripts.UnityGame.ModKit
             }
 
             Reset();
+            if (!string.IsNullOrEmpty(ModFactory.ModPath) &&
+                ModRootManifest.ReadId(ModFactory.ModPath) == UnityModKitSelection.ClassicId &&
+                Directory.Exists(Path.Combine(ModFactory.ModPath, "Visuals")))
+                ClassicArtwork.Load(ModFactory.ModPath, sprites, textures);
             loadedFor = identity;
             foreach (var packId in packIds)
             {

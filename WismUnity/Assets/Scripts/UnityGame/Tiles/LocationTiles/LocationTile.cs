@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.Editors;
+using Assets.Scripts.Editors;
 using Assets.Scripts.Tilemaps;
 using System.Collections.Generic;
 using UnityEngine;
@@ -36,6 +36,7 @@ namespace Assets.Scripts.Tiles
         public override void GetTileData(Vector3Int position, ITilemap tilemap, ref TileData tileData)
         {
             GetTileDataInternal(position, tilemap, ref tileData);
+            tileData.sprite = UnityGame.ModKit.ClassicArtwork.Site(position, tileData.sprite);
 
 #if UNITY_EDITOR
             // TODO: Pull this out; cohesion issue 

@@ -316,7 +316,7 @@ namespace Assets.Scripts.UI
                 // Modded or new army types may have no clan artwork yet.
             }
             var renderer = armyPrefab != null ? armyPrefab.GetComponent<SpriteRenderer>() : null;
-            var mapSprite = renderer != null ? renderer.sprite : null;
+            var mapSprite = ArmyManager.ResolveSprite(clan, armyInfo.ShortName, renderer != null ? renderer.sprite : null);
             source = mapSprite != null ? ArmyPortraitSource.MapSpriteFallback : ArmyPortraitSource.None;
             return mapSprite;
         }
@@ -539,7 +539,7 @@ namespace Assets.Scripts.UI
             var armyPrefab = this.armyManager.FindGameObjectKind(clan, info);
             SpriteRenderer spriteRenderer = armyPrefab.GetComponent<SpriteRenderer>();
             var image = imageTransform.GetComponent<Image>();
-            image.sprite = spriteRenderer.sprite;
+            image.sprite = ArmyManager.ResolveSprite(clan, info.ShortName, spriteRenderer.sprite);
         }
 
         private void SetInitialButtonState()
@@ -566,7 +566,7 @@ namespace Assets.Scripts.UI
             SpriteRenderer spriteRenderer = armyPrefab.GetComponent<SpriteRenderer>();
             var image = this.armyButtons[index].gameObject.transform.Find("ArmyKind")
                 .GetComponent<Image>();
-            image.sprite = spriteRenderer.sprite;
+            image.sprite = ArmyManager.ResolveSprite(clan, armyInfo.ShortName, spriteRenderer.sprite);
 
             // Set production info
             Text productionText = this.armyButtons[index].gameObject.transform.Find("ArmyInfo")

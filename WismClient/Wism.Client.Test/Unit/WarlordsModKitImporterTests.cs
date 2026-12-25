@@ -284,6 +284,23 @@ public sealed class WarlordsModKitImporterTests
     }
 
     [Test]
+    public void Sheet_CombinesAllPlanesAndOverlappingRuns()
+    {
+        var bytes = new List<byte> { 1, 0, 24, 0, 1, 0 };
+        foreach (var mask in new byte[] { 128, 64, 32, 16 })
+            bytes.AddRange(new byte[] { 0, mask, 255, 255, 1 });
+        var decoded = IndexedSheet.Decode(bytes.ToArray(), 24, 1);
+        Assert.That(decoded, Is.EqualTo(Enumerable.Repeat(new byte[] { 1, 2, 4, 8, 0, 0, 0, 0 }, 3).SelectMany(x => x)));
+        for (int i = 0; i < bytes.Count; i++)
+            Assert.Throws<InvalidDataException>(() => IndexedSheet.Decode(bytes.Take(i).ToArray(), 24, 1));
+        bytes[10] = 2;
+        Assert.Throws<InvalidDataException>(() => IndexedSheet.Decode(bytes.ToArray(), 24, 1));
+        bytes[10] = 1;
+        bytes[9] = 254;
+        Assert.Throws<InvalidDataException>(() => IndexedSheet.Decode(bytes.ToArray(), 24, 1));
+    }
+
+    [Test]
     public void Adapter_DefaultLoads()
     {
         var adapter = WarlordsClassicAdapter.LoadDefault();

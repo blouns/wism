@@ -229,7 +229,7 @@ namespace Assets.Scripts.UI
             GameObject armyKind = this.armyManager.FindGameObjectKind(army);
             SpriteRenderer spriteRenderer = armyKind.GetComponent<SpriteRenderer>();
             Image image = armyGo.GetComponent<Image>();
-            image.sprite = spriteRenderer.sprite;
+            image.sprite = ArmyManager.ResolveSprite(army.Clan, army.ShortName, spriteRenderer.sprite);
         }
 
         private void ToggleImage(Button button, bool isSelected)

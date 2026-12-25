@@ -103,6 +103,12 @@ namespace Assets.Scripts.Managers
             return this.armiesByClanMap[$"{clan.Info.ArtworkClanName}_{armyInfo.ShortName}"];
         }
 
+        public static Sprite ResolveSprite(Clan clan, string unit, Sprite fallback)
+        {
+            return UnityGame.ModKit.UnityPresentationSprites.TryGet($"army/{clan.ShortName}/{unit}", out var art)
+                ? art : fallback;
+        }
+
         public GameObject Instantiate(Army army, Vector3 worldVector, Transform parent)
         {
             var armyPrefab = FindGameObjectKind(army);
@@ -112,7 +118,9 @@ namespace Assets.Scripts.Managers
             }
 
             var armyGO = Instantiate(armyPrefab, worldVector, Quaternion.identity, parent);
-            armyGO.GetComponent<SpriteRenderer>().sortingOrder = 1;
+            var renderer = armyGO.GetComponent<SpriteRenderer>();
+            renderer.sortingOrder = 1;
+            renderer.sprite = ResolveSprite(army.Clan, army.ShortName, renderer.sprite);
 
             // Create flag objects for army GameObjects
             this.flagManager.Instantiate(army.Clan, 1, armyGO.transform);

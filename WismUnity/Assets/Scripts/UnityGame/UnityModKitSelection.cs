@@ -26,6 +26,8 @@ namespace Assets.Scripts.UnityGame.ModKit
             if (entry == null) throw new InvalidOperationException("Import Classic before starting a campaign.");
             var report = Inspect(ClassicId, Array.Empty<string>(), null, entry.Path);
             if (!report.isGreen) throw new InvalidOperationException(report.outcome);
+            ClassicArtwork.Verify(entry.Path);
+            UnityPresentationSprites.Reset();
             ActiveRootId = ClassicId;
             UnityModKitRuntimeSelection.Set(report);
         }

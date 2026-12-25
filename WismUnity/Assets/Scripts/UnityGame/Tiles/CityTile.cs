@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.Tilemaps;
+using Assets.Scripts.Tilemaps;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -56,7 +56,7 @@ namespace Assets.Scripts.Tiles
             switch (index)
             {
                 case TopLeftAdjacencyIndex:
-                    tileData.sprite = this.citySprites[TopLeftQuadrantIndex];
+                    tileData.sprite = UnityGame.ModKit.ClassicArtwork.Castle(name, TopLeftQuadrantIndex, this.citySprites[TopLeftQuadrantIndex]);
 
 #if UNITY_EDITOR
                     // TODO: Pull this out; cohesion issue 
@@ -67,16 +67,16 @@ namespace Assets.Scripts.Tiles
 
                     break;
                 case TopRightAdjacencyIndex:
-                    tileData.sprite = this.citySprites[TopRightQuadrantIndex];
+                    tileData.sprite = UnityGame.ModKit.ClassicArtwork.Castle(name, TopRightQuadrantIndex, this.citySprites[TopRightQuadrantIndex]);
                     break;
                 case BottomLeftAdjacencyIndex:
-                    tileData.sprite = this.citySprites[BottomLeftQuadrantIndex];
+                    tileData.sprite = UnityGame.ModKit.ClassicArtwork.Castle(name, BottomLeftQuadrantIndex, this.citySprites[BottomLeftQuadrantIndex]);
                     break;
                 case BottomRightAdjacencyIndex:
-                    tileData.sprite = this.citySprites[BottomRightQuadrantIndex];
+                    tileData.sprite = UnityGame.ModKit.ClassicArtwork.Castle(name, BottomRightQuadrantIndex, this.citySprites[BottomRightQuadrantIndex]);
                     break;
                 default:
-                    tileData.sprite = this.citySprites[CityTileDefault];
+                    tileData.sprite = UnityGame.ModKit.ClassicArtwork.Castle(name, CityTileDefault, this.citySprites[CityTileDefault]);
                     break;
             }
         }

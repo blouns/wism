@@ -11,6 +11,8 @@ namespace Wism.Client.Data.Entities
 
         [DataMember] public string TerrainShortName { get; set; }
 
+        [DataMember(EmitDefaultValue = false)] public string SourceRawWord { get; set; }
+
         [DataMember] public ArtifactEntity[] Items { get; set; }
 
         [DataMember] public string CityShortName { get; set; }

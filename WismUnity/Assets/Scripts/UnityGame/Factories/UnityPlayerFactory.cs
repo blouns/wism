@@ -1,4 +1,4 @@
-﻿using Assets.Scripts.UnityGame.Persistance.Entities;
+using Assets.Scripts.UnityGame.Persistance.Entities;
 using System;
 using Wism.Client.Data.Entities;
 using Wism.Client.Modules;
@@ -23,10 +23,14 @@ namespace Assets.Scripts.UnityGame.Factories
                 playerEntities[i] = new PlayerEntity();
 
                 // Verify the clan exists
-                if (ModFactory.FindClanInfo(unityPlayers[i].ClanName) == null)
+                var clan = ModFactory.FindClanInfo(unityPlayers[i].ClanName);
+                if (clan == null)
                 {
                     throw new ArgumentException("Clan not found: " + playerEntities[i].ClanShortName);
                 }
+                // Only seed new Classic campaigns. Loading a save restores the player's own treasury.
+                if (ModKit.UnityModKitRuntimeSelection.CurrentSelection?.ModRootId == ModKit.UnityModKitSelection.ClassicId)
+                    playerEntities[i].Gold = clan.StartingGold;
                 playerEntities[i].ClanShortName = unityPlayers[i].ClanName;
                 playerEntities[i].IsHuman = unityPlayers[i].IsHuman;
                 playerEntities[i].AiDifficulty = unityPlayers[i].AiDifficulty;

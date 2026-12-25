@@ -90,6 +90,21 @@ namespace Wism.ModKit.Warlords
                 return result;
             }
 
+            var sheets = new Dictionary<string, byte[]>();
+            if (identification.Build.Id == "warlords-dos-131083")
+            {
+                try
+                {
+                    foreach (var name in new[] { IndexedSheet.Armies, IndexedSheet.Scenery })
+                        sheets.Add(IndexedSheet.RelativePath(name), IndexedSheet.ReadSource(options.SourceFolder, name));
+                }
+                catch (InvalidDataException error)
+                {
+                    result.Errors.Add(error.Message);
+                    return result;
+                }
+            }
+
             // Write into a staging folder first so a failure never leaves a half-written mod behind.
             var target = Path.GetFullPath(options.OutputFolder).TrimEnd('/', '\\');
             var input = Path.GetFullPath(options.SourceFolder).TrimEnd('/', '\\');
@@ -113,6 +128,14 @@ namespace Wism.ModKit.Warlords
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     File.WriteAllText(path, file.Value, new UTF8Encoding(false));
                     result.FilesWritten.Add(file.Key);
+                }
+
+                foreach (var sheet in sheets)
+                {
+                    var path = Path.Combine(staging, sheet.Key);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllBytes(path, sheet.Value);
+                    result.FilesWritten.Add(sheet.Key);
                 }
 
                 if (Directory.Exists(target))

@@ -113,6 +113,9 @@ namespace Assets.Scripts.Tilemaps
             var tilemap = GetComponent<Tilemap>();
             var sceneTiles = GetUnityTiles(out int boundsX, out int boundsY);
             var palette = BuildTerrainPalette(sceneTiles);
+            UnityGame.ModKit.UnityPresentationSprites.EnsureLoaded();
+            var words = new string[width, height];
+            foreach (var entry in entity.Tiles) words[entry.X, entry.Y] = entry.SourceRawWord;
             var origin = tilemap.cellBounds.min;
             var sameSize = boundsX == width && boundsY == height;
             if (!sameSize)
@@ -130,21 +133,28 @@ namespace Assets.Scripts.Tilemaps
                 for (int x = 0; x < width; x++)
                 {
                     var terrain = gameMap[x, y].Terrain;
+                    var cell = new Vector3Int(origin.x + x, origin.y + y, 0);
+                    int road = words[x, y] == "0x8117" && terrain.ShortName == "Road"
+                        ? UnityGame.ModKit.ClassicArtwork.RoadVariant(gameMap, x, y) : -1;
+                    var art = UnityGame.ModKit.ClassicArtwork.Terrain(words[x, y], terrain.ShortName, cell, road);
                     if (sameSize)
                     {
                         var sceneTile = sceneTiles[x + y * boundsX];
                         var sceneTerrain = sceneTile == null ? MapBuilder.TerrainKinds["Void"] : ClassifyTile(sceneTile);
                         if (sceneTerrain != null &&
-                            (sceneTerrain.ShortName == terrain.ShortName || !usedTerrain.Contains(sceneTerrain.ShortName)))
+                            ((art == null && sceneTerrain.ShortName == terrain.ShortName) || !usedTerrain.Contains(sceneTerrain.ShortName)))
                         {
                             continue;
                         }
                     }
 
-                    var cell = new Vector3Int(origin.x + x, origin.y + y, 0);
                     if (terrain.ShortName == WorldMapJson.VoidTerrainShortName)
                     {
                         tilemap.SetTile(cell, null);
+                    }
+                    else if (art != null)
+                    {
+                        tilemap.SetTile(cell, art);
                     }
                     else if (palette.TryGetValue(terrain.ShortName, out var paint))
                     {
@@ -165,6 +175,7 @@ namespace Assets.Scripts.Tilemaps
                 tilemap.CompressBounds();
             }
 
+            tilemap.RefreshAllTiles();
             return gameMap;
         }
 

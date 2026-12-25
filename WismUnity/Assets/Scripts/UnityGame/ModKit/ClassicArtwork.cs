@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using Wism.ModKit.Warlords;
+using MapTile = UnityEngine.Tilemaps.Tile;
+
+namespace Assets.Scripts.UnityGame.ModKit
+{
+    // The DOS display has non-square pixels. Double scanlines before creating full-rect sprites.
+    internal static class ClassicArtwork
+    {
+        static readonly string[] Clans = { "Sirians", "StormGiants", "GreyDwarves", "OrcsOfKor",
+            "Elvallie", "Selentines", "HorseLords", "LordBane" };
+        static readonly string[] Units = { "GiantWarriors", "HeavyInfantry", "LightInfantry", "DwarvenLegion",
+            "Cavalry", "Navy", "ElvenArchers", "WolfRiders", "Pegasus", "Griffins", "Wizards", "Undead",
+            "Dragons", "Demons", "Devils", "Hero" };
+        static readonly int[] Colors = { 0x000000, 0x0000aa, 0x006500, 0x0086c7, 0xc70000, 0xc700c7,
+            0x965500, 0x969696, 0x555555, 0x0055c7, 0x559655, 0x288628, 0x653400, 0x970097, 0xc7c700, 0xf7f7f7 };
+        static readonly Dictionary<int, MapTile> Tiles = new Dictionary<int, MapTile>();
+        static readonly Dictionary<Vector3Int, Sprite> Sites = new Dictionary<Vector3Int, Sprite>();
+        static Texture2D scenery;
+        static Sprite[,] castles;
+
+        internal static void Reset()
+        {
+            foreach (var tile in Tiles.Values)
+            {
+                UnityEngine.Object.Destroy(tile.sprite);
+                UnityEngine.Object.Destroy(tile);
+            }
+            Tiles.Clear();
+            Sites.Clear();
+            scenery = null;
+            castles = null;
+        }
+
+        internal static void Verify(string root)
+        {
+            Read(root, IndexedSheet.Armies);
+            Read(root, IndexedSheet.Scenery);
+        }
+
+        static byte[] Read(string root, string name)
+        {
+            var file = new FileInfo(Path.Combine(root, IndexedSheet.RelativePath(name)));
+            if (!file.Exists || file.Length != IndexedSheet.Width * IndexedSheet.Height)
+                throw new InvalidDataException("Missing or incomplete Classic artwork. Verify and import again.");
+            var data = File.ReadAllBytes(file.FullName);
+            IndexedSheet.Verify(name, data);
+            return data;
+        }
+
+        static Texture2D Texture(string root, string name)
+        {
+            var pixels = Read(root, name);
+            const int w = IndexedSheet.Width, h = IndexedSheet.Height;
+            var rgba = new Color32[w * h * 2];
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                var index = pixels[i];
+                var value = Colors[index];
+                var alpha = name == IndexedSheet.Armies && index == 13 ? 0 : 255;
+                var pos = (h - 1 - i / w) * 2 * w + i % w;
+                rgba[pos] = rgba[pos + w] = new Color32((byte)(value >> 16), (byte)(value >> 8), (byte)value, (byte)alpha);
+            }
+            var texture = new Texture2D(w, 2 * h, TextureFormat.RGBA32, false)
+                { name = name, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            texture.SetPixels32(rgba);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Sprite Cut(Texture2D source, string key, int x, int y, int w = 40, int h = 20)
+        {
+            var rect = new Rect(x, source.height - 2 * (y + h), w, 2 * h);
+            var sprite = Sprite.Create(source, rect, new Vector2(.5f, .5f), 40, 0, SpriteMeshType.FullRect);
+            sprite.name = key;
+            return sprite;
+        }
+
+        internal static void Load(string root, Dictionary<string, Sprite> sprites, List<Texture2D> textures)
+        {
+            var armies = Texture(root, IndexedSheet.Armies);
+            textures.Add(armies);
+            scenery = Texture(root, IndexedSheet.Scenery);
+            textures.Add(scenery);
+            for (int row = 0; row < Clans.Length; row++)
+            for (int column = 0; column < Units.Length; column++)
+            {
+                var key = $"army/{Clans[row]}/{Units[column]}";
+                sprites[key] = Cut(armies, key, column * 32, row * 14, 32, 14);
+            }
+
+            castles = new Sprite[9, 4];
+            for (int i = 0; i < 9; i++)
+            for (int part = 0; part < 4; part++)
+            {
+                var key = $"city/{(i == 0 ? "Neutral" : Clans[i - 1])}/{part}";
+                var x = (i % 7) * 80 + part % 2 * 40;
+                var y = 120 + i / 7 * 40 + part / 2 * 20;
+                castles[i, part] = sprites[key] = Cut(scenery, key, x, y);
+            }
+        }
+
+        internal static Sprite Castle(string name, int quadrant, Sprite fallback)
+        {
+            if (castles == null) return fallback;
+            if (name.IndexOf("neutral", StringComparison.OrdinalIgnoreCase) >= 0) return castles[0, quadrant];
+            for (var i = 0; i < Clans.Length; i++)
+                if (name.IndexOf(Clans[i], StringComparison.OrdinalIgnoreCase) >= 0) return castles[i + 1, quadrant];
+            return fallback;
+        }
+
+        internal static Sprite Site(Vector3Int position, Sprite fallback) =>
+            Sites.TryGetValue(position, out var sprite) ? sprite : fallback;
+
+        // NESW connections, indexed by N=1, E=2, S=4, W=8. Only structural markers
+        // lack a native road variant. Keep the source variant on ordinary cells.
+        static readonly int[] RoadVariants = { -1, 28, 27, 23, 26, 15, 24, 20, 25, 22, 14, 19, 21, 18, 17, 16 };
+
+        internal static int RoadVariant(Wism.Client.Core.Tile[,] grid, int x, int y)
+        {
+            bool Connects(int i, int j)
+            {
+                if (i < 0 || j < 0 || i >= grid.GetLength(0) || j >= grid.GetLength(1)) return false;
+                var kind = grid[i, j].Terrain.ShortName;
+                return kind == "Road" || kind == "Bridge";
+            }
+            int mask = (Connects(x, y + 1) ? 1 : 0) | (Connects(x + 1, y) ? 2 : 0)
+                | (Connects(x, y - 1) ? 4 : 0) | (Connects(x - 1, y) ? 8 : 0);
+            return RoadVariants[mask];
+        }
+
+        internal static MapTile Terrain(string word, string terrain, Vector3Int position, int roadVariant)
+        {
+            if (scenery == null || word == null || word.Length != 6 || !word.StartsWith("0x", StringComparison.Ordinal) ||
+                !ushort.TryParse(word.Substring(2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out var raw)) return null;
+            var index = raw == 0 || raw == 0x8007 ? 9 : (raw >> 8) - 128;
+            if (raw == 0x8117)
+            {
+                // These structural markers inherit their surrounding terrain in Map.json.
+                switch (terrain)
+                {
+                    case "Forest": index = 50; break;
+                    case "Hill": index = 64; break;
+                    case "Water": index = 36; break;
+                    case "Grass": index = 9; break;
+                    case "Road" when roadVariant >= 0: index = roadVariant; break;
+                    default: return null;
+                }
+            }
+            else if (raw != 0 && ((raw & 255) != 7 || index < 9 || (index > 85 && (index < 122 || index > 125)))) return null;
+            if (index >= 10 && index <= 12)
+            {
+                if (!Tiles.TryGetValue(index, out var site))
+                {
+                    site = ScriptableObject.CreateInstance<MapTile>();
+                    site.sprite = Cut(scenery, "location/" + index, index * 40, 0);
+                    Tiles.Add(index, site);
+                }
+                Sites[position] = site.sprite;
+                return null;
+            }
+            if (Tiles.TryGetValue(index, out var tile)) return tile;
+            tile = ScriptableObject.CreateInstance<MapTile>();
+            tile.name = terrain + "-" + index;
+            // Each terrain family starts a new row. The unused rightmost cells are UI artwork.
+            int row = index < 14 ? 0 : index < 29 ? 1 : index < 43 ? 2 : index < 57 ? 3 :
+                index < 71 ? 4 : index < 86 ? 5 : index == 125 ? 9 : 8;
+            int start = row == 0 ? 0 : row == 1 ? 14 : row == 2 ? 29 : row == 3 ? 43 :
+                row == 4 ? 57 : row == 5 ? 71 : row == 8 ? 118 : 121;
+            tile.sprite = Cut(scenery, "terrain/" + tile.name, (index - start) * 40, row * 20);
+            tile.colliderType = MapTile.ColliderType.None;
+            Tiles.Add(index, tile);
+            return tile;
+        }
+    }
+}
