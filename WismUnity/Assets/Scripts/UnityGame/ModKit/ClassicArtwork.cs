@@ -140,6 +140,26 @@ namespace Assets.Scripts.UnityGame.ModKit
             return RoadVariants[mask];
         }
 
+        // Each family begins a new row. At the bottom, the vertical bridge occupies
+        // a single column, with both horizontal halves immediately to its right.
+        internal static Vector2Int SceneryOrigin(int index)
+        {
+            if (index >= 9 && index <= 13) return new Vector2Int(index * 40, 0);
+            if (index >= 14 && index <= 28) return new Vector2Int((index - 14) * 40, 20);
+            if (index >= 29 && index <= 42) return new Vector2Int((index - 29) * 40, 40);
+            if (index >= 43 && index <= 56) return new Vector2Int((index - 43) * 40, 60);
+            if (index >= 57 && index <= 70) return new Vector2Int((index - 57) * 40, 80);
+            if (index >= 71 && index <= 85) return new Vector2Int((index - 71) * 40, 100);
+            switch (index)
+            {
+                case 122: return new Vector2Int(160, 160);
+                case 123: return new Vector2Int(160, 180);
+                case 124: return new Vector2Int(200, 160);
+                case 125: return new Vector2Int(240, 160);
+                default: throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+
         internal static MapTile Terrain(string word, string terrain, int roadVariant)
         {
             if (scenery == null || word == null || word.Length != 6 || !word.StartsWith("0x", StringComparison.Ordinal) ||
@@ -166,12 +186,8 @@ namespace Assets.Scripts.UnityGame.ModKit
             if (Tiles.TryGetValue(index, out var tile)) return tile;
             tile = ScriptableObject.CreateInstance<MapTile>();
             tile.name = terrain + "-" + index;
-            // Each terrain family starts a new row. The unused rightmost cells are UI artwork.
-            int row = index < 14 ? 0 : index < 29 ? 1 : index < 43 ? 2 : index < 57 ? 3 :
-                index < 71 ? 4 : index < 86 ? 5 : index == 125 ? 9 : 8;
-            int start = row == 0 ? 0 : row == 1 ? 14 : row == 2 ? 29 : row == 3 ? 43 :
-                row == 4 ? 57 : row == 5 ? 71 : row == 8 ? 118 : 121;
-            tile.sprite = Cut(scenery, "terrain/" + tile.name, (index - start) * 40, row * 20);
+            var origin = SceneryOrigin(index);
+            tile.sprite = Cut(scenery, "terrain/" + tile.name, origin.x, origin.y);
             tile.colliderType = MapTile.ColliderType.None;
             Tiles.Add(index, tile);
             return tile;
