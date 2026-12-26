@@ -1,4 +1,5 @@
 ﻿using System.Collections;
+using Assets.Scripts.Managers;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -72,6 +73,10 @@ namespace Assets.Scripts.UI.Panels
 
         private void PlayAudio()
         {
+            // The splash runs before the game manager applies the listener settings.
+            if (UnityManager.RequiresSilentAudio(Application.isBatchMode, System.Environment.GetCommandLineArgs()))
+                return;
+
             GetComponent<AudioSource>().Play();
         }
 
