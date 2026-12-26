@@ -16,6 +16,8 @@ namespace Wism.Client.AI.Framework
 {
     public class AiController
     {
+        internal IslandAssault IslandAssault { get; set; }
+
         private const int RepeatedCommandSignatureLimit = 2;
 
         private readonly IStrategicModule strategicModule;
@@ -110,6 +112,11 @@ namespace Wism.Client.AI.Framework
             var commands = new List<ICommandAction>();
             var traces = new List<AiDecisionTrace>();
             if (Game.Current.GameState == GameState.GameOver)
+            {
+                this.lastDecisionTraces = traces;
+                return commands;
+            }
+            if (IslandAssault?.TryPlan(world, commands) == true)
             {
                 this.lastDecisionTraces = traces;
                 return commands;

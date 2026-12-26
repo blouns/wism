@@ -52,7 +52,7 @@ namespace Wism.Client.AI.Framework
                 logger,
                 spatialAdvisor,
                 timingSink,
-                garrisonPolicy);
+                garrisonPolicy) { IslandAssault = new IslandAssault(controllerProvider) };
         }
 
         public static AdaptaCommandProvider CreateCommandProvider(
