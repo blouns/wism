@@ -86,11 +86,22 @@ namespace Wism.Client.Core.Heros
         private static IList<string> LoadNames() =>
             ModFactory.LoadHeroNames(System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath));
 
-        internal static void ValidateRecruitment(HeroRecruitmentEntity pool)
+        internal static void ValidateRecruitment(HeroRecruitmentEntity pool, string savedModRoot)
         {
             // Legacy saves and games before the first offer start with an unshuffled pool.
             if (pool == null) return;
-            int count = LoadNames().Count;
+            int count;
+            try
+            {
+                count = savedModRoot == null
+                    ? LoadNames().Count
+                    : ModFactory.ReadHeroNames(System.IO.Path.Combine(savedModRoot, ModFactory.HeroPath)).Count;
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is System.IO.InvalidDataException ||
+                                          error is UnauthorizedAccessException || error is Newtonsoft.Json.JsonException)
+            {
+                throw new SaveCompatibilityException("Restore the saved campaign's Hero.json and try again. Your save is unchanged.");
+            }
             if (pool.Order == null || pool.Order.Length != count || pool.NextIndex < 0 || pool.NextIndex >= count)
                 throw new SaveCompatibilityException("The saved hero order does not match the campaign.");
 

@@ -106,19 +106,17 @@ namespace Wism.Client.Modules
         /// </summary>
         /// <returns>List of hero names</returns>
         public static IList<string> LoadHeroNames(string path)
-        {
-            if (heroNames == null)
-            {
-                // Load JSON file containing hero names
-                using (var reader = File.OpenText(path))
-                {
-                    var jObj = (JObject)JToken.ReadFrom(new JsonTextReader(reader));
-                    var names = (JArray)jObj["HeroNames"];
-                    heroNames = names.Select(name => (string)name).ToList();
-                }
-            }
+            => heroNames ??= ReadHeroNames(path);
 
-            return heroNames;
+        // A pending save may use a different campaign. Do not read or fill the live cache here.
+        internal static IList<string> ReadHeroNames(string path)
+        {
+            using var reader = File.OpenText(path);
+            using var json = new JsonTextReader(reader);
+            var roster = JObject.Load(json);
+            if (!(roster["HeroNames"] is JArray names) || names.Any(item => item.Type != JTokenType.String))
+                throw new InvalidDataException("The campaign's hero list is invalid.");
+            return names.Select(name => (string)name).ToList();
         }
 
         public static ClanInfo FindClanInfo(string shortName)

@@ -441,14 +441,12 @@ namespace Assets.Scripts.Managers
             if (!SupportedSaveCompatibility.SelectionsAgree(snapshot.ModKitSelection, snapshot.WismGameEntity.ModKitSelection) ||
                 (savedSelection != null && !string.Equals(savedSelection.World, savedWorld, StringComparison.Ordinal)))
                 throw new Wism.Client.Data.SaveCompatibilityException("The saved game's content selections disagree.");
-            Wism.Client.Factories.GameFactory.ValidateSnapshotData(snapshot.WismGameEntity);
-            SupportedSaveCompatibility.ValidateSiteLinks(snapshot.WismGameEntity.World);
+            var savedRoot = UnityModKitSelection.ResolveSavedModRoot(savedSelection);
             if (savedSelection != null)
             {
                 if (savedSelection.ModRootId == UnityModKitSelection.ClassicId)
                 {
-                    var root = UnityModKitSelection.ResolveSavedModRoot(savedSelection);
-                    try { ClassicArtwork.Verify(root); }
+                    try { ClassicArtwork.Verify(savedRoot); }
                     catch (Exception error) when (error is System.IO.IOException || error is System.IO.InvalidDataException ||
                         error is UnauthorizedAccessException)
                     {
@@ -457,7 +455,7 @@ namespace Assets.Scripts.Managers
                     }
                 }
                 var compatibility = Wism.Client.Modules.Profiles.ModKitSelectionService.VerifySavedSelection(
-                    UnityModKitSelection.ResolveSavedModRoot(savedSelection), savedSelection, UnityModKitSelection.ResolveWismVersion());
+                    savedRoot, savedSelection, UnityModKitSelection.ResolveWismVersion());
                 if (!compatibility.IsLoadable)
                 {
                     if (!SupportedSaveCompatibility.CanLoadKnownIlluriaRevision(
@@ -469,8 +467,10 @@ namespace Assets.Scripts.Managers
                     loadSelection = compatibility.Selection;
                 }
             }
+            Wism.Client.Factories.GameFactory.ValidateSnapshotData(snapshot.WismGameEntity, savedRoot);
+            SupportedSaveCompatibility.ValidateSiteLinks(snapshot.WismGameEntity.World);
             var explicitScene = savedSelection == null ? null : UnityModKitSelection.Inspect(
-                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, UnityModKitSelection.ResolveSavedModRoot(savedSelection)).unityScene;
+                savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, savedRoot).unityScene;
             var savedScene = UnityWorldSceneCatalog.Resolve(savedWorld, explicitScene);
             if (savedScene == null) throw new System.IO.InvalidDataException("The saved world's scene is not included in this build.");
             return savedScene;

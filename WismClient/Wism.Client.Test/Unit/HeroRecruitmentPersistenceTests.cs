@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -62,6 +63,49 @@ public sealed class HeroRecruitmentPersistenceTests
         var expected = ContinueCampaign();
         Game.CreateDefaultGame(TestUtilities.DefaultTestWorld);
         Assert.That(ContinueCampaign(), Is.EqualTo(expected));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void PreflightUsesSavedRosterWithoutReplacingLiveNamesOrAdvancingGame(bool warm)
+    {
+        Draw(0);
+        var live = Game.Current;
+        var activeRoot = ModFactory.ModPath;
+        var activeFile = Path.Combine(activeRoot, ModFactory.HeroPath);
+        var names = ModFactory.LoadHeroNames(activeFile);
+        var original = names.ToArray();
+        Assert.That(original.Length, Is.GreaterThan(2));
+        var before = JsonConvert.SerializeObject(live.Snapshot().Random);
+        var snapshot = live.Snapshot();
+        var folder = Directory.CreateTempSubdirectory();
+        var file = Path.Combine(folder.FullName, ModFactory.HeroPath);
+        try
+        {
+            if (!warm) ModFactory.ResetCache();
+            File.WriteAllText(file, "{\"HeroNames\":[\"Amber\",\"Rowan\"]}");
+            Assert.Throws<SaveCompatibilityException>(() => GameFactory.ValidateSnapshotData(snapshot, folder.FullName));
+            snapshot.HeroRecruitment.Order = new[] { 1, 0 };
+            snapshot.HeroRecruitment.NextIndex = 1;
+            GameFactory.ValidateSnapshotData(snapshot, folder.FullName);
+            File.WriteAllText(file, "{\"HeroNames\":[]}");
+            Assert.Throws<SaveCompatibilityException>(() => GameFactory.ValidateSnapshotData(snapshot, folder.FullName));
+            File.Delete(file);
+            Assert.Throws<SaveCompatibilityException>(() => GameFactory.ValidateSnapshotData(snapshot, folder.FullName));
+            snapshot.HeroRecruitment = null;
+            GameFactory.ValidateSnapshotData(snapshot, folder.FullName);
+            Assert.That(Game.Current, Is.SameAs(live));
+            Assert.That(ModFactory.ModPath, Is.EqualTo(activeRoot));
+            var current = ModFactory.LoadHeroNames(activeFile);
+            if (warm) Assert.That(current, Is.SameAs(names));
+            Assert.That(current, Is.EqualTo(original));
+            Assert.That(JsonConvert.SerializeObject(live.Snapshot().Random), Is.EqualTo(before));
+        }
+        finally
+        {
+            File.Delete(file);
+            folder.Delete();
+        }
     }
 
     [Test]

@@ -88,10 +88,14 @@ namespace Wism.Client.Factories
         }
 
         public static void ValidateSnapshotData(GameEntity snapshot)
+            => ValidateSnapshotData(snapshot, null);
+
+        /// <summary>Preflight a save against its verified content without activating that content.</summary>
+        public static void ValidateSnapshotData(GameEntity snapshot, string savedModRoot)
         {
             if (snapshot == null) throw new SaveCompatibilityException("Missing saved campaign.");
             CampaignValidation.Check(snapshot);
-            DefaultRecruitHeroStrategy.ValidateRecruitment(snapshot.HeroRecruitment);
+            DefaultRecruitHeroStrategy.ValidateRecruitment(snapshot.HeroRecruitment, savedModRoot);
             if (snapshot.WarStrategy == null || snapshot.PathingStrategy == null ||
                 snapshot.TraversalStrategies == null || snapshot.TraversalStrategies.Length == 0 ||
                 snapshot.MovementStrategies == null || snapshot.MovementStrategies.Length == 0)
