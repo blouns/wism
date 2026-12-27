@@ -971,6 +971,18 @@ internal sealed class CampaignRecorder
 
     public int CommandIndex => this.commandIndex;
 
+    public void RestorePrefix(int commandIndex, IReadOnlyList<CampaignMoment> prefix)
+    {
+        if (prepared || moments.Count != 0 || commandIndex < 0)
+        {
+            throw new InvalidOperationException("Campaign history must start at a clean boundary.");
+        }
+
+        // Mission completion uses prior captures, production starts and deliveries.
+        this.commandIndex = commandIndex;
+        moments.AddRange(prefix);
+    }
+
     public void CountCommand()
     {
         this.commandIndex++;

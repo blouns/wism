@@ -20,6 +20,22 @@ try
 
     switch (command.ToLowerInvariant())
     {
+        case "replay-record":
+        case "replay-verify":
+            var replayOut = ReadString(args, "out", null) ?? throw new ArgumentException("out is required");
+            if (command.Equals("replay-record", StringComparison.OrdinalIgnoreCase))
+            {
+                var digest = runner.RecordReplay(replayOut, ReadInt(args, "seed", 1991),
+                    ReadInt(args, "clans", 2), ReadInt(args, "maxTurns", 4), ReadInt(args, "turn", 2),
+                    ReadString(args, "scenario", null) ?? "classic-ai-defended-siege",
+                    ReadString(args, "aiProfile", null) ?? "strategic");
+                Console.WriteLine($"referenceSha256={digest}");
+                return 0;
+            }
+
+            return runner.VerifyReplay(replayOut,
+                ReadString(args, "reference", null) ?? throw new ArgumentException("reference is required"),
+                ReadString(args, "sha256", null) ?? throw new ArgumentException("sha256 is required")) ? 0 : 1;
         case "profile-checkpoint":
             return runner.ProfileCheckpoint(
                 ReadString(args, "checkpoint", null) ?? throw new ArgumentException("checkpoint is required"),
@@ -115,7 +131,7 @@ try
             Console.WriteLine(JsonSerializer.Serialize(plan, JsonOptions()));
             return 0;
         default:
-            Console.WriteLine("Usage: Wism.Agent.Playground [sample|win|lose|parallel|companion|world|record|campaign|eval|eval-case|jump|worktrees] [--quiet] [profile=classic-warlords] [packs=a,b] [agents=N] [scenario=win] [name=CapturedAsciiWin] [out=path] [generateTest=true] [delayMs=300] [channel=id] [world=TestWorld] [modRoot=path] [seed=1990] [clans=2..8] [maxTurns=40] [size=medium|large] [checkpointMode=full|turns|summary] [aiProfile=strategic|strategic-baseline|tactical] [timeoutProfile=legacy|calibrated] [suite=smoke|focused|readiness|human-readiness|marathon] [workers=N] [processIsolated=true|false] [sizes=medium,large] [preset=standard|capture-pressure|ruin-search|classic-ai-production-vectoring] [scenarios=a,b] [cases=50] [checkpoint=path]");
+            Console.WriteLine("Usage: Wism.Agent.Playground [sample|win|lose|parallel|companion|world|record|campaign|eval|eval-case|replay-record|replay-verify|jump|worktrees] [--quiet] [profile=classic-warlords] [packs=a,b] [agents=N] [scenario=win] [name=CapturedAsciiWin] [out=path] [generateTest=true] [delayMs=300] [channel=id] [world=TestWorld] [modRoot=path] [seed=1990] [clans=2..8] [maxTurns=40] [size=medium|large] [checkpointMode=full|turns|summary] [aiProfile=strategic|strategic-baseline|tactical] [timeoutProfile=legacy|calibrated] [suite=smoke|focused|readiness|human-readiness|marathon] [workers=N] [processIsolated=true|false] [sizes=medium,large] [preset=standard|capture-pressure|ruin-search|classic-ai-production-vectoring] [scenarios=a,b] [cases=50] [checkpoint=path]");
             return 2;
     }
 }

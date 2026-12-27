@@ -263,14 +263,18 @@ public sealed partial class PlaygroundScenarioRunner
         PublishMapSnapshot();
         recorder.Checkpoint("setup", 0, "System", "Generated, loaded, and validated campaign start.");
 
+        return ContinueCampaign(options, recorder, 0);
+    }
+
+    private CampaignRunResult ContinueCampaign(CampaignOptions options, CampaignRecorder recorder, int completedTurns)
+    {
         var wallClockTimeout = ResolveCampaignWallClockTimeout(options);
         var stopwatch = Stopwatch.StartNew();
         var timedOut = false;
         var missionCompleted = false;
         var missionOutcome = string.Empty;
-        var completedTurns = 0;
         VictoryOutcomeSnapshot? completedVictoryOutcome = null;
-        for (var turn = 1; turn <= options.MaxTurns && CountViableClans() > 1 && completedVictoryOutcome == null; turn++)
+        for (var turn = completedTurns + 1; turn <= options.MaxTurns && CountViableClans() > 1 && completedVictoryOutcome == null; turn++)
         {
             if (stopwatch.Elapsed > wallClockTimeout)
             {
@@ -279,6 +283,7 @@ public sealed partial class PlaygroundScenarioRunner
                 break;
             }
 
+            replay?.Boundary(turn, options, recorder);
             var player = Game.Current.GetCurrentPlayer();
             if (!player.IsDead)
             {
@@ -1751,7 +1756,26 @@ public sealed partial class PlaygroundScenarioRunner
     private ActionState ExecuteCommand(Command command)
     {
         captureRecorder?.CaptureStartingSnapshot();
+        var members = replay?.Recording == true && command is ArmyCommand armyCommand
+            ? armyCommand.Armies.ToArray() : null;
+        var beforeMove = replay?.Recording == true && command is MoveOnceCommand move ? DescribeMove(move) : null;
         var result = companionProcessor?.Execute(command) ?? command.Execute();
+        if (replay?.Recording == true)
+        {
+            var executed = command.ToExecutedEvent(result);
+            executed.Timestamp = default;
+            replay.Add("command", new
+            {
+                command.Id, executed, beforeMove, result,
+                battle = command is AttackOnceCommand attack ? new
+                {
+                    attack.X, attack.Y,
+                    attackers = attack.OriginalAttackingArmies.Select(a => a.Id),
+                    defenders = attack.OriginalDefendingArmies.Select(a => a.Id)
+                } : null,
+                members = members?.Select(a => new { a.Id, a.IsDead, a.MovesRemaining, X = a.Tile?.X, Y = a.Tile?.Y })
+            });
+        }
         captureRecorder?.RecordCommand(command, result);
         PublishMapSnapshot();
         return result;
