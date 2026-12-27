@@ -99,6 +99,11 @@ namespace Assets.Scripts.Managers
                 return "Human turn required";
             // Existing keyboard actions may append to the controller queue. Menu opening
             // separately requires a stable snapshot; do not drop one-frame key presses.
+            // The game menu can open while Loc waits for a city. These orders would leave that choice open
+            // behind the next player, a newly selected army or a second city picker. Owned Cities ends it itself.
+            if (UnityManager.ProductionMode == ProductionMode.SelectDestination &&
+                (action == GameplayAction.EndTurn || action == GameplayAction.NextArmy || action == GameplayAction.Production))
+                return "Finish or cancel Loc first";
             if (action == GameplayAction.EndTurn) return null;
             if (action == GameplayAction.Production || action == GameplayAction.ManageProduction)
                 return Game.Current.GetCurrentPlayer().GetCities().Count == 0 ? "No owned cities" : null;

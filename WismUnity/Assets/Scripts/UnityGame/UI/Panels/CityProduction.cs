@@ -546,6 +546,9 @@ namespace Assets.Scripts.UI
         {
             this.prodButton.interactable = false;
             this.locButton.interactable = false;
+            // No choice is pending here, even if the panel switched views in the middle of one. The panel can
+            // still be inactive while it is being opened.
+            this.locButton.GetComponentInChildren<Text>(true).text = "Loc";
             this.stopButton.interactable = this.productionCity != null && this.productionCity.Barracks.ProducingArmy();
             this.exitButton.interactable = true;
             ClearProduction();
