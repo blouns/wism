@@ -1204,6 +1204,10 @@ public sealed partial class GameSetupPointerMatrixTests
                 "Source save is a playable campaign");
             yield return SavePermitTestWait.Until(unity, "Startup retry source save");
             PersistanceManager.Save("WISM3.SAV", "Startup retry", unity);
+            // A readable name lets the player choose a legacy slot with no campaign data.
+            var brokenSlot = Path.Combine(directory, "WISM2.SAV");
+            File.WriteAllText(brokenSlot, "{\"DisplayName\":\"Damaged slot\"}");
+            var brokenBytes = File.ReadAllBytes(brokenSlot);
             var badPath = Path.Combine(directory, "invalid-startup.sav");
             File.WriteAllText(badPath, "{not-json");
             var bytes = File.ReadAllBytes(badPath);
@@ -1218,6 +1222,16 @@ public sealed partial class GameSetupPointerMatrixTests
             unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
             Assert.That(File.ReadAllBytes(badPath), Is.EqualTo(bytes));
             var picker = unity.SaveLoadPicker;
+            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button2").GetComponent<RectTransform>());
+            Assert.That(picker.SelectedIndex, Is.EqualTo(1));
+            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
+            yield return WaitFor(() => unity != null && unity.AwaitingInitialLoad &&
+                picker.IsInitialized() && picker.SelectedIndex == -1 &&
+                unity.InputManager.InputMode == InputMode.LoadGamePicker, "Rejected slot remains in the startup picker");
+            yield return null;
+            Assert.That(GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text,
+                Does.Contain("missing its campaign data").IgnoreCase);
+            Assert.That(File.ReadAllBytes(brokenSlot), Is.EqualTo(brokenBytes));
             if (cancel)
             {
                 yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Cancel").GetComponent<RectTransform>());

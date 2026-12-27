@@ -646,6 +646,7 @@ namespace Assets.Scripts.Managers
                 {
                     var filename = saveLoadPicker.GetCurrentFilename();
                     var failed = false;
+                    var rejectedBeforeMutation = false;
                     try
                     {
                         this.GameManager.LoadGame(filename);
@@ -671,15 +672,23 @@ namespace Assets.Scripts.Managers
                     {
                         // Read and preflight failures precede any mutation; the healthy game continues.
                         failed = true;
+                        rejectedBeforeMutation = true;
                         Debug.LogWarning("Load failed: " + error);
-                        this.unityManager.NotifyUser(error is Wism.Client.Data.SaveCompatibilityException
+                        this.unityManager.NotifyUser("{0}", error is Wism.Client.Data.SaveCompatibilityException
                             ? error.Message
                             : "Could not load the game. Check the save file and required world, then try again.");
                     }
                     finally
                     {
                         saveLoadPicker.Clear();
-                        if (failed && this.unityManager.AwaitingInitialLoad)
+                        if (rejectedBeforeMutation && this.unityManager.AwaitingInitialLoad && !this.unityManager.IsExecutionHalted)
+                        {
+                            // Keep the refusal visible. Opening through the normal command would replace it
+                            // with the loading notice, and cancelling would unload the scene.
+                            saveLoadPicker.Initialize(this.unityManager, false);
+                            SetInputMode(InputMode.LoadGamePicker);
+                        }
+                        else if (failed && this.unityManager.AwaitingInitialLoad)
                             this.unityManager.CancelInitialLoad();
                         else if (!this.unityManager.IsExecutionHalted) SetInputMode(InputMode.Game);
                     }
