@@ -423,9 +423,14 @@ public sealed class EvalBatchRunner
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var runId = $"eval-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{options.Seed}-{options.Cases}cases";
-        var outputDirectory = Path.Combine(options.OutputRoot, runId);
-        Directory.CreateDirectory(outputDirectory);
+        if (options.Workers < 1 || (!options.ProcessIsolated && options.Workers != 1))
+        {
+            throw new ArgumentException("Use workers=1 unless processIsolated=true.", nameof(options));
+        }
+
+        options = options with { ModRoot = ResolveEvalContent(options.ModRoot) };
+        var outputDirectory = CreateRunDirectory(options);
+        var runId = Path.GetFileName(outputDirectory);
 
         var evalRunPath = Path.Combine(outputDirectory, "eval-run.json");
         var caseResultsPath = Path.Combine(outputDirectory, "eval-case-result.jsonl");
@@ -486,6 +491,21 @@ public sealed class EvalBatchRunner
         string aiProfile,
         int wallClockTimeoutSeconds = 0)
     {
+        if (string.IsNullOrEmpty(caseId) || caseId != CampaignRecorder.Sanitize(caseId))
+        {
+            throw new ArgumentException("Use a nonempty campaign identifier without path components.", nameof(caseId));
+        }
+
+        modRoot = ResolveEvalContent(modRoot);
+        outputDirectory = Path.GetFullPath(outputDirectory);
+        var campaigns = Path.Combine(outputDirectory, "campaigns");
+        Directory.CreateDirectory(campaigns);
+        if (Directory.Exists(Path.Combine(campaigns, caseId)))
+        {
+            throw new IOException($"Campaign already exists: {caseId}");
+        }
+
+        using var claim = File.Open(Path.Combine(campaigns, caseId + ".claim"), FileMode.CreateNew, FileAccess.Write);
         var definition = new EvalCaseDefinition(
             CaseId: caseId,
             Index: index,
@@ -710,11 +730,6 @@ public sealed class EvalBatchRunner
         string partialScorecardPath,
         EvalBatchOptions options)
     {
-        if (File.Exists(caseResultsPath))
-        {
-            File.Delete(caseResultsPath);
-        }
-
         var results = new List<EvalCaseResult>(cases.Count);
         var nextCase = 0;
         var workerCount = Math.Clamp(options.Workers, 1, Math.Max(1, cases.Count));
@@ -753,7 +768,19 @@ public sealed class EvalBatchRunner
         return results;
     }
 
+    // Two callers can each request a serial batch in the same host.
+    // Only the child process path may execute more than one world at once.
+    private static readonly object LocalWorld = new();
+
     private static EvalCaseResult RunCase(EvalCaseDefinition definition, string outputDirectory, string? modRoot, string checkpointMode, string aiProfile, int wallClockTimeoutSeconds)
+    {
+        lock (LocalWorld)
+        {
+            return RunLocalCase(definition, outputDirectory, modRoot, checkpointMode, aiProfile, wallClockTimeoutSeconds);
+        }
+    }
+
+    private static EvalCaseResult RunLocalCase(EvalCaseDefinition definition, string outputDirectory, string? modRoot, string checkpointMode, string aiProfile, int wallClockTimeoutSeconds)
     {
         var campaignDirectory = Path.Combine(outputDirectory, "campaigns", definition.CaseId);
         var manifestPath = Path.Combine(campaignDirectory, "campaign.json");
@@ -871,7 +898,7 @@ public sealed class EvalBatchRunner
 
         if (File.Exists(resultPath))
         {
-            File.Delete(resultPath);
+            throw new IOException($"Case result already exists: {resultPath}");
         }
 
         using var process = new Process
@@ -899,7 +926,10 @@ public sealed class EvalBatchRunner
 
             var stdout = stdoutTask.GetAwaiter().GetResult();
             var stderr = stderrTask.GetAwaiter().GetResult();
-            if (TryReadCaseResult(resultPath, out var result))
+            if (TryReadCaseResult(resultPath, out var result) &&
+                result.CaseId == definition.CaseId && result.Index == definition.Index &&
+                result.Seed == definition.Seed && result.ScenarioFamily == definition.ScenarioFamily &&
+                process.ExitCode == (IsPassed(result.Status) ? 0 : 1))
             {
                 return result;
             }
@@ -958,9 +988,10 @@ public sealed class EvalBatchRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            WorkingDirectory = FindRepositoryRootForEval()
+            WorkingDirectory = Path.Combine(outputDirectory, "workers", definition.CaseId)
         };
 
+        ConfigureWorker(startInfo);
         foreach (var argument in runner.PrefixArguments)
         {
             startInfo.ArgumentList.Add(argument);
@@ -1004,21 +1035,38 @@ public sealed class EvalBatchRunner
         return ("dotnet", new[] { dllPath });
     }
 
-    private static string FindRepositoryRootForEval()
+    private static string ResolveEvalContent(string? root)
     {
-        var current = new DirectoryInfo(Environment.CurrentDirectory);
-        while (current is not null)
+        if (!string.IsNullOrWhiteSpace(root) && !File.Exists(Path.Combine(root, "Clan.json")))
         {
-            if ((Directory.Exists(Path.Combine(current.FullName, ".git")) || File.Exists(Path.Combine(current.FullName, ".git"))) &&
-                Directory.Exists(Path.Combine(current.FullName, "WismClient")))
-            {
-                return current.FullName;
-            }
-
-            current = current.Parent;
+            throw new DirectoryNotFoundException($"Missing eval content at {root}.");
         }
 
-        return Environment.CurrentDirectory;
+        return PlaygroundScenarioRunner.ResolveCampaignModRoot(root);
+    }
+
+    internal static string CreateRunDirectory(EvalBatchOptions options)
+    {
+        var name = $"eval-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{options.Seed}-{options.Cases}cases-{Guid.NewGuid():N}";
+        var path = Path.GetFullPath(Path.Combine(options.OutputRoot, name));
+        if (Directory.Exists(path))
+        {
+            throw new IOException($"Run directory already exists: {path}");
+        }
+
+        Directory.CreateDirectory(path);
+        using var claim = File.Open(Path.Combine(path, ".owner"), FileMode.CreateNew, FileAccess.Write);
+        return path;
+    }
+
+    internal static void ConfigureWorker(ProcessStartInfo start)
+    {
+        Directory.CreateDirectory(start.WorkingDirectory);
+        foreach (var variable in new[] { "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "DOTNET_CLI_HOME",
+                                         "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" })
+        {
+            start.Environment[variable] = start.WorkingDirectory;
+        }
     }
 
     private static void TryKillProcessTree(Process process)

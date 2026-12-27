@@ -56,7 +56,8 @@ dotnet run --project Wism.Agent.Playground -- worktrees agents=4
 - `eval` runs deterministic campaign batches, writes `eval-run.json`, `eval-case-result.jsonl`, `scorecard.json`, `learning-ledger.jsonl`, and `eval-summary.md`, and fails unless required scenario-family signals are present.
 - `eval` defaults to process-isolated cases. Each case runs through an `eval-case` child process with a hard wall-clock timeout, so one stuck large scenario becomes a structured failed row instead of blocking the whole batch.
 - Eval results are appended incrementally to `eval-case-result.jsonl`; `scorecard.partial.json` is updated during the run and removed after final `scorecard.json` and `eval-summary.md` are written.
-- `workers=N` enables bounded parallel eval execution. Keep routine development at `workers=1`; use small bounded pools such as `workers=2` for readiness slices after smoke/focused pass.
+- Each eval gets a unique absolute run directory. Children use separate working, profile and temp directories under `workers/<caseId>`. Direct `eval-case` calls require a fresh case ID and result path per attempt.
+- `workers=N` requires a positive count. Multiple workers require `processIsolated=true` because game state is process-wide. Keep routine development at `workers=1`; use small bounded pools such as `workers=2` for readiness slices after smoke/focused pass.
 - `eval suite=smoke|focused|readiness|human-readiness|marathon` selects standard Classic AI probe mixes. Use smoke/focused for development, readiness for broad regression, human-readiness for human-vs-computer pressure evidence, and marathon only after readiness is already green.
 - `timeoutProfile=legacy|calibrated` makes budget comparisons repeatable. Use `legacy` for pre-calibration baselines and `calibrated` for current large-map probe budgets.
 - Eval scorecards include hard correctness gates, checkpoint loadability, Classic AI readiness gates, per-case first-turn quality metrics, and command-efficiency signal.
@@ -83,3 +84,72 @@ The pre-playground baseline tag is:
 ```text
 wism-agent-playground-baseline-20260531
 ```
+
+## Verify a deterministic campaign continuation
+
+Run each command from WismClient using the same Release build and content.
+Use a new output directory for each invocation. For example, in PowerShell:
+
+```powershell
+$app = "Wism.Agent.Playground/bin/Release/net8.0/Wism.Agent.Playground.dll"
+$pin = dotnet $app replay-record --quiet out=artifacts/control seed=1991 clans=2 scenario=classic-ai-defended-siege turn=2 maxTurns=4 aiProfile=strategic
+if ($LASTEXITCODE -ne 0 -or $pin -notmatch '^referenceSha256=([0-9A-F]{64})$') { throw "No reference" }
+$sha = $Matches[1]
+dotnet $app replay-verify --quiet reference=artifacts/control/reference.json sha256=$sha out=artifacts/reload
+if ($LASTEXITCODE -ne 0) { throw "Check artifacts/reload/parity.json" }
+```
+
+Record the source revision and keep the printed digest with the control. Use only
+trusted, locally generated inputs. Record runs an uninterrupted generated Classic
+AI campaign on the medium map. The checkpoint is immediately before the numbered
+player turn, within a horizon of 1–20 player turns. A turn counts one seat.
+Verification uses a fresh process and the normal load command, restores the
+command cursor and mission history, then lets the same policy decide again.
+No stored commands are injected. Match the runtime, build output DLLs, content
+tree and selected packs. A change invalidates the reference.
+
+Inspect `parity.json`. A pass compares the restored game entity, successive
+turn boundaries, ordered command events and results, final snapshot and outcome.
+It preserves the RNG state and ignores the game and event timestamps. Command
+steps include in-progress executions. Movement records include member IDs,
+start and end positions and remaining movement. Battle steps include original
+attacker and defender IDs. A divergence identifies the first differing path.
+Compare `reference.json` with `actual.json` or the rejected `restored.json`.
+Failed or incomplete continuations are censored. If the control cannot reach
+the boundary, read `control-error.json`. Missing or partial files cannot pass.
+
+This check covers the recorded continuation only. It does not resume an arbitrary
+mid-turn save, validate other builds, measure performance or enable concurrent
+in-process games. The existing `jump` command remains a viewer.
+
+## Enmouth opening branches
+
+From WismClient, use a trusted Illuria opening save with all eight seats AI,
+Sirians ready after their opening commands and Selentines still unactivated.
+Supply its independently recorded SHA-256 and a new directory.
+
+```powershell
+dotnet $app production-branches --quiet "checkpoint=$save" "sha256=$sha" out=artifacts/enmouth rounds=10
+if ($LASTEXITCODE -ne 0) { throw "Incomplete opening comparison" }
+```
+
+The serial tactical simulation reloads the original save for every arm. Each
+load must match the saved game including RNG, excluding only Timestamp. The
+natural run and unchanged replay must agree on the ordered trace and every
+activation's state digest. Each alternative must match through the decision.
+Only the first local order at idle, hero-only Enmouth may change. Both one-turn
+LightInfantry and four-turn Cavalry must be legal. The matching choice stays
+as a full no-change control. Later orders remain automatic.
+
+A round ends after a Selentines activation (1–20, default 2). Check ownTurns
+and censored in summary.json before interpreting the horizon. The four trace
+files include command results, treasury before and after, movement and battle
+IDs, Waybourne ownership and presence. AI renewal acknowledgements do not
+spend gold. Use actual StartProduction charges. A failed run can leave partial
+traces. Require a successful exit and summary.json.
+
+The decision snapshot is evidence only. Replaying the prefix reconstructs
+the queue and AI provider history. This tests a cold load in Playground.
+It cannot reconstruct unsaved state from an earlier running game or establish
+Unity behavior. For the explicit integration test set WISM_OPENING_SAVE and
+WISM_OPENING_SHA256 and select ReplayAndMatchingOrderAreIdentical.

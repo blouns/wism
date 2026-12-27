@@ -263,14 +263,18 @@ public sealed partial class PlaygroundScenarioRunner
         PublishMapSnapshot();
         recorder.Checkpoint("setup", 0, "System", "Generated, loaded, and validated campaign start.");
 
+        return ContinueCampaign(options, recorder, 0);
+    }
+
+    private CampaignRunResult ContinueCampaign(CampaignOptions options, CampaignRecorder recorder, int completedTurns)
+    {
         var wallClockTimeout = ResolveCampaignWallClockTimeout(options);
         var stopwatch = Stopwatch.StartNew();
         var timedOut = false;
         var missionCompleted = false;
         var missionOutcome = string.Empty;
-        var completedTurns = 0;
         VictoryOutcomeSnapshot? completedVictoryOutcome = null;
-        for (var turn = 1; turn <= options.MaxTurns && CountViableClans() > 1 && completedVictoryOutcome == null; turn++)
+        for (var turn = completedTurns + 1; turn <= options.MaxTurns && CountViableClans() > 1 && completedVictoryOutcome == null; turn++)
         {
             if (stopwatch.Elapsed > wallClockTimeout)
             {
@@ -279,6 +283,7 @@ public sealed partial class PlaygroundScenarioRunner
                 break;
             }
 
+            replay?.Boundary(turn, options, recorder);
             var player = Game.Current.GetCurrentPlayer();
             if (!player.IsDead)
             {
@@ -817,14 +822,20 @@ public sealed partial class PlaygroundScenarioRunner
 
     private string ConfigureModPath(string? requestedModRoot = null, string? worldName = null, bool requireMap = false)
     {
+        var modPath = ResolveCampaignModRoot(requestedModRoot ?? profileSelection?.ModRoot, worldName, requireMap);
+        ModFactory.ModPath = modPath;
+        ModFactory.WorldsPath = "Worlds";
+        ModFactory.ActiveFeaturePackIds = profileSelection?.PackIds.ToList() ?? new List<string>();
+        ModFactory.ResetCache();
+        return modPath;
+    }
+
+    internal static string ResolveCampaignModRoot(string? requestedModRoot, string? worldName = null, bool requireMap = false)
+    {
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(requestedModRoot))
         {
             candidates.Add(requestedModRoot);
-        }
-        else if (!string.IsNullOrWhiteSpace(profileSelection?.ModRoot))
-        {
-            candidates.Add(profileSelection.ModRoot);
         }
 
         candidates.AddRange(new[]
@@ -855,11 +866,7 @@ public sealed partial class PlaygroundScenarioRunner
             throw new DirectoryNotFoundException("Could not find WISM mod files. Run from the build output or WismClient/repo root, or pass modRoot=<path>.");
         }
 
-        ModFactory.ModPath = modPath;
-        ModFactory.WorldsPath = "Worlds";
-        ModFactory.ActiveFeaturePackIds = profileSelection?.PackIds.ToList() ?? new List<string>();
-        ModFactory.ResetCache();
-        return modPath;
+        return Path.GetFullPath(modPath);
     }
 
     private static bool HasWorldFiles(string modPath, string worldName, bool requireMap)
@@ -1749,7 +1756,26 @@ public sealed partial class PlaygroundScenarioRunner
     private ActionState ExecuteCommand(Command command)
     {
         captureRecorder?.CaptureStartingSnapshot();
+        var members = replay?.Recording == true && command is ArmyCommand armyCommand
+            ? armyCommand.Armies.ToArray() : null;
+        var beforeMove = replay?.Recording == true && command is MoveOnceCommand move ? DescribeMove(move) : null;
         var result = companionProcessor?.Execute(command) ?? command.Execute();
+        if (replay?.Recording == true)
+        {
+            var executed = command.ToExecutedEvent(result);
+            executed.Timestamp = default;
+            replay.Add("command", new
+            {
+                command.Id, executed, beforeMove, result,
+                battle = command is AttackOnceCommand attack ? new
+                {
+                    attack.X, attack.Y,
+                    attackers = attack.OriginalAttackingArmies.Select(a => a.Id),
+                    defenders = attack.OriginalDefendingArmies.Select(a => a.Id)
+                } : null,
+                members = members?.Select(a => new { a.Id, a.IsDead, a.MovesRemaining, X = a.Tile?.X, Y = a.Tile?.Y })
+            });
+        }
         captureRecorder?.RecordCommand(command, result);
         PublishMapSnapshot();
         return result;

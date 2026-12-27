@@ -19,6 +19,16 @@ namespace Wism.Client.Data
             this.commands = commands ?? throw new ArgumentNullException(nameof(commands));
         }
 
+        /// <summary>Start an empty continuation after the last assigned command ID.</summary>
+        public WismClientInMemoryRepository(int lastCommandId)
+            : this(new SortedList<int, Command>())
+        {
+            if (lastCommandId < 0 || lastCommandId == int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(lastCommandId));
+
+            this.lastId = lastCommandId;
+        }
+
         public void AddCommand(Command command)
         {
             if (command is null)

@@ -4,16 +4,45 @@ using Wism.Client.Modules.Profiles;
 
 var command = args.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.OrdinalIgnoreCase)) ?? "sample";
 var quiet = args.Any(arg => string.Equals(arg, "--quiet", StringComparison.OrdinalIgnoreCase));
-var profileId = ReadString(args, "profile", ModularGameProfileCatalog.DefaultProfileId);
-var packIds = ReadCsv(args, "packs");
-var selection = ModularGameProfileCatalog.Resolve(FindRepositoryRoot(), profileId, packIds);
-var runner = new PlaygroundScenarioRunner(quiet, selection);
-var channel = ReadString(args, "channel", null);
-
 try
 {
+    // The child receives a resolved content root and may run outside a checkout.
+    if (command.Equals("eval-case", StringComparison.OrdinalIgnoreCase))
+    {
+        return RunEvalCase(args, quiet);
+    }
+
+    var profileId = ReadString(args, "profile", ModularGameProfileCatalog.DefaultProfileId);
+    var packIds = ReadCsv(args, "packs");
+    var selection = ModularGameProfileCatalog.Resolve(FindRepositoryRoot(), profileId, packIds);
+    var runner = new PlaygroundScenarioRunner(quiet, selection);
+    var channel = ReadString(args, "channel", null);
+
     switch (command.ToLowerInvariant())
     {
+        case "production-branches":
+            runner.ProductionBranches(
+                ReadString(args, "checkpoint", null) ?? throw new ArgumentException("checkpoint is required"),
+                ReadString(args, "sha256", null) ?? throw new ArgumentException("sha256 is required"),
+                ReadString(args, "out", null) ?? throw new ArgumentException("out is required"),
+                ReadInt(args, "rounds", 2));
+            return 0;
+        case "replay-record":
+        case "replay-verify":
+            var replayOut = ReadString(args, "out", null) ?? throw new ArgumentException("out is required");
+            if (command.Equals("replay-record", StringComparison.OrdinalIgnoreCase))
+            {
+                var digest = runner.RecordReplay(replayOut, ReadInt(args, "seed", 1991),
+                    ReadInt(args, "clans", 2), ReadInt(args, "maxTurns", 4), ReadInt(args, "turn", 2),
+                    ReadString(args, "scenario", null) ?? "classic-ai-defended-siege",
+                    ReadString(args, "aiProfile", null) ?? "strategic");
+                Console.WriteLine($"referenceSha256={digest}");
+                return 0;
+            }
+
+            return runner.VerifyReplay(replayOut,
+                ReadString(args, "reference", null) ?? throw new ArgumentException("reference is required"),
+                ReadString(args, "sha256", null) ?? throw new ArgumentException("sha256 is required")) ? 0 : 1;
         case "profile-checkpoint":
             return runner.ProfileCheckpoint(
                 ReadString(args, "checkpoint", null) ?? throw new ArgumentException("checkpoint is required"),
@@ -95,47 +124,6 @@ try
                 TimeoutProfile: evalTimeoutProfile));
             PrintEval(eval, quiet);
             return string.Equals(eval.Status, "Passed", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
-        case "eval-case":
-            var caseId = ReadString(args, "caseId", "case-0001") ?? "case-0001";
-            var caseIndex = ReadInt(args, "index", 1);
-            var caseSeed = ReadInt(args, "seed", 20260608);
-            var caseScenario = ReadString(args, "scenario", "standard") ?? "standard";
-            var caseClans = ReadInt(args, "clans", 2);
-            var caseMaxTurns = ReadInt(args, "maxTurns", 40);
-            var caseSize = ReadString(args, "size", "medium") ?? "medium";
-            var caseOut = ReadString(args, "out", Path.Combine(FindRepositoryRoot(), "artifacts", "evals"));
-            var caseResultPath = ReadString(args, "result", null);
-            var caseModRoot = ReadString(args, "modRoot", null);
-            var caseCheckpointMode = ReadString(args, "checkpointMode", "full") ?? "full";
-            var caseAiProfile = ReadString(args, "aiProfile", "strategic") ?? "strategic";
-            var caseWallClockTimeoutSeconds = ReadInt(args, "wallClockTimeoutSeconds", 0);
-            if (string.IsNullOrWhiteSpace(caseOut))
-            {
-                Console.Error.WriteLine("out=<path> is required.");
-                return 2;
-            }
-
-            var caseResult = new EvalBatchRunner().RunSingleCase(
-                caseId,
-                caseIndex,
-                caseSeed,
-                caseScenario,
-                caseClans,
-                caseMaxTurns,
-                caseSize,
-                caseOut,
-                caseModRoot,
-                caseCheckpointMode,
-                caseAiProfile,
-                caseWallClockTimeoutSeconds);
-            if (!string.IsNullOrWhiteSpace(caseResultPath))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(caseResultPath)!);
-                File.WriteAllText(caseResultPath, JsonSerializer.Serialize(caseResult, JsonOptions()));
-            }
-
-            PrintEvalCase(caseResult, quiet);
-            return string.Equals(caseResult.Status, "Passed", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
         case "jump":
             var checkpoint = ReadString(args, "checkpoint", null);
             if (string.IsNullOrWhiteSpace(checkpoint))
@@ -150,7 +138,7 @@ try
             Console.WriteLine(JsonSerializer.Serialize(plan, JsonOptions()));
             return 0;
         default:
-            Console.WriteLine("Usage: Wism.Agent.Playground [sample|win|lose|parallel|companion|world|record|campaign|eval|eval-case|jump|worktrees] [--quiet] [profile=classic-warlords] [packs=a,b] [agents=N] [scenario=win] [name=CapturedAsciiWin] [out=path] [generateTest=true] [delayMs=300] [channel=id] [world=TestWorld] [modRoot=path] [seed=1990] [clans=2..8] [maxTurns=40] [size=medium|large] [checkpointMode=full|turns|summary] [aiProfile=strategic|strategic-baseline|tactical] [timeoutProfile=legacy|calibrated] [suite=smoke|focused|readiness|human-readiness|marathon] [workers=N] [processIsolated=true|false] [sizes=medium,large] [preset=standard|capture-pressure|ruin-search|classic-ai-production-vectoring] [scenarios=a,b] [cases=50] [checkpoint=path]");
+            Console.WriteLine("Usage: Wism.Agent.Playground [sample|win|lose|parallel|companion|world|record|campaign|eval|eval-case|replay-record|replay-verify|jump|worktrees] [--quiet] [profile=classic-warlords] [packs=a,b] [agents=N] [scenario=win] [name=CapturedAsciiWin] [out=path] [generateTest=true] [delayMs=300] [channel=id] [world=TestWorld] [modRoot=path] [seed=1990] [clans=2..8] [maxTurns=40] [size=medium|large] [checkpointMode=full|turns|summary] [aiProfile=strategic|strategic-baseline|tactical] [timeoutProfile=legacy|calibrated] [suite=smoke|focused|readiness|human-readiness|marathon] [workers=N] [processIsolated=true|false] [sizes=medium,large] [preset=standard|capture-pressure|ruin-search|classic-ai-production-vectoring] [scenarios=a,b] [cases=50] [checkpoint=path]");
             return 2;
     }
 }
@@ -158,6 +146,51 @@ catch (Exception ex)
 {
     Console.Error.WriteLine(ex);
     return 1;
+}
+
+static int RunEvalCase(string[] args, bool quiet)
+{
+    var caseId = ReadString(args, "caseId", "case-0001") ?? "case-0001";
+    var caseIndex = ReadInt(args, "index", 1);
+    var caseSeed = ReadInt(args, "seed", 20260608);
+    var caseScenario = ReadString(args, "scenario", "standard") ?? "standard";
+    var caseClans = ReadInt(args, "clans", 2);
+    var caseMaxTurns = ReadInt(args, "maxTurns", 40);
+    var caseSize = ReadString(args, "size", "medium") ?? "medium";
+    var caseOut = ReadString(args, "out", Path.Combine(FindRepositoryRoot(), "artifacts", "evals"));
+    var caseResultPath = ReadString(args, "result", null);
+    var caseModRoot = ReadString(args, "modRoot", null);
+    var caseCheckpointMode = ReadString(args, "checkpointMode", "full") ?? "full";
+    var caseAiProfile = ReadString(args, "aiProfile", "strategic") ?? "strategic";
+    var caseWallClockTimeoutSeconds = ReadInt(args, "wallClockTimeoutSeconds", 0);
+    if (string.IsNullOrWhiteSpace(caseOut))
+    {
+        Console.Error.WriteLine("out=<path> is required.");
+        return 2;
+    }
+
+    var caseResult = new EvalBatchRunner().RunSingleCase(
+        caseId,
+        caseIndex,
+        caseSeed,
+        caseScenario,
+        caseClans,
+        caseMaxTurns,
+        caseSize,
+        caseOut,
+        caseModRoot,
+        caseCheckpointMode,
+        caseAiProfile,
+        caseWallClockTimeoutSeconds);
+    if (!string.IsNullOrWhiteSpace(caseResultPath))
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(caseResultPath))!);
+        using var stream = File.Open(caseResultPath, FileMode.CreateNew, FileAccess.Write);
+        JsonSerializer.Serialize(stream, caseResult, JsonOptions());
+    }
+
+    PrintEvalCase(caseResult, quiet);
+    return string.Equals(caseResult.Status, "Passed", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
 }
 
 static PlaygroundReport Print(PlaygroundReport report, bool quiet)
