@@ -143,7 +143,12 @@ namespace Wism.Client.Core
                 var tile = (Tile)place;
                 var city = this.GetClosestCity(tile);
 
-                knowledge[1] = string.Format(this.artifactSeerKnowledgeTile, city.Clan, city.DisplayName);
+                if (city == null)
+                    knowledge[1] = "...an undisclosed location!";
+                else if (city.Clan == null)
+                    knowledge[1] = $"...in the vicinity of {city.DisplayName}";
+                else
+                    knowledge[1] = string.Format(this.artifactSeerKnowledgeTile, city.Clan, city.DisplayName);
             }
             else
             {
@@ -261,6 +266,11 @@ namespace Wism.Client.Core
             else if (container is Tile)
             {
                 var city = this.GetClosestCity((Tile)container);
+                if (city == null)
+                    return $"The {artifact.DisplayName} has gone missing!";
+                if (city.Clan == null)
+                    return $"The {artifact.DisplayName} can be found in the vicinity of {city.DisplayName}!";
+
                 knowledge = string.Format(this.artifactBookKnowledgeTile,
                     artifact.DisplayName,
                     city.Clan.DisplayName,

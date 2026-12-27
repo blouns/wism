@@ -537,6 +537,28 @@ public class LibrarianTests
         Assert.That(location, Is.Null);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void GroundArtifactHintDoesNotRequireAnOwnedCity(bool hasCity)
+    {
+        var map = World.Current.Map;
+        var artifact = GetArtifact("Firesword");
+        map[0, 0].AddItem(artifact);
+        if (hasCity)
+            World.Current.AddCity(MapBuilder.FindCity("Marthos"), map[2, 1]);
+
+        var librarian = new Librarian();
+        var hint = librarian.GetSageArtifactKnowledge(artifact);
+        Assert.That(hint[0], Does.Contain(artifact.DisplayName));
+        Assert.That(hint[1], Does.Contain(hasCity ? "Marthos" : "undisclosed"));
+
+        // Pick the ground artifact ahead of the three general library entries.
+        TestUtilities.StartScenarioRandom(1);
+        var book = librarian.GetRandomKnowledge(Game.Current.Players[0]);
+        Assert.That(book, Does.Contain(artifact.DisplayName));
+        Assert.That(book, Does.Contain(hasCity ? "Marthos" : "gone missing"));
+    }
+
     private static Artifact GetArtifact(string shortName)
     {
         return new Artifact(
