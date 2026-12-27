@@ -244,6 +244,67 @@ namespace Wism.Client.Test.AI
             Assert.That(bid.TargetY, Is.EqualTo(weakPointEnemyTile.Y));
         }
 
+        [TestCase(true, true, true)]
+        [TestCase(false, true, true)]
+        [TestCase(true, false, true)]
+        [TestCase(false, false, true)]
+        [TestCase(true, true, false)]
+        [TestCase(true, false, false)]
+        public void Siege_FullFriendlyApproach_DetoursOrYields(bool aStar, bool detour, bool inCity)
+        {
+            var providers = TestUtilities.CreateControllerProvider();
+            TestUtilities.NewGame(providers, TestUtilities.DefaultTestWorld);
+            IPathingStrategy strategy = aStar ? new AStarPathingStrategy() : new DijkstraPathingStrategy();
+            Game.Current.PathingStrategy = strategy;
+            var map = new Tile[4, 3];
+            for (int x = 0; x < 4; x++)
+                for (int y = 0; y < 3; y++)
+                    map[x, y] = new Tile { X = x, Y = y, Terrain = Terrain.Create(
+                        Wism.Client.Modules.ModFactory.FindTerrainInfo(y == 1 || detour ? "Grass" : "Water")) };
+            World.CreateWorld(map);
+            var player = Game.Current.GetCurrentPlayer();
+            var enemy = Game.Current.Players.First(p => p != player && !p.IsDead);
+            var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+            var group = new List<Army>();
+            for (int i = 0; i < Army.MaxArmies; i++)
+            {
+                group.Add(player.ConscriptArmy(infantry, map[0, 1]));
+                player.ConscriptArmy(infantry, map[1, 1]);
+            }
+            if (inCity)
+            {
+                var city = City.Create(new CityInfo
+                {
+                    ShortName = "Objective", DisplayName = "Objective", Income = 20,
+                    ProductionInfos = System.Array.Empty<ProductionInfo>()
+                });
+                World.Current.AddCity(city, map[2, 2]);
+                enemy.ClaimCity(city);
+                enemy.ConscriptArmy(infantry, map[3, 2]);
+            }
+            else enemy.ConscriptArmy(infantry, map[2, 1]);
+            var module = new ExterminationModule(new PathfindingService(strategy), strategy,
+                providers.ArmyController, TestUtilities.CreateLogFactory().CreateLogger());
+            var commands = module.GenerateCommands(group, World.Current).ToList();
+            if (!detour)
+            {
+                Assert.That(commands, Is.Empty, "Do not reserve a full approach or issue a futile move.");
+                return;
+            }
+
+            var move = commands.OfType<MoveOnceCommand>().Single();
+            Assert.That(map[move.X, move.Y].HasRoom(group.Count), Is.True);
+            providers.ArmyController.SelectArmy(group);
+            var result = ActionState.InProgress;
+            for (int i = 0; i < 5 && result == ActionState.InProgress; i++)
+                result = move.Execute();
+            Assert.That(result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(group.All(a => a.Tile.X == 1 && a.Tile.Y != 1), Is.True);
+            Assert.That(map[1, 1].Armies.Count, Is.EqualTo(Army.MaxArmies));
+            foreach (var unit in group) unit.MovesRemaining = 10;
+            Assert.That(module.GenerateCommands(group, World.Current).OfType<PrepareForBattleCommand>(), Is.Not.Empty);
+        }
+
         [Test]
         public void ExterminationModule_GeneratesMoveCommand_WhenEnemyNearby()
         {

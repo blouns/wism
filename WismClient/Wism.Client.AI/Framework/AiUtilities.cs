@@ -202,10 +202,22 @@ namespace Wism.Client.AI.Framework
             for (int i = path.Count - 2; i >= 0; i--)
             {
                 var tile = path[i];
-                if (tile.CanTraverseHere(armies, ignoreClan: false))
-                {
-                    return tile;
-                }
+                if (!tile.CanTraverseHere(armies, ignoreClan: false)) continue;
+                if (tile.HasRoom(armies.Count)) return tile;
+
+                // A traversable friendly stack is not necessarily a legal stopping point.
+                // Route to the enemy again with capacity constraints so we can approach
+                // from a different side. Revalidating a move to a full endpoint cannot help.
+                if (!(pathingStrategy is IConstrainedPathingStrategy constrained)) return null;
+                var origin = armies[0].Tile;
+                int count = armies.Count;
+                constrained.FindShortestRoute(World.Current.Map, armies, targetTile, out var alternate,
+                    out _, true, CostNeutralTileAdmission.Wrap(
+                        candidate => candidate == origin || candidate == targetTile || candidate.HasRoom(count)));
+                if (alternate == null || alternate.Count < 3) return null;
+                var approach = alternate[alternate.Count - 2];
+                return approach != origin && approach.HasRoom(count) && approach.CanTraverseHere(armies)
+                    ? approach : null;
             }
 
             return null;
