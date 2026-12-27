@@ -78,8 +78,8 @@ public sealed class SaveFileFormatTests
         Assert.Throws<SaveCompatibilityException>(() => SaveFileFormat.Read(root.ToString()));
     }
 
-    [TestCase(3, 1)]
-    [TestCase(3, 3)]
+    [TestCase(4, 1)]
+    [TestCase(4, 4)]
     [TestCase(1, 2)]
     public void FutureOrInconsistentVersionsAreRejected(int schema, int minimum)
     {
@@ -99,11 +99,25 @@ public sealed class SaveFileFormatTests
     }
 
     [Test]
-    public void NewSemanticStateRequiresTheVersionTwoReader()
+    public void NewSemanticStateRequiresTheVersionThreeReader()
     {
         var header = SaveFileFormat.CreateMetadata("beta-test");
-        Assert.That(header.SchemaVersion, Is.EqualTo(2));
-        Assert.That(header.MinimumReaderVersion, Is.EqualTo(2));
+        Assert.That(header.SchemaVersion, Is.EqualTo(3));
+        Assert.That(header.MinimumReaderVersion, Is.EqualTo(3));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void HeroOrderCannotBeReadAsAnOlderSave(bool legacy)
+    {
+        var root = Current();
+        root["WismGameEntity"]["HeroRecruitment"] = new JObject
+        {
+            ["Order"] = new JArray(1, 0), ["NextIndex"] = 0
+        };
+        if (legacy) root.Remove("SaveFormat");
+        else root["SaveFormat"]["MinimumReaderVersion"] = 2;
+        Assert.Throws<SaveCompatibilityException>(() => SaveFileFormat.Read(root.ToString()));
     }
 
     [TestCase(true)]

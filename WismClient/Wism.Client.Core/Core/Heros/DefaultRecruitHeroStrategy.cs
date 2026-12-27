@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using Wism.Client.Data;
+using Wism.Client.Data.Entities;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -16,9 +18,6 @@ namespace Wism.Client.Core.Heros
         private const double BringAlliesChance = 0.5;
         private const int MinAllies = 1;
         private const int MaxAllies = 3;
-        private int heroNameIndex;
-
-        private IList<string> heroNames;
 
         /// <summary>
         ///     Gets the hero's allies if they come with any.
@@ -74,23 +73,34 @@ namespace Wism.Client.Core.Heros
         /// <returns>Hero name</returns>
         public string GetHeroName()
         {
-            if (this.heroNames == null)
-            {
-                var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath);
-                this.heroNames = RandomizeList(
-                    Game.Current.Random,
-                    ModFactory.LoadHeroNames(path));
-            }
+            var names = LoadNames();
+            if (names.Count == 0) return "Branally";
 
-            if (this.heroNames.Count == 0)
-            {
-                return "Branally";
-            }
-
-            var name = this.heroNames[this.heroNameIndex];
-            this.heroNameIndex = (this.heroNameIndex + 1) % this.heroNames.Count;
-
+            var game = Game.Current;
+            var pool = game.HeroRecruitment ??= Shuffle(game.Random, names.Count);
+            var name = names[pool.Order[pool.NextIndex]];
+            pool.NextIndex = (pool.NextIndex + 1) % pool.Order.Length;
             return name;
+        }
+
+        private static IList<string> LoadNames() =>
+            ModFactory.LoadHeroNames(System.IO.Path.Combine(ModFactory.ModPath, ModFactory.HeroPath));
+
+        internal static void ValidateRecruitment(HeroRecruitmentEntity pool)
+        {
+            // Legacy saves and games before the first offer start with an unshuffled pool.
+            if (pool == null) return;
+            int count = LoadNames().Count;
+            if (pool.Order == null || pool.Order.Length != count || pool.NextIndex < 0 || pool.NextIndex >= count)
+                throw new SaveCompatibilityException("The saved hero order does not match the campaign.");
+
+            var seen = new bool[count];
+            foreach (var index in pool.Order)
+            {
+                if (index < 0 || index >= count || seen[index])
+                    throw new SaveCompatibilityException("The saved hero order is invalid.");
+                seen[index] = true;
+            }
         }
 
         /// <summary>
@@ -198,25 +208,17 @@ namespace Wism.Client.Core.Heros
             return isHeroForHire;
         }
 
-        private static IList<T> RandomizeList<T>(Random r, IEnumerable<T> source)
+        private static HeroRecruitmentEntity Shuffle(Random random, int count)
         {
-            var list = new List<T>();
-            foreach (var item in source)
+            // Keep the original insertion shuffle, including the first Next(1) draw.
+            var order = new int[count];
+            for (int i = 0; i < count; i++)
             {
-                var i = r.Next(list.Count + 1);
-                if (i == list.Count)
-                {
-                    list.Add(item);
-                }
-                else
-                {
-                    var temp = list[i];
-                    list[i] = item;
-                    list.Add(temp);
-                }
+                int at = random.Next(i + 1);
+                order[i] = order[at];
+                order[at] = i;
             }
-
-            return list;
+            return new HeroRecruitmentEntity { Order = order };
         }
     }
 }

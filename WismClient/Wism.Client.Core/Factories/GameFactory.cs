@@ -6,6 +6,7 @@ using Wism.Client.Core.Armies;
 using Wism.Client.Core.Armies.MovementStrategies;
 using Wism.Client.Core.Armies.TerrainTraversalStrategies;
 using Wism.Client.Core.Armies.WarStrategies;
+using Wism.Client.Core.Heros;
 using Wism.Client.Data;
 using Wism.Client.Data.Entities;
 using Wism.Client.MapObjects;
@@ -90,6 +91,7 @@ namespace Wism.Client.Factories
         {
             if (snapshot == null) throw new SaveCompatibilityException("Missing saved campaign.");
             CampaignValidation.Check(snapshot);
+            DefaultRecruitHeroStrategy.ValidateRecruitment(snapshot.HeroRecruitment);
             if (snapshot.WarStrategy == null || snapshot.PathingStrategy == null ||
                 snapshot.TraversalStrategies == null || snapshot.TraversalStrategies.Length == 0 ||
                 snapshot.MovementStrategies == null || snapshot.MovementStrategies.Length == 0)
@@ -123,6 +125,7 @@ namespace Wism.Client.Factories
 
             // Game settings
             Game.Current.Random = LoadRandom(snapshot.Random);
+            Game.Current.HeroRecruitment = snapshot.HeroRecruitment?.Copy();
             Game.Current.RandomSeed = snapshot.Random.Seed;
             Game.Current.ModKitSelection = snapshot.ModKitSelection;
             Game.Current.StrategicPlans = snapshot.StrategicPlans;

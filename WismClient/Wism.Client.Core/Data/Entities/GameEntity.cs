@@ -11,6 +11,8 @@ namespace Wism.Client.Data.Entities
 
         [DataMember] public RandomEntity Random { get; set; }
 
+        [DataMember] public HeroRecruitmentEntity HeroRecruitment { get; set; }
+
         [DataMember] public int CurrentPlayerIndex { get; set; }
 
         [DataMember] public GameState GameState { get; set; }
@@ -36,5 +38,18 @@ namespace Wism.Client.Data.Entities
         [DataMember] public ModKitSelectionEntity ModKitSelection { get; set; }
 
         [DataMember] public StrategicPlanEntity[] StrategicPlans { get; set; }
+    }
+
+    [DataContract]
+    public sealed class HeroRecruitmentEntity
+    {
+        [DataMember] public int[] Order { get; set; }
+        [DataMember] public int NextIndex { get; set; }
+
+        internal HeroRecruitmentEntity Copy() => new HeroRecruitmentEntity
+        {
+            Order = (int[])Order.Clone(),
+            NextIndex = NextIndex
+        };
     }
 }

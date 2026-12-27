@@ -22,6 +22,13 @@ public static class TestUtilities
 {
     internal static readonly string DefaultTestWorld = "UnitTestWorld";
 
+    // Start a scenario's rolls after fixture construction, independent of hero-name draws.
+    internal static void StartScenarioRandom(int seed = Game.DefaultRandomSeed)
+    {
+        Game.Current.RandomSeed = seed;
+        Game.Current.Random = new DeterministicRandom(seed);
+    }
+
     public static IWismLoggerFactory CreateLogFactory()
     {
         return new WismLoggerFactory();

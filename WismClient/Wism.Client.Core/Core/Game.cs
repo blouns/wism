@@ -52,6 +52,9 @@ namespace Wism.Client.Core
         /// </summary>
         public int RandomSeed { get; set; }
 
+        // All seats draw from the same order, but each campaign owns its cursor.
+        internal HeroRecruitmentEntity HeroRecruitment { get; set; }
+
         public ModKitSelectionEntity ModKitSelection { get; set; }
 
         internal bool IsImportedClassic =>

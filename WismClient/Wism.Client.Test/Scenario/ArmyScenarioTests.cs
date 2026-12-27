@@ -305,6 +305,7 @@ public class ArmyScenarioTests
         player2.HireHero(enemyTile);
         player2.HireHero(enemyTile);
         player2.HireHero(enemyTile);
+        TestUtilities.StartScenarioRandom();
 
         var expectedX = 2;
         var expectedY = 2;
@@ -395,6 +396,7 @@ public class ArmyScenarioTests
         TestUtilities.AddLocation(2, 3, "Suzzallo");
         TestUtilities.AddLocation(2, 4, "SagesHut");
         TestUtilities.AddLocation(3, 1, "Stonehenge");
+        TestUtilities.StartScenarioRandom();
         TestUtilities.AllocateBoons();
 
         var map = World.Current.Map;

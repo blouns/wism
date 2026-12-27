@@ -28,7 +28,6 @@ public class BoonTests
     public void Redeem_Throne_GodsListen()
     {
         // Assemble
-        Game.Current.Random.Next(); // Cycle random to get to Listen roll (lazy) - 50% chance
         var tile = World.Current.Map[2, 2];
         var boon = new ThroneBoon();
 
@@ -36,6 +35,7 @@ public class BoonTests
         var player1 = Game.Current.Players[0];
         var hero = player1.HireHero(tile);
         Game.Current.SelectArmies(new List<Army> { hero });
+        TestUtilities.StartScenarioRandom(0); // Roll 8, gods listen.
 
         // Act            
         var result = boon.Redeem(tile);
@@ -52,11 +52,6 @@ public class BoonTests
     public void Redeem_Throne_GodsIgnore()
     {
         // Assemble
-        for (var i = 0; i < 8; i++)
-        {
-            Game.Current.Random.Next(); // Cycle random to get to Ignore roll (lazy) - 30% chance
-        }
-
         var tile = World.Current.Map[2, 2];
         var boon = new ThroneBoon();
 
@@ -64,6 +59,7 @@ public class BoonTests
         var player1 = Game.Current.Players[0];
         var hero = player1.HireHero(tile);
         Game.Current.SelectArmies(new List<Army> { hero });
+        TestUtilities.StartScenarioRandom(14); // Roll 1 or 2, gods ignore.
 
         // Act            
         var result = boon.Redeem(tile);
@@ -87,6 +83,7 @@ public class BoonTests
         var player1 = Game.Current.Players[0];
         var hero = player1.HireHero(tile);
         Game.Current.SelectArmies(new List<Army> { hero });
+        TestUtilities.StartScenarioRandom(1); // Roll 3, gods punish.
 
         // Act            
         var result = boon.Redeem(tile);

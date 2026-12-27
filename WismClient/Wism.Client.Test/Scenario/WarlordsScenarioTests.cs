@@ -552,6 +552,7 @@ public class WarlordsScenarioTests
         // Add cities and locations
         MapBuilder.AddCitiesFromWorldPath(World.Current, World.Current.Name);
         MapBuilder.AddLocationsFromWorldPath(World.Current, World.Current.Name);
+        TestUtilities.StartScenarioRandom();
         MapBuilder.AllocateBoons(World.Current.GetLocations());
 
         // Act

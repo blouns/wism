@@ -21,7 +21,8 @@ namespace Wism.Client.Data
     /// <summary>Validates the save envelope before any live game or scene changes.</summary>
     public static class SaveFileFormat
     {
-        public const int CurrentVersion = 2;
+        // Payload version. Older readers would silently discard the hero order on resave.
+        public const int CurrentVersion = 3;
         public const string FormatName = "WISM.Save";
 
         public static SaveFormatMetadata CreateMetadata(string producerVersion)
@@ -49,6 +50,7 @@ namespace Wism.Client.Data
             if (metadata == null)
             {
                 RejectUnversionedControlChanges(root);
+                CheckRecruitment(root, 0);
                 // Version zero used the same payload, without an envelope or AI display options.
                 // Never manufacture missing campaign state or rewrite the caller's source file.
                 if (!(root["WismGameEntity"] is JObject))
@@ -69,9 +71,30 @@ namespace Wism.Client.Data
             if (schema > CurrentVersion || minimum > CurrentVersion)
                 throw new SaveCompatibilityException("This save requires a newer WISM save reader. Update the game to load it; the save has not been changed.");
             if (schema < 2 || minimum < 2) RejectUnversionedControlChanges(root);
+            CheckRecruitment(root, minimum);
             if (!(root["WismGameEntity"] is JObject))
                 throw new SaveCompatibilityException("This save is missing its campaign data.");
             return root;
+        }
+
+        private static void CheckRecruitment(JObject root, int minimum)
+        {
+            if (!(root["WismGameEntity"] is JObject game)) return;
+            foreach (var field in game.Properties())
+            {
+                if (!string.Equals(field.Name, "HeroRecruitment", StringComparison.OrdinalIgnoreCase)) continue;
+                if (field.Name != "HeroRecruitment")
+                    throw new SaveCompatibilityException("Invalid hero recruitment field.");
+                if (field.Value.Type == JTokenType.Null) continue;
+                if (minimum < 3)
+                    throw new SaveCompatibilityException("Saved hero recruitment requires reader version 3.");
+                if (!(field.Value is JObject pool) || pool.Count != 2 ||
+                    !(pool["Order"] is JArray order) || pool["NextIndex"]?.Type != JTokenType.Integer)
+                    throw new SaveCompatibilityException("The saved hero order is incomplete.");
+                foreach (var index in order)
+                    if (index.Type != JTokenType.Integer)
+                        throw new SaveCompatibilityException("Invalid hero order entry.");
+            }
         }
 
         private static void RejectUnversionedControlChanges(JObject root)

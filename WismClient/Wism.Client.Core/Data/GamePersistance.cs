@@ -28,6 +28,7 @@ namespace Wism.Client.Data
                 VictoryOutcome = game.VictoryOutcome,
                 Players = SnapshotPlayers(game.Players),
                 Random = SnapshotRandom(game.Random, game),
+                HeroRecruitment = game.HeroRecruitment?.Copy(),
                 SelectedArmyIds = SnapshotSelectedArmies(game.GetSelectedArmies()),
                 WarStrategy = SnapshotWarStrategy(game.WarStrategy),
                 MovementStrategies = SnapshotMovementStrategies(game.MovementCoordinator),
