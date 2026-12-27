@@ -31,8 +31,7 @@ public sealed partial class ArmyUiInputTests
                 .GroupBy(entry => entry.locationShortName).ToDictionary(group => group.Key, group => group.First().GetGameCoordinates());
             yield return WaitForRealSavePermit();
             PersistanceManager.Save("WISM1.SAV", "Alignment fixture", unity);
-            var snapshot = JsonConvert.DeserializeObject<UnityGameEntity>(
-                File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
+            var snapshot = SaveFileFormat.Read(File.ReadAllText(Path.Combine(directory, "WISM1.SAV"))).ToObject<UnityGameEntity>();
             var world = snapshot.WismGameEntity.World;
             var site = world.Locations.First();
             var destination = world.Tiles.First(tile => string.IsNullOrEmpty(tile.LocationShortName) &&
@@ -62,8 +61,7 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(marker.GetGameCoordinates(), Is.EqualTo(new Vector2Int(site.X, site.Y)));
                 yield return WaitForRealSavePermit();
                 PersistanceManager.Save("WISM1.SAV", "Alignment fixture", unity);
-                snapshot = JsonConvert.DeserializeObject<UnityGameEntity>(
-                    File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
+                snapshot = SaveFileFormat.Read(File.ReadAllText(Path.Combine(directory, "WISM1.SAV"))).ToObject<UnityGameEntity>();
                 Assert.That(JsonConvert.SerializeObject(snapshot.WismGameEntity.World.Locations), Is.EqualTo(siteState));
                 Assert.That(JsonConvert.SerializeObject(snapshot.WismGameEntity.Random), Is.EqualTo(randomState));
                 serialized = JsonConvert.SerializeObject(snapshot);

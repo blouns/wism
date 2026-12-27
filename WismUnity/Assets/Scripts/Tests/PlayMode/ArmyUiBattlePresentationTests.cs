@@ -147,6 +147,7 @@ public sealed partial class ArmyUiInputTests
             PersistanceManager.Save(filename, "Legacy combat setting", unity);
             var legacy = Wism.Client.Data.SaveFileFormat.Read(System.IO.File.ReadAllText(path));
             legacy.Remove("SaveFormat");
+            ((Newtonsoft.Json.Linq.JObject)legacy["WismGameEntity"]).Remove("HeroRecruitment");
             legacy.Remove("ShowAiCombat");
             System.IO.File.WriteAllText(path, legacy.ToString());
             Assert.That(PersistanceManager.LoadEntities(path, unity).ShowAiCombat, Is.True);

@@ -154,7 +154,12 @@ public sealed partial class ArmyUiInputTests
                 if (fault == "duplicate") choices.Add(choices[0].DeepClone());
                 if (fault == "unknown") choices[0]["ClanName"] = "missing-clan";
                 if (fault == "difficulty") choices[0]["AiDifficulty"] = 99;
-                if (fault == "legacy") json.Remove("SaveFormat");
+                if (fault == "legacy")
+                {
+                    json.Remove("SaveFormat");
+                    // This control must fail on the unversioned player choices alone.
+                    ((Newtonsoft.Json.Linq.JObject)json["WismGameEntity"]).Remove("HeroRecruitment");
+                }
                 File.WriteAllText(path, json.ToString());
                 Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => PersistanceManager.LoadEntities(path, unity), fault);
                 Assert.That(Game.Current, Is.SameAs(game), fault);

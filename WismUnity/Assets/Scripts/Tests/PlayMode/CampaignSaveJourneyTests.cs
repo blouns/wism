@@ -164,6 +164,8 @@ public sealed partial class ArmyUiInputTests
             if (!loadLegacy) yield break;
             var legacy = Wism.Client.Data.SaveFileFormat.Read(valid);
             legacy.Remove("SaveFormat");
+            // Unversioned saves predate the persisted recruitment order.
+            ((Newtonsoft.Json.Linq.JObject)legacy["WismGameEntity"]).Remove("HeroRecruitment");
             File.WriteAllText(path, legacy.ToString());
             var legacyBytes = File.ReadAllBytes(path);
             yield return Click(MenuPoint("OpenGameMenu"));
