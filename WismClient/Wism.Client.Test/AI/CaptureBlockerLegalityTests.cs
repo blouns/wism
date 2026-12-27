@@ -132,7 +132,7 @@ public class CaptureBlockerLegalityTests
             GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         var threshold = (double)typeof(CaptureModule).GetMethod("GetMinimumCityAttackWinProbability", flags)!
-            .Invoke(null, new object[] { armies, city })!;
+            .Invoke(null, new object[] { armies, city, new CombatEstimator().EstimateAttack(armies, tiles[0]) })!;
         var weak = new CombatEstimator().EstimateAttack(armies, tiles[0]).WinProbability;
         var best = tiles.Max(tile => new CombatEstimator().EstimateAttack(armies, tile).WinProbability);
         Assert.That(weak, Is.LessThan(threshold), "setup: the first city tile alone must not justify pursuit");

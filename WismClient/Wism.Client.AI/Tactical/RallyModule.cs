@@ -13,7 +13,7 @@ namespace Wism.Client.AI.Tactical
 {
     public class RallyModule : ITacticalModule
     {
-        private const double AdjacentRallyUtility = 5.5;
+        private const double AdjacentRallyUtility = 2.5;
         private const double TravelRallyUtility = 1.0;
 
         private readonly ArmyController armyController;
@@ -137,6 +137,11 @@ namespace Wism.Client.AI.Tactical
             // reserved city defenders have already been removed from these stacks.
             if (residents != null && residents.Any(army => army.MovesRemaining <= 0))
                 return null;
+            // Keep arrivals on the approach to a defended enemy city.
+            // Local merges and other orders remain available. Fresh troops
+            // can resume long-range regrouping next turn.
+            var keepApproach = armies.Any(a => a.MovesRemaining < a.Moves) &&
+                BesideDefendedCity(origin, armies[0].Player);
             // Strictly increasing size, then stable tile order, prevents reciprocal rendezvous.
             var candidates = stacks
                 // A fixed city garrison cannot reinforce an assault. Counting it
@@ -146,6 +151,7 @@ namespace Wism.Client.AI.Tactical
                     (stack.Count == residentCount &&
                      (stack[0].Tile.X < origin.X || (stack[0].Tile.X == origin.X && stack[0].Tile.Y < origin.Y))))
                 .Where(stack => stack[0].Tile != origin)
+                .Where(stack => !keepApproach || origin.IsNeighbor(stack[0].Tile))
                 .Where(stack => stack[0].Tile.HasRoom(armies.Count))
                 .Where(stack => stack[0].Tile.CanTraverseHere(armies))
                 .Select(stack => new RallyTarget(
@@ -184,6 +190,22 @@ namespace Wism.Client.AI.Tactical
             }
 
             return null;
+        }
+
+        private static bool BesideDefendedCity(Tile origin, Player player)
+        {
+            if (origin.HasCity()) return false;
+            var map = World.Current.Map;
+            for (var x = origin.X - 1; x <= origin.X + 1; x++)
+            for (var y = origin.Y - 1; y <= origin.Y + 1; y++)
+            {
+                if (x < 0 || y < 0 || x >= map.GetLength(0) || y >= map.GetLength(1))
+                    continue;
+                var city = map[x, y]?.City;
+                if (city != null && city.Player != player && city.MusterArmies().Count > 0)
+                    return true;
+            }
+            return false;
         }
 
         private class RallyTarget

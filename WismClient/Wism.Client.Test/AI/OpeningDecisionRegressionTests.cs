@@ -142,11 +142,39 @@ public class OpeningDecisionRegressionTests
         Assert.That(group.All(a => a.Tile.X < 6 && a.Tile == group[0].Tile), Is.True);
     }
 
-    private static Tile[,] CreateCorridor()
+    [TestCase(false, false, true)]
+    [TestCase(true, false, false)]
+    [TestCase(false, true, false)]
+    public void DistantMarchOnlyWaitsForDeployableRelief(bool onGuard, bool stranded, bool expected)
+    {
+        var map = CreateCorridor(23);
+        var player = Game.Current.Players[0];
+        player.Turn = 12;
+        var enemy = Game.Current.Players[1];
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        var city = MapBuilder.FindCity("Marthos");
+        World.Current.AddCity(city, map[1, 3]);
+        enemy.ClaimCity(city);
+        enemy.ConscriptArmy(infantry, map[1, 3]).Strength = 6;
+        var scout = player.ConscriptArmy(infantry, map[22, 3]);
+        scout.Strength = 1;
+
+        var relief = player.ConscriptArmy(infantry, map[6, 3]);
+        relief.Strength = 5;
+        if (onGuard) relief.Defend();
+        if (stranded) map[5, 3].Terrain = MapBuilder.TerrainKinds["Water"];
+        var move = new MoveOnceCommand(TestUtilities.CreateControllerProvider().ArmyController,
+            new List<Army> { scout }, 3, 3);
+        var method = typeof(AiController).GetMethod("IsDistantUnderstrengthAssault",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.That(method!.Invoke(null, new object[] { move }), Is.EqualTo(expected));
+    }
+
+    private static Tile[,] CreateCorridor(int width = 13)
     {
         Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
         Game.CreateDefaultGame(TestUtilities.DefaultTestWorld);
-        var map = new Tile[13, 7];
+        var map = new Tile[width, 7];
         for (var x = 0; x < map.GetLength(0); x++)
         {
             for (var y = 0; y < map.GetLength(1); y++)

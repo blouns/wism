@@ -8,6 +8,8 @@ using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
 using System.Linq;
+using Wism.Client.AI.Strategic;
+using Wism.Client.Modules;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
 using Wism.Client.Common;
@@ -116,12 +118,18 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         foreach (var group in stacks)
         {
             var stack = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(group.ToList()));
-            if (stack.Count == 0)
-                continue;
+            var continuing = stack.Count == 0;
+            if (continuing)
+            {
+                if (group.Count() != 1 || !CanContinueExpansion(group.First())) continue;
+                stack.Add(group.First());
+            }
 
             var leader = stack[0];
 
-            var targetCity = FindBestCapturableCity(stack, CandidateCitiesForStack(leader.Tile, cities));
+            var candidates = CandidateCitiesForStack(leader.Tile, cities);
+            if (continuing) candidates = candidates.Where(city => IsNearbyNeutral(leader, city)).ToList();
+            var targetCity = FindBestCapturableCity(stack, candidates);
             if (targetCity == null)
             {
                 if (shouldLog)
@@ -134,6 +142,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
             var captureArmies = SelectDirectCaptureArmies(stack, targetCity);
             var bidArmies = captureArmies.Count > 0 ? captureArmies : SelectCityPressureArmies(stack);
+            if (captureArmies.Count == 0 && bidArmies.Count >= 3 && stack.Count > bidArmies.Count &&
+                player.Turn > 8 && !leader.Tile.HasCity() && targetCity.GetTiles().Any(t => t.IsNeighbor(leader.Tile)) &&
+                targetCity.MusterArmies().Count >= 3)
+            {
+                var escort = stack.OfType<Hero>().FirstOrDefault(hero => hero.MovesRemaining < hero.Moves &&
+                    hero.MovesRemaining >= 2 && !hero.IsDefending);
+                if (escort != null) bidArmies.Add(escort);
+            }
             var targetScore = this.cityTargetEvaluator.Score(bidArmies, targetCity);
             var utility = captureArmies.Count > 0
                 ? ImmediateCaptureUtility + targetScore
@@ -162,6 +178,34 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         return bids;
     }
 
+    // A fast expedition that just reached an idle outpost can continue
+    // toward a nearby neutral before its movement refreshes. Routine guards
+    // resume on the next turn. Do not lend this exception to other missions.
+    private bool CanContinueExpansion(Army army)
+    {
+        if (army == null || army.IsDead || army.Player == null || cityController == null) return false;
+        var city = army.Tile?.City;
+        var player = army.Player;
+        return city != null && city.Player == player && !GarrisonPolicy.IsHomeCity(city, player)
+            && !(army is Hero) && !army.IsSpecial() && army.MovesRemaining > 0
+            && army.MovesRemaining < army.Moves && city.Barracks != null
+            && this.garrisonPolicy.HasRoomForExpedition(player)
+            && (city.Barracks.ArmyInTraining == null
+                ? ProductionModule.QuickLocalGuard(city) != null
+                : city.Barracks.ArmyInTraining.TurnsToProduce == 1 &&
+                  city.Barracks.ArmyInTraining.DestinationCity == null &&
+                  ProductionModule.IsLandDefender(city.Barracks.ArmyInTraining.ArmyInfo) &&
+                  !city.Barracks.ArmyInTraining.ArmyInfo.IsSpecial)
+            && !this.garrisonPolicy.CanEnemyReachCity(city, player, 2);
+    }
+
+    private static bool IsNearbyNeutral(Army army, City target)
+    {
+        return target != null && (target.Clan == null ||
+            string.Equals(target.Clan.ShortName, "Neutral", StringComparison.OrdinalIgnoreCase))
+            && target.GetTiles().Any(tile => Math.Max(Math.Abs(tile.X - army.X), Math.Abs(tile.Y - army.Y)) <= army.MovesRemaining);
+    }
+
     public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world)
     {
         LastBlockingReason = null;
@@ -173,7 +217,21 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return commands;
         }
 
-        armies = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(armies));
+        var mobile = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(armies));
+        if (mobile.Count == 0 && armies.Count == 1 && CanContinueExpansion(armies[0]) &&
+            IsNearbyNeutral(armies[0], FindRememberedBidTarget(armies, world)))
+        {
+            var outpost = armies[0].Tile.City;
+            if (outpost.Barracks.ArmyInTraining == null)
+            {
+                var guard = ProductionModule.QuickLocalGuard(outpost);
+                commands.Add(new StartProductionCommand(cityController, outpost,
+                    ModFactory.FindArmyInfo(guard.ArmyInfoName)));
+                return commands;
+            }
+            mobile = GetUsableSameTileArmies(armies);
+        }
+        armies = mobile;
         if (armies.Count == 0)
         {
             LastBlockingReason = BlockedReasonCategories.NoSelectedAssets;
@@ -223,7 +281,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         if (attackTile != null)
         {
             var estimate = this.combatEstimator.EstimateAttack(armies, attackTile);
-            var minimumWinProbability = GetMinimumCityAttackWinProbability(armies, target);
+            var minimumWinProbability = GetMinimumCityAttackWinProbability(armies, target, estimate);
             if (estimate.DefenderCount > 0 && estimate.WinProbability < minimumWinProbability)
             {
                 LastBlockingReason = BlockedReasonCategories.LowOddsCityAttack;
@@ -519,7 +577,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         {
             var estimate = this.combatEstimator.EstimateAttack(armies, attackTile);
             return estimate.DefenderCount == 0 ||
-                   estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city);
+                   estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city, estimate);
         }
 
         var attackPosition = AiUtilities.FindAttackPosition(
@@ -589,46 +647,23 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return true;
         }
 
-        // Every tile of this city musters the same garrison, and the estimate depends on the target
-        // tile only through its terrain name, so same-terrain city tiles share one estimate.
-        var winProbabilities = new List<double>(defenderTiles.Count);
-        List<KeyValuePair<string, double>> cityTerrainEstimates = null;
+        // City tiles with the same terrain muster the same defenders.
+        HashSet<string> evaluated = null;
+        var bestWinProbability = 0.0;
         foreach (var tile in defenderTiles)
         {
-            if (!tile.HasCity() || !ReferenceEquals(tile.City, city))
+            if (tile.HasCity() && ReferenceEquals(tile.City, city))
             {
-                winProbabilities.Add(this.combatEstimator.EstimateAttack(armies, tile).WinProbability);
-                continue;
+                evaluated ??= new HashSet<string>();
+                if (!evaluated.Add(tile.Terrain.ShortName)) continue;
             }
 
-            cityTerrainEstimates ??= new List<KeyValuePair<string, double>>(4);
-            var terrainName = tile.Terrain.ShortName;
-            var found = false;
-            for (var i = 0; i < cityTerrainEstimates.Count; i++)
+            var estimate = this.combatEstimator.EstimateAttack(armies, tile);
+            bestWinProbability = Math.Max(bestWinProbability, estimate.WinProbability);
+            if (estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city, estimate))
             {
-                if (string.Equals(cityTerrainEstimates[i].Key, terrainName, StringComparison.Ordinal))
-                {
-                    winProbabilities.Add(cityTerrainEstimates[i].Value);
-                    found = true;
-                    break;
-                }
+                return true;
             }
-
-            if (!found)
-            {
-                var winProbability = this.combatEstimator.EstimateAttack(armies, tile).WinProbability;
-                cityTerrainEstimates.Add(new KeyValuePair<string, double>(terrainName, winProbability));
-                winProbabilities.Add(winProbability);
-            }
-        }
-
-        var bestWinProbability = winProbabilities
-            .DefaultIfEmpty(0.0)
-            .Max();
-
-        if (bestWinProbability >= GetMinimumCityAttackWinProbability(armies, city))
-        {
-            return true;
         }
 
         if (shouldLog)
@@ -666,10 +701,15 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         return found;
     }
 
-    private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city)
+    private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city, CombatEstimate estimate)
     {
         var policy = AiDifficultyPolicy.ForCurrentPlayer();
-        return IsEndgameAssault(armies, city)
+        // Empire-wide superiority must not discount a weak replacement arriving alone.
+        // Strong outnumbered forces can still qualify through the ordinary odds threshold.
+        // A force of at least half a full stack retains the attritional finishing option.
+        var assembledForce = estimate.AttackerCount >= estimate.DefenderCount ||
+                             estimate.AttackerCount >= Army.MaxArmies / 2;
+        return assembledForce && IsEndgameAssault(armies, city)
             ? policy.EndgameCityAttackWinProbability
             : policy.CityAttackWinProbability;
     }

@@ -69,6 +69,33 @@ public class RallyArrivalChoiceTests
         Assert.That((move.X, move.Y), Is.EqualTo((2, 5)));
     }
 
+    [TestCase(true, false, true, false, false)]
+    [TestCase(true, true, true, false, true)]
+    [TestCase(false, false, true, false, true)]
+    [TestCase(false, true, true, false, true)]
+    [TestCase(true, false, false, false, true)]
+    [TestCase(true, false, true, true, true)]
+    public void RallyDoesNotUndoArrivalAtDefendedCity(bool justArrived, bool friendly,
+        bool defended, bool localMerge, bool expectMove)
+    {
+        var recruit = Add(14, 5);
+        if (justArrived) recruit.MovesRemaining -= 3;
+        Add(2, 5); Add(2, 5);
+        var city = City.Create(new CityInfo { ShortName = "Gate", DisplayName = "Gate",
+            Income = 20, Defense = 0, ProductionInfos = Array.Empty<ProductionInfo>() });
+        World.Current.AddCity(city, World.Current.Map[15, 5]);
+        var owner = friendly ? player : Game.Current.Players[1];
+        owner.ClaimCity(city);
+        if (defended) owner.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), city.Tile);
+        if (localMerge) Add(13, 5);
+        var module = new RallyModule(TestUtilities.CreateArmyController(), Game.Current.PathingStrategy,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        var move = module.GenerateCommands(new List<Army> { recruit }, World.Current)
+            .OfType<MoveOnceCommand>().SingleOrDefault();
+        Assert.That(move != null, Is.EqualTo(expectMove));
+        if (expectMove) Assert.That(move.X, Is.EqualTo(localMerge ? 13 : 2));
+    }
+
     private Army Add(int x, int y) => player.ConscriptArmy(
         ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[x, y]);
 
