@@ -817,14 +817,20 @@ public sealed partial class PlaygroundScenarioRunner
 
     private string ConfigureModPath(string? requestedModRoot = null, string? worldName = null, bool requireMap = false)
     {
+        var modPath = ResolveCampaignModRoot(requestedModRoot ?? profileSelection?.ModRoot, worldName, requireMap);
+        ModFactory.ModPath = modPath;
+        ModFactory.WorldsPath = "Worlds";
+        ModFactory.ActiveFeaturePackIds = profileSelection?.PackIds.ToList() ?? new List<string>();
+        ModFactory.ResetCache();
+        return modPath;
+    }
+
+    internal static string ResolveCampaignModRoot(string? requestedModRoot, string? worldName = null, bool requireMap = false)
+    {
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(requestedModRoot))
         {
             candidates.Add(requestedModRoot);
-        }
-        else if (!string.IsNullOrWhiteSpace(profileSelection?.ModRoot))
-        {
-            candidates.Add(profileSelection.ModRoot);
         }
 
         candidates.AddRange(new[]
@@ -855,11 +861,7 @@ public sealed partial class PlaygroundScenarioRunner
             throw new DirectoryNotFoundException("Could not find WISM mod files. Run from the build output or WismClient/repo root, or pass modRoot=<path>.");
         }
 
-        ModFactory.ModPath = modPath;
-        ModFactory.WorldsPath = "Worlds";
-        ModFactory.ActiveFeaturePackIds = profileSelection?.PackIds.ToList() ?? new List<string>();
-        ModFactory.ResetCache();
-        return modPath;
+        return Path.GetFullPath(modPath);
     }
 
     private static bool HasWorldFiles(string modPath, string worldName, bool requireMap)

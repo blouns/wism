@@ -1154,7 +1154,7 @@ public class PlaygroundScenarioRunnerTests
     [Test]
     public void EvalBatch_ClassicAiTargetCapturedRecoveryDeduplicatesSameTurnBlockedTraceTargets()
     {
-        var outputRoot = Path.Combine(TestContext.CurrentContext.WorkDirectory, "evals");
+        var outputRoot = Path.Combine(TestContext.CurrentContext.WorkDirectory, "evals", Guid.NewGuid().ToString("N"));
         var result = new EvalBatchRunner().RunSingleCase(
             caseId: "case-0006",
             index: 6,

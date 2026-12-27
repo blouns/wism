@@ -1057,7 +1057,7 @@ internal sealed class CampaignRecorder
         this.prepared = true;
     }
 
-    private static string Sanitize(string value)
+    internal static string Sanitize(string value)
     {
         var chars = value.Select(ch => char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_').ToArray();
         var sanitized = new string(chars).Trim('_');
