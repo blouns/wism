@@ -36,6 +36,7 @@ namespace Assets.Scripts.UI
                 throw new ArgumentNullException(nameof(unityGame));
             }
 
+            this.isInitialized = false;
             this.gameObject.SetActive(true);
             this.okButton.interactable = false;
             this.cancelButton.interactable = true;
@@ -71,10 +72,12 @@ namespace Assets.Scripts.UI
             {
                 this.SelectedIndex = -1;
                 this.okButton.interactable = false;
+                this.okButton.GetComponentInChildren<Text>().text = this.isSaving ? "Save" : "Load";
                 return;
             }
 
             this.SelectedIndex = index;
+            this.okButton.GetComponentInChildren<Text>().text = (this.isSaving ? "Save " : "Load ") + (index + 1);
             this.okButton.interactable = true;
         }
 
@@ -152,6 +155,7 @@ namespace Assets.Scripts.UI
                 var filenameInput = GetFilenameInputbox(i);
                 var inputField = filenameInput.GetComponent<InputField>();
 
+                SaveSlotFocus.Bind(this, inputField, i);
                 inputField.enabled = this.isSaving;
                 // Reading an existing name must not truncate it, even when opening the Save picker.
                 inputField.characterLimit = 0;

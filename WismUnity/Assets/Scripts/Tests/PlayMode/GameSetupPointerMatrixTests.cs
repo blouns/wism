@@ -1148,7 +1148,7 @@ public sealed partial class GameSetupPointerMatrixTests
             var rows = picker.GetComponentsInChildren<Button>().Where(button => button.name.StartsWith("Button", StringComparison.Ordinal)).ToArray();
             Assert.That(rows.Where(button => button.IsInteractable()).Select(button => button.name), Is.EqualTo(new[] { "Button3" }));
             yield return Click(rows.Single(button => button.name == "Button3").GetComponent<RectTransform>());
-            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
+            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 3").GetComponent<RectTransform>());
             yield return WaitFor(() => UnityEngine.Object.FindAnyObjectByType<UnityManager>() is UnityManager loaded &&
                 !loaded.AwaitingInitialLoad && loaded.GetComponent<InputManager>().InputMode == InputMode.Game &&
                 SceneManager.GetActiveScene().name == "TestWorld", "Saved game loaded in its own world scene");
@@ -1224,7 +1224,7 @@ public sealed partial class GameSetupPointerMatrixTests
             var picker = unity.SaveLoadPicker;
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button2").GetComponent<RectTransform>());
             Assert.That(picker.SelectedIndex, Is.EqualTo(1));
-            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
+            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 2").GetComponent<RectTransform>());
             yield return WaitFor(() => unity != null && unity.AwaitingInitialLoad &&
                 picker.IsInitialized() && picker.SelectedIndex == -1 &&
                 unity.InputManager.InputMode == InputMode.LoadGamePicker, "Rejected slot remains in the startup picker");
@@ -1241,7 +1241,7 @@ public sealed partial class GameSetupPointerMatrixTests
             else
             {
                 yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button3").GetComponent<RectTransform>());
-                yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
+                yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 3").GetComponent<RectTransform>());
                 yield return WaitFor(() => !unity.AwaitingInitialLoad && unity.InputManager.InputMode == InputMode.Game &&
                     unity.InputManager.CanAcceptGameplayInput, "Valid retry after startup rejection");
                 Assert.That(PersistanceManager.GetLastSnapshot().DisplayName, Is.EqualTo("Startup retry"));
@@ -1324,7 +1324,7 @@ public sealed partial class GameSetupPointerMatrixTests
             // Mod globals were touched before ValidateLoad refused the snapshot, so the live game is
             // no longer trusted: InputManager faults ("LoadGame:mutation") instead of returning control.
             LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("WISM execution halted"));
-            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load").GetComponent<RectTransform>());
+            yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 1").GetComponent<RectTransform>());
             yield return WaitFor(() => unity.IsExecutionHalted && unity.GetComponent<RecoveryPanel>()?.IsShown == true,
                 "Cross-world mutation failure halts the suspect context");
             Assert.That(Game.Current, Is.SameAs(game));

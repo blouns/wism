@@ -20,6 +20,49 @@ using Wism.Client.MapObjects;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator CampaignSave_EditingLastFieldCannotOverwriteThePreviouslySelectedSlot()
+    {
+        var directory = Path.Combine(Application.temporaryCachePath, "SlotTarget-" + Guid.NewGuid().ToString("N"));
+        var previousDirectory = PersistanceManager.SaveDirectory;
+        var previousSnapshot = PersistanceManager.GetLastSnapshot();
+        try
+        {
+            PersistanceManager.SaveDirectory = directory;
+            yield return SavePermitTestWait.Until(unity, "Existing second slot");
+            PersistanceManager.Save("WISM2.SAV", "Keep this save", unity);
+            var secondPath = Path.Combine(directory, "WISM2.SAV");
+            var original = File.ReadAllBytes(secondPath);
+            unity.InteractiveUI = true;
+            yield return null;
+            yield return PressJourneyKey(Key.S);
+            var picker = unity.SaveLoadPicker;
+            yield return WaitFor(() => input.InputMode == InputMode.SaveGamePicker && picker.IsInitialized());
+            Assert.That(picker.SelectedIndex, Is.EqualTo(-1));
+            yield return PressJourneyButton(picker.transform.Find("Button2").GetComponent<Button>());
+            Assert.That(picker.SelectedIndex, Is.EqualTo(1));
+            var previous = picker.transform.Find("Filename2").GetComponent<InputField>();
+            var last = picker.transform.Find("Filename8").GetComponent<InputField>();
+            EventSystem.current.SetSelectedGameObject(last.gameObject);
+            yield return null;
+            Assert.That(picker.SelectedIndex, Is.EqualTo(7), "Focus must work before the first edit.");
+            last.text = "New eighth save";
+            previous.onEndEdit.Invoke(previous.text);
+            Assert.That(picker.SelectedIndex, Is.EqualTo(7), "Late blur must not re-arm the old slot.");
+            yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save 8"));
+            yield return WaitFor(() => input.InputMode == InputMode.Game);
+            Assert.That(File.ReadAllBytes(secondPath), Is.EqualTo(original));
+            Assert.That(File.ReadAllText(Path.Combine(directory, "WISM8.SAV")), Does.Contain("New eighth save"));
+        }
+        finally
+        {
+            PersistanceManager.SaveDirectory = previousDirectory;
+            typeof(PersistanceManager).GetMethod("SetLastSnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { previousSnapshot });
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator CampaignSave_RejectedLoadPreservesActiveGameAndReturnsControl()
         => RejectedLoadJourney(new[] { "malformed", "missing-core", "camera", "world", "deleted", "tampered", "future-format", "invalid-format" }, true);
 
@@ -89,7 +132,7 @@ public sealed partial class ArmyUiInputTests
                 var picker = unity.SaveLoadPicker;
                 yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
                 if (failure == "deleted") File.Delete(path);
-                yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load"));
+                yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 1"));
                 yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput,
                         () => $"Load rejection={failure}; mode={input.InputMode}; picker={picker.OkCancelResult}");
                 Assert.That(Game.Current, Is.SameAs(game), failure);
@@ -127,7 +170,7 @@ public sealed partial class ArmyUiInputTests
             yield return Click(MenuPoint("LoadGame"));
             yield return WaitFor(() => input.InputMode == InputMode.LoadGamePicker && unity.SaveLoadPicker.IsInitialized());
             yield return PressJourneyButton(unity.SaveLoadPicker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
-            yield return PressJourneyButton(unity.SaveLoadPicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load"));
+            yield return PressJourneyButton(unity.SaveLoadPicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 1"));
             yield return WaitFor(() => !ReferenceEquals(Game.Current, game) && input.InputMode == InputMode.Game && input.CanAcceptGameplayInput);
             Assert.That(PersistanceManager.GetLastSnapshot().DisplayName, Is.EqualTo("Load recovery"));
             Assert.That(PersistanceManager.GetLastSnapshot().SaveFormat.SchemaVersion, Is.EqualTo(Wism.Client.Data.SaveFileFormat.CurrentVersion));
@@ -175,7 +218,7 @@ public sealed partial class ArmyUiInputTests
                     var picker = unity.SaveLoadPicker;
                     yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
                     picker.transform.Find("Filename1").GetComponent<InputField>().text = "Recovered save";
-                    yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save"));
+                    yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save 1"));
                     yield return WaitFor(() => input.InputMode == InputMode.Game && input.CanAcceptGameplayInput,
                         () => $"Recover from save attempt={attempt}; mode={input.InputMode}; picker={picker.OkCancelResult}");
                     Assert.That(Game.Current, Is.SameAs(game));
@@ -273,7 +316,7 @@ public sealed partial class ArmyUiInputTests
             Assert.That(rows.Length, Is.EqualTo(8));
             Assert.That(rows.All(button => button.IsInteractable()), Is.True, "Every empty slot must allow the first save.");
             yield return PressJourneyButton(rows.Single(button => button.name == "Button3"));
-            yield return PressJourneyButton(savePicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save"));
+            yield return PressJourneyButton(savePicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save 3"));
             var savePath = Path.Combine(directory, "WISM3.SAV");
             yield return WaitFor(() => File.Exists(savePath) && input.InputMode == InputMode.Game);
             Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "WISM3.SAV" }));
@@ -289,7 +332,7 @@ public sealed partial class ArmyUiInputTests
             rows = savePicker.GetComponentsInChildren<Button>().Where(button => button.name.StartsWith("Button", StringComparison.Ordinal)).ToArray();
             Assert.That(rows.Where(button => button.IsInteractable()).Select(button => button.name), Is.EqualTo(new[] { "Button3" }));
             yield return PressJourneyButton(rows.Single(button => button.name == "Button3"));
-            yield return PressJourneyButton(savePicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load"));
+            yield return PressJourneyButton(savePicker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 3"));
             yield return WaitFor(() => Game.IsInitialized() && Game.Current.GetCurrentPlayer().Capitol.Barracks.ProducingArmy() && input.CanAcceptGameplayInput);
             Assert.That(Game.Current.GetCurrentPlayer().Capitol.Barracks.ArmyInTraining.ArmyInfo.ShortName, Is.EqualTo(training));
             hero = Game.Current.GetCurrentPlayer().GetArmies().OfType<Hero>().Single();

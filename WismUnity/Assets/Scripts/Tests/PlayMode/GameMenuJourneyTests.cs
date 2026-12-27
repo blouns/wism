@@ -196,7 +196,7 @@ public sealed partial class ArmyUiInputTests
             var picker = unity.SaveLoadPicker;
             yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1"));
             picker.transform.Find("Filename1").GetComponent<InputField>().text = "Pending control menu save";
-            yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save"));
+            yield return PressJourneyButton(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Save 1"));
             yield return WaitFor(() => File.Exists(path) && input.InputMode == InputMode.Game,
                 () => $"Menu save file={File.Exists(path)}; picker={picker.OkCancelResult}; notice={notification()}; " + SavePermitDiagnostic());
             Assert.That(File.ReadAllText(path), Does.Contain("Pending control menu save"));
