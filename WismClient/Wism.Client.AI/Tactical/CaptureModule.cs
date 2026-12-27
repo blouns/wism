@@ -552,17 +552,73 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return true;
         }
 
-        var defenderTiles = city.GetTiles()
-            .Where(tile => tile != null)
-            .Where(tile => tile.MusterArmy().Any(army => army.Clan != armies[0].Clan))
-            .ToList();
+        // MusterArmy on any tile of this city returns the whole city's armies, so the enemy check
+        // is shared by those tiles; HasArmies performs the same pruning MusterArmy would.
+        var attackerClan = armies[0].Clan;
+        bool? cityHasEnemy = null;
+        var defenderTiles = new List<Tile>();
+        foreach (var tile in city.GetTiles())
+        {
+            if (tile == null)
+            {
+                continue;
+            }
+
+            bool hasEnemy;
+            if (tile.HasCity() && ReferenceEquals(tile.City, city))
+            {
+                cityHasEnemy ??= CityHasArmyOtherThan(city, attackerClan);
+                hasEnemy = cityHasEnemy.Value;
+            }
+            else
+            {
+                hasEnemy = tile.MusterArmy().Any(army => army.Clan != attackerClan);
+            }
+
+            if (hasEnemy)
+            {
+                defenderTiles.Add(tile);
+            }
+        }
         if (defenderTiles.Count == 0)
         {
             return true;
         }
 
-        var bestWinProbability = defenderTiles
-            .Select(tile => this.combatEstimator.EstimateAttack(armies, tile).WinProbability)
+        // Every tile of this city musters the same garrison, and the estimate depends on the target
+        // tile only through its terrain name, so same-terrain city tiles share one estimate.
+        var winProbabilities = new List<double>(defenderTiles.Count);
+        List<KeyValuePair<string, double>> cityTerrainEstimates = null;
+        foreach (var tile in defenderTiles)
+        {
+            if (!tile.HasCity() || !ReferenceEquals(tile.City, city))
+            {
+                winProbabilities.Add(this.combatEstimator.EstimateAttack(armies, tile).WinProbability);
+                continue;
+            }
+
+            cityTerrainEstimates ??= new List<KeyValuePair<string, double>>(4);
+            var terrainName = tile.Terrain.ShortName;
+            var found = false;
+            for (var i = 0; i < cityTerrainEstimates.Count; i++)
+            {
+                if (string.Equals(cityTerrainEstimates[i].Key, terrainName, StringComparison.Ordinal))
+                {
+                    winProbabilities.Add(cityTerrainEstimates[i].Value);
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                var winProbability = this.combatEstimator.EstimateAttack(armies, tile).WinProbability;
+                cityTerrainEstimates.Add(new KeyValuePair<string, double>(terrainName, winProbability));
+                winProbabilities.Add(winProbability);
+            }
+        }
+
+        var bestWinProbability = winProbabilities
             .DefaultIfEmpty(0.0)
             .Max();
 
@@ -578,6 +634,32 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         }
 
         return false;
+    }
+
+    private static bool CityHasArmyOtherThan(City city, Clan clan)
+    {
+        var tiles = city.GetTiles();
+        var found = false;
+        for (var i = 0; i < tiles.Length; i++)
+        {
+            // Prune every tile, as MusterArmy does, before reading.
+            if (!tiles[i].HasArmies() || found)
+            {
+                continue;
+            }
+
+            var tileArmies = tiles[i].Armies;
+            for (var j = 0; j < tileArmies.Count; j++)
+            {
+                if (tileArmies[j].Clan != clan)
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        return found;
     }
 
     private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city)
@@ -602,14 +684,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return false;
         }
 
-        var ownerCityCount = owner.GetCities().Count;
+        var ownerCityCount = owner.CityCount;
         if (ownerCityCount > 1)
         {
             return false;
         }
 
-        return player.GetCities().Count >= ownerCityCount + 2 ||
-               player.GetArmies().Count >= owner.GetArmies().Count * 2;
+        return player.CityCount >= ownerCityCount + 2 ||
+               player.ArmyCount >= owner.ArmyCount * 2;
     }
 
     private bool CanCaptureDirectly(List<Army> armies, City city)
@@ -632,9 +714,10 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return new List<Army>();
         }
 
+        var cityTiles = city.GetTiles();
         return armies
             .Where(army => army.Player == player && army.Tile == origin)
-            .Where(army => city.GetTiles().Any(tile =>
+            .Where(army => cityTiles.Any(tile =>
                 tile != null &&
                 origin.IsNeighbor(tile) &&
                 tile.HasRoom(1) &&
@@ -707,21 +790,81 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         // Inspect a combat route for an adjacent blocker, but never issue movement
         // along that hypothetical route. Ordinary movement must avoid hostile stacks.
-        this.CapturePathing.FindShortestRoute(
-            World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
-        if (combatPath != null && combatPath.Count > 1)
+        // Built-in routes step to an adjacent tile first, so with no adjacent hostile army
+        // the combat route cannot yield a blocker and its search is skipped.
+        if (!HasAdjacentRouteSteps() || HasAdjacentHostileArmy(World.Current.Map, armies[0]))
         {
-            var next = combatPath[1];
-            if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
-                AiUtilities.IsInAttackRange(armies, next))
+            this.CapturePathing.FindShortestRoute(
+                World.Current.Map, armies, destination, out var combatPath, out _, ignoreClan: true);
+            if (combatPath != null && combatPath.Count > 1)
             {
-                return next;
+                var next = combatPath[1];
+                if (next.GetAllArmies().Any(defender => defender.Clan != armies[0].Clan) &&
+                    AiUtilities.IsInAttackRange(armies, next))
+                {
+                    return next;
+                }
             }
         }
 
         this.CapturePathing.FindShortestRoute(
             World.Current.Map, armies, destination, out path, out _, ignoreClan: false);
         return null;
+    }
+
+    private static bool HasAdjacentRouteSteps()
+    {
+        var strategy = Game.Current.PathingStrategy;
+        return strategy != null && (strategy.GetType() == typeof(DijkstraPathingStrategy) ||
+            strategy.GetType() == typeof(AStarPathingStrategy));
+    }
+
+    private static bool HasAdjacentHostileArmy(Tile[,] map, Army army)
+    {
+        if (map == null)
+        {
+            return true;
+        }
+
+        var clan = army.Clan;
+        for (var dx = -1; dx <= 1; dx++)
+        {
+            for (var dy = -1; dy <= 1; dy++)
+            {
+                var x = army.X + dx;
+                var y = army.Y + dy;
+                if ((dx == 0 && dy == 0) || x < 0 || y < 0 || x >= map.GetLength(0) || y >= map.GetLength(1))
+                {
+                    continue;
+                }
+
+                var tile = map[x, y];
+                if (tile != null && (HasHostile(tile.VisitingArmies, clan) || HasHostile(tile.Armies, clan)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasHostile(List<Army> armies, Clan clan)
+    {
+        if (armies == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < armies.Count; i++)
+        {
+            if (armies[i].Clan != clan)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<Army> GetUsableSameTileArmies(IEnumerable<Army> armies)

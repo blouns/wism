@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Wism.Client.Common;
@@ -47,7 +47,7 @@ namespace Wism.Client.Commands.Armies
                 {
                     var origin = this.Armies[0].Tile;
                     strategy.FindShortestRoute(World.Current.Map, this.Armies, World.Current.Map[this.X, this.Y],
-                        out this.path, out _, false, tile => tile == origin || tile.HasRoom(this.Armies.Count));
+                        out this.path, out _, false, ReplanAdmission(origin, this.Armies.Count));
                     if (this.path == null || this.path.Count == 0)
                     {
                         this.RouteRevalidationFailed = true;
@@ -59,6 +59,11 @@ namespace Wism.Client.Commands.Armies
                 out _);
         }
 
+        // Reads occupancy only, so the pathfinder may memoize per-terrain movement costs.
+        private static Predicate<Tile> ReplanAdmission(Tile origin, int count)
+        {
+            return CostNeutralTileAdmission.Wrap(tile => tile == origin || tile.HasRoom(count));
+        }
         public override string ToString()
         {
             return $"Command: {ArmyUtilities.ArmiesToString(this.Armies)} move to ({World.Current.Map[this.X, this.Y]}";

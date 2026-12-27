@@ -285,7 +285,40 @@ namespace Wism.Client.Test.AI
             });
         }
 
-       
+        [Test]
+        public void CaptureScore_UndefendedBonusCountsOnlyLiveEnemiesOnAnyCityTile()
+        {
+            var provider = TestUtilities.CreateControllerProvider();
+            TestUtilities.NewGame(provider, TestUtilities.DefaultTestWorld);
+            TestUtilities.StartTurn(provider);
+            var player = Game.Current.GetCurrentPlayer();
+            var enemy = Game.Current.Players.First(other => other != player && other.Clan != player.Clan);
+            var target = World.Current.Map[7, 4].City;
+            var cityTiles = target.GetTiles();
+            var army = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[6, 4]);
+            army.MovesRemaining = 0;
+            var armies = new List<Army> { army };
+            var evaluator = new CityTargetEvaluator();
+            var undefended = evaluator.Score(armies, target);
+            var bonus = 2.0 / (evaluator.GetDistanceToCity(army.Tile, target) + 1);
+
+            var friend = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), army.Tile);
+            cityTiles[1].Armies = new List<Army> { friend };
+            Assert.That(evaluator.Score(armies, target), Is.EqualTo(undefended).Within(0.00001),
+                "Friendly city occupants do not cancel the undefended bonus.");
+
+            var away = World.Current.Map[1, 1];
+            var dead = enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), away);
+            dead.IsDead = true;
+            cityTiles[3].Armies = new List<Army> { dead };
+            Assert.That(evaluator.Score(armies, target), Is.EqualTo(undefended).Within(0.00001),
+                "A dead enemy left on a city tile does not cancel the undefended bonus.");
+
+            cityTiles[3].Armies = new List<Army> { enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), away) };
+            Assert.That(evaluator.Score(armies, target), Is.EqualTo(undefended - bonus).Within(0.00001),
+                "A live enemy on the last city tile cancels the undefended bonus.");
+        }
+
         [TestCase("LightInfantry", false)]
         [TestCase("LightInfantry", true)]
         [TestCase("Cavalry", false)]

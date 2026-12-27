@@ -75,6 +75,63 @@ public class HeroFlightBudgetTests
     }
 
     [Test]
+    public void PathMovementCost_MatchesPerArmyMaximumAcrossStacksAndTerrain()
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        var origin = World.Current.Map[2, 2];
+        var hero = player.HireHero(origin);
+        var carrier = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Griffins"), origin);
+        var troop = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), origin);
+        var stacks = new[]
+        {
+            new List<Army> { hero }, new List<Army> { carrier }, new List<Army> { troop },
+            new List<Army> { hero, carrier }, new List<Army> { carrier, hero },
+            new List<Army> { hero, carrier, troop }
+        };
+        var tiles = new List<Tile>();
+        var kinds = new[] { "Grass", "Hill", "Forest", "Mountain", "Road", "Marsh" }
+            .Where(MapBuilder.TerrainKinds.ContainsKey).ToList();
+        kinds.AddRange(MapBuilder.TerrainKinds.Keys.Where(k => !kinds.Contains(k)).OrderBy(k => k, System.StringComparer.Ordinal).Take(System.Math.Max(0, 6 - kinds.Count)));
+        var map = World.Current.Map;
+        var next = 0;
+        for (var x = 0; x < map.GetLength(0) && next < kinds.Count; x++)
+            for (var y = 0; y < map.GetLength(1) && next < kinds.Count; y++)
+            {
+                var tile = map[x, y];
+                if (tile == origin || tile.HasCity() || tile.HasArmies()) continue;
+                tile.Terrain = MapBuilder.TerrainKinds[kinds[next++]];
+                tiles.Add(tile);
+            }
+        Tile cityTile = null;
+        for (var x = 0; x < map.GetLength(0) && cityTile == null; x++)
+            for (var y = 0; y < map.GetLength(1) && cityTile == null; y++)
+                if (map[x, y].HasCity()) cityTile = map[x, y];
+        if (cityTile != null) tiles.Add(cityTile);
+        Assert.That(tiles.Count, Is.GreaterThanOrEqualTo(4));
+
+        foreach (var stack in stacks)
+            foreach (var tile in tiles)
+                Assert.That(Wism.Client.Pathing.PathNode.GetMovementCost(tile, stack), Is.EqualTo(PerArmyMaximum(stack, tile)),
+                    $"{string.Join("+", stack.Select(a => a.ShortName))} entering {tile.Terrain.ShortName} city={tile.HasCity()}");
+    }
+
+    // Frozen copy of the per-army formula before the mounted-flight check was hoisted per tile.
+    private static int PerArmyMaximum(List<Army> stack, Tile tile)
+    {
+        var coordinator = Game.Current.MovementCoordinator;
+        var s = coordinator.Strategies;
+        return coordinator.GetArmiesWithApplicableMoves(stack, tile).Max(army =>
+            s.Count == 3 &&
+            s[0].GetType() == typeof(Wism.Client.Core.Armies.MovementStrategies.NavalMovementStrategy) &&
+            s[1].GetType() == typeof(Wism.Client.Core.Armies.MovementStrategies.HeroFlightMovementStrategy) &&
+            s[2].GetType() == typeof(Wism.Client.Core.Armies.MovementStrategies.StandardMovementStrategy) &&
+            stack.All(a => a.GetType() == typeof(Army) || a.GetType() == typeof(Hero)) &&
+            !s[0].IsRelevant(stack, tile) && s[1].IsRelevant(stack, tile) && army.CanFly
+                ? (tile.HasCity() || tile.Terrain.ShortName == "Road" || tile.Terrain.ShortName == "Castle" ? 1 : 2)
+                : army.GetEffectiveMovementCost(tile));
+    }
+
+    [Test]
     public void ExhaustedHero_CanRideButCannotWalkAfterSplitting()
     {
         var player = Game.Current.GetCurrentPlayer();

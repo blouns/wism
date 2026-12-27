@@ -57,6 +57,29 @@ public class CityTests
     }
 
     [Test]
+    public void GetTiles_MatchesNineGridFootprintIncludingMapEdges()
+    {
+        var city = MapBuilder.FindCity("Marthos");
+        var map = World.Current.Map;
+        for (var x = map.GetLowerBound(0); x <= map.GetUpperBound(0); x++)
+        {
+            for (var y = map.GetLowerBound(1); y <= map.GetUpperBound(1); y++)
+            {
+                city.Tile = map[x, y];
+                var nineGrid = map[x, y].GetNineGrid();
+                var expected = new[] { nineGrid[1, 0], nineGrid[1, 1], nineGrid[2, 0], nineGrid[2, 1] };
+                Assert.That(city.GetTiles(), Is.EqualTo(expected), $"Footprint mismatch at ({x},{y}).");
+                var origin = map[map.GetLowerBound(0), map.GetUpperBound(1)];
+                var expectedDistance = expected.Where(t => t != null)
+                    .Select(t => Math.Abs(origin.X - t.X) + Math.Abs(origin.Y - t.Y))
+                    .DefaultIfEmpty(int.MaxValue).Min();
+                Assert.That(new Wism.Client.AI.Services.CityTargetEvaluator().GetDistanceToCity(origin, city),
+                    Is.EqualTo(expectedDistance), $"Distance mismatch at ({x},{y}).");
+            }
+        }
+    }
+
+    [Test]
     public void Production_StartProduction_SufficientGold()
     {
         // Assemble

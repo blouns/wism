@@ -46,6 +46,15 @@ namespace Wism.Client.AI.InfluenceMaps
         private double[,] priorFriendlyCal;
         private double[,] priorEnemyCal;
 
+        private FrontierHeap frontierHeap;
+
+        // Per-flood scratch, reused across channels and turns; only raw/calibrated outputs escape.
+        private double[,] scratchDist;
+        private double[,] scratchStrength;
+        private bool[,] scratchWalk;
+        private bool[,] scratchFloat;
+        private bool[,] scratchFly;
+
         /// <summary>Exponential decay rate per unit of movement-cost distance.</summary>
         public double Lambda { get; set; } = 0.35;
 
@@ -106,11 +115,12 @@ namespace Wism.Client.AI.InfluenceMaps
             this.width = map.GetLength(0);
             this.height = map.GetLength(1);
 
-            this.friendlyRaw = this.FloodChannel(friendlySources);
-            this.enemyRaw = this.FloodChannel(enemySources);
+            // Output grids are private and fully rewritten, so the previous turn's buffers are reused.
+            this.friendlyRaw = this.FloodChannel(friendlySources, this.friendlyRaw);
+            this.enemyRaw = this.FloodChannel(enemySources, this.enemyRaw);
 
-            this.friendlyCal = this.Calibrate(this.friendlyRaw);
-            this.enemyCal = this.Calibrate(this.enemyRaw);
+            this.friendlyCal = this.Calibrate(this.friendlyRaw, this.friendlyCal);
+            this.enemyCal = this.Calibrate(this.enemyRaw, this.enemyCal);
 
             this.ApplyMomentum();
         }
@@ -189,19 +199,38 @@ namespace Wism.Client.AI.InfluenceMaps
         ///     movement mask of the dominant (nearest) source reaching it; raw influence at a cell
         ///     is that strength attenuated by exp(-lambda * costDistance).
         /// </summary>
-        private double[,] FloodChannel(IReadOnlyList<InfluenceSource> sources)
+        private double[,] FloodChannel(IReadOnlyList<InfluenceSource> sources, double[,] buffer)
         {
-            var raw = new double[this.width, this.height];
+            var raw = this.FitGrid(buffer);
             if (sources == null || sources.Count == 0)
             {
+                Array.Clear(raw, 0, raw.Length);
                 return raw;
             }
 
-            var dist = new double[this.width, this.height];
-            var ownerStrength = new double[this.width, this.height];
-            var ownerWalk = new bool[this.width, this.height];
-            var ownerFloat = new bool[this.width, this.height];
-            var ownerFly = new bool[this.width, this.height];
+            var cells = this.width * this.height;
+            if (this.scratchDist == null || this.scratchDist.GetLength(0) != this.width ||
+                this.scratchDist.GetLength(1) != this.height)
+            {
+                this.scratchDist = new double[this.width, this.height];
+                this.scratchStrength = new double[this.width, this.height];
+                this.scratchWalk = new bool[this.width, this.height];
+                this.scratchFloat = new bool[this.width, this.height];
+                this.scratchFly = new bool[this.width, this.height];
+            }
+            else
+            {
+                Array.Clear(this.scratchStrength, 0, cells);
+                Array.Clear(this.scratchWalk, 0, cells);
+                Array.Clear(this.scratchFloat, 0, cells);
+                Array.Clear(this.scratchFly, 0, cells);
+            }
+
+            var dist = this.scratchDist;
+            var ownerStrength = this.scratchStrength;
+            var ownerWalk = this.scratchWalk;
+            var ownerFloat = this.scratchFloat;
+            var ownerFly = this.scratchFly;
 
             for (var x = 0; x < this.width; x++)
             {
@@ -211,12 +240,16 @@ namespace Wism.Client.AI.InfluenceMaps
                 }
             }
 
-            // Frontier ordered by (cost, x, y) for deterministic tie-breaking.
-            var frontier = new SortedSet<FrontierKey>();
+            // Frontier ordered by (cost, x, y) for deterministic tie-breaking. A binary heap with lazy
+            // deletion pops the same keys in the same order as the former SortedSet with remove-on-relax:
+            // keys are totally ordered, each cell has one live key, and stale keys are skipped.
+            var frontier = this.frontierHeap ?? (this.frontierHeap = new FrontierHeap());
+            frontier.Clear();
 
             // Seed: co-located sources aggregate (a stack sums strength; masks OR together).
-            foreach (var source in sources)
+            for (var i = 0; i < sources.Count; i++)
             {
+                var source = sources[i];
                 if (!this.InBounds(source.X, source.Y))
                 {
                     continue;
@@ -227,7 +260,7 @@ namespace Wism.Client.AI.InfluenceMaps
                 if (dist[sx, sy] != 0.0)
                 {
                     dist[sx, sy] = 0.0;
-                    frontier.Add(new FrontierKey(0.0, sx, sy));
+                    frontier.Push(new FrontierKey(0.0, sx, sy));
                 }
 
                 ownerStrength[sx, sy] += source.Strength;
@@ -242,43 +275,62 @@ namespace Wism.Client.AI.InfluenceMaps
 
             while (frontier.Count > 0)
             {
-                var current = frontier.Min;
-                frontier.Remove(current);
+                var current = frontier.Pop();
 
                 var cx = current.X;
                 var cy = current.Y;
                 var cd = current.Cost;
-
-                foreach (var n in this.Neighbors(cx, cy))
+                if (cd != dist[cx, cy])
                 {
-                    var terrain = n.Terrain;
-                    if (terrain == null ||
-                        !terrain.CanTraverse(ownerWalk[cx, cy], ownerFloat[cx, cy], ownerFly[cx, cy]))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    // Flying pays 1 per tile regardless of terrain (Warlords rule).
-                    var step = ownerFly[cx, cy] ? 1.0 : terrain.MovementCost;
-                    var nd = cd + step;
-                    if (nd > maxCostDistance)
+                for (var dy = -1; dy <= 1; dy++)
+                {
+                    for (var dx = -1; dx <= 1; dx++)
                     {
-                        continue;
-                    }
-
-                    if (nd < dist[n.X, n.Y])
-                    {
-                        if (!double.IsPositiveInfinity(dist[n.X, n.Y]))
+                        if (dx == 0 && dy == 0)
                         {
-                            frontier.Remove(new FrontierKey(dist[n.X, n.Y], n.X, n.Y));
+                            continue;
                         }
 
-                        dist[n.X, n.Y] = nd;
-                        ownerStrength[n.X, n.Y] = ownerStrength[cx, cy];
-                        ownerWalk[n.X, n.Y] = ownerWalk[cx, cy];
-                        ownerFloat[n.X, n.Y] = ownerFloat[cx, cy];
-                        ownerFly[n.X, n.Y] = ownerFly[cx, cy];
-                        frontier.Add(new FrontierKey(nd, n.X, n.Y));
+                        var nx = cx + dx;
+                        var ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= this.width || ny >= this.height)
+                        {
+                            continue;
+                        }
+
+                        var n = this.map[nx, ny];
+                        if (n == null)
+                        {
+                            continue;
+                        }
+
+                        var terrain = n.Terrain;
+                        if (terrain == null ||
+                            !terrain.CanTraverse(ownerWalk[cx, cy], ownerFloat[cx, cy], ownerFly[cx, cy]))
+                        {
+                            continue;
+                        }
+
+                        // Flying pays 1 per tile regardless of terrain (Warlords rule).
+                        var step = ownerFly[cx, cy] ? 1.0 : terrain.MovementCost;
+                        var nd = cd + step;
+                        if (nd > maxCostDistance)
+                        {
+                            continue;
+                        }
+
+                        if (nd < dist[n.X, n.Y])
+                        {
+                            dist[n.X, n.Y] = nd;
+                            ownerStrength[n.X, n.Y] = ownerStrength[cx, cy];
+                            ownerWalk[n.X, n.Y] = ownerWalk[cx, cy];
+                            ownerFloat[n.X, n.Y] = ownerFloat[cx, cy];
+                            ownerFly[n.X, n.Y] = ownerFly[cx, cy];
+                            frontier.Push(new FrontierKey(nd, n.X, n.Y));
+                        }
                     }
                 }
             }
@@ -287,19 +339,25 @@ namespace Wism.Client.AI.InfluenceMaps
             {
                 for (var y = 0; y < this.height; y++)
                 {
-                    if (!double.IsPositiveInfinity(dist[x, y]))
-                    {
-                        raw[x, y] = ownerStrength[x, y] * Math.Exp(-this.Lambda * dist[x, y]);
-                    }
+                    raw[x, y] = double.IsPositiveInfinity(dist[x, y])
+                        ? 0.0
+                        : ownerStrength[x, y] * Math.Exp(-this.Lambda * dist[x, y]);
                 }
             }
 
             return raw;
         }
 
-        private double[,] Calibrate(double[,] rawField)
+        private double[,] FitGrid(double[,] buffer)
         {
-            var calibrated = new double[this.width, this.height];
+            return buffer != null && buffer.GetLength(0) == this.width && buffer.GetLength(1) == this.height
+                ? buffer
+                : new double[this.width, this.height];
+        }
+
+        private double[,] Calibrate(double[,] rawField, double[,] buffer)
+        {
+            var calibrated = this.FitGrid(buffer);
             var denominator = this.CalibrationReference > 0.0 ? this.CalibrationReference : 1.0;
 
             for (var x = 0; x < this.width; x++)
@@ -332,8 +390,20 @@ namespace Wism.Client.AI.InfluenceMaps
                 }
             }
 
-            this.priorFriendlyCal = (double[,])this.friendlyCal.Clone();
-            this.priorEnemyCal = (double[,])this.enemyCal.Clone();
+            this.priorFriendlyCal = CopyInto(this.priorFriendlyCal, this.friendlyCal);
+            this.priorEnemyCal = CopyInto(this.priorEnemyCal, this.enemyCal);
+        }
+
+        private static double[,] CopyInto(double[,] target, double[,] source)
+        {
+            if (target == null || target.GetLength(0) != source.GetLength(0) ||
+                target.GetLength(1) != source.GetLength(1))
+            {
+                return (double[,])source.Clone();
+            }
+
+            Array.Copy(source, target, source.Length);
+            return target;
         }
 
         private void CollectArmySources(Player player, List<InfluenceSource> bucket)
@@ -341,8 +411,10 @@ namespace Wism.Client.AI.InfluenceMaps
             // Group armies into stacks by tile: a stack is one source summing strength, OR-ing masks.
             var stacks = new Dictionary<(int, int), InfluenceAccumulator>();
 
-            foreach (var army in player.GetArmies())
+            var armies = player.ArmiesView;
+            for (var i = 0; i < armies.Count; i++)
             {
+                var army = armies[i];
                 if (army == null || army.IsDead || army.Tile == null)
                 {
                     continue;
@@ -430,6 +502,74 @@ namespace Wism.Client.AI.InfluenceMaps
             public bool CanFloat { get; set; }
 
             public bool CanFly { get; set; }
+        }
+
+        /// <summary>Binary min-heap of frontier keys; reused across floods by one map instance.</summary>
+        private sealed class FrontierHeap
+        {
+            private FrontierKey[] items = new FrontierKey[64];
+
+            public int Count { get; private set; }
+
+            public void Clear() => this.Count = 0;
+
+            public void Push(FrontierKey key)
+            {
+                if (this.Count == this.items.Length)
+                {
+                    Array.Resize(ref this.items, this.items.Length * 2);
+                }
+
+                var index = this.Count++;
+                while (index > 0)
+                {
+                    var parent = (index - 1) / 2;
+                    if (this.items[parent].CompareTo(key) <= 0)
+                    {
+                        break;
+                    }
+
+                    this.items[index] = this.items[parent];
+                    index = parent;
+                }
+
+                this.items[index] = key;
+            }
+
+            public FrontierKey Pop()
+            {
+                var result = this.items[0];
+                var last = this.items[--this.Count];
+                var index = 0;
+                while (true)
+                {
+                    var child = (index * 2) + 1;
+                    if (child >= this.Count)
+                    {
+                        break;
+                    }
+
+                    if (child + 1 < this.Count && this.items[child + 1].CompareTo(this.items[child]) < 0)
+                    {
+                        child++;
+                    }
+
+                    if (last.CompareTo(this.items[child]) <= 0)
+                    {
+                        break;
+                    }
+
+                    this.items[index] = this.items[child];
+                    index = child;
+                }
+
+                if (this.Count > 0)
+                {
+                    this.items[index] = last;
+                }
+
+                return result;
+            }
         }
 
         /// <summary>Deterministic frontier key: ordered by cost, then x, then y.</summary>

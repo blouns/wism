@@ -138,15 +138,28 @@ namespace Wism.Client.MapObjects
                 throw new InvalidOperationException("Cannot get tiles as the Tile was null.");
             }
 
-            var nineGrid = this.Tile.GetNineGrid();
-
+            // Same cells and out-of-bounds nulls as GetNineGrid [1,0],[1,1],[2,0],[2,1], without the 3x3 allocation.
+            var map = World.Current.Map;
+            var x = this.Tile.X;
+            var y = this.Tile.Y;
             return new Tile[4]
             {
-                nineGrid[1, 0],
-                nineGrid[1, 1],
-                nineGrid[2, 0],
-                nineGrid[2, 1]
+                GetMapTileOrNull(map, x, y - 1),
+                GetMapTileOrNull(map, x, y),
+                GetMapTileOrNull(map, x + 1, y - 1),
+                GetMapTileOrNull(map, x + 1, y)
             };
+        }
+
+        private static Tile GetMapTileOrNull(Tile[,] map, int x, int y)
+        {
+            if (x > map.GetUpperBound(0) || x < map.GetLowerBound(0) ||
+                y > map.GetUpperBound(1) || y < map.GetLowerBound(1))
+            {
+                return null;
+            }
+
+            return map[x, y];
         }
 
         public int GetCostToBuild()

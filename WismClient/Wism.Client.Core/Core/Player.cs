@@ -91,6 +91,15 @@ namespace Wism.Client.Core
             return new List<City>(this.myCities);
         }
 
+        public int CityCount => this.myCities.Count;
+
+        public int ArmyCount => this.myArmies.Count;
+
+        /// <summary>
+        /// Live read-only view of this player's armies, for callers that read without mutating.
+        /// </summary>
+        public IReadOnlyList<Army> ArmiesView => this.myArmies;
+
         public List<Hero> GetHeros()
         {
             var herosAsArmyList = this.myArmies.FindAll(a => a is Hero);

@@ -261,12 +261,14 @@ namespace Wism.Client.Modules
 
         public static ArtifactInfo FindArtifactInfo(string shortName)
         {
-            var infos = LoadArtifactInfos(ModPath);
+            var scoped = loadScopeDepth > 0;
+            var infos = scoped ? LoadScopedArtifactInfos(ModPath) : LoadArtifactInfos(ModPath);
             foreach (var info in infos)
             {
                 if (info.ShortName == shortName)
                 {
-                    return info;
+                    // Scoped lists are shared, so hand out a fresh copy as an unscoped parse would.
+                    return scoped ? info.CloneInfo() : info;
                 }
             }
 
@@ -288,6 +290,41 @@ namespace Wism.Client.Modules
 
             return terrainModifiers;
         }
+
+        // First mapping for the clan and terrain, in mod-file order; 0 when none.
+        public static int FindClanTerrainModifier(string clanName, string terrainName)
+        {
+            var infos = clanTerrainMappingInfos ?? LoadClanTerrainMappingInfos(ModPath);
+            // Per-thread memo, rebuilt whenever the loaded mapping list instance changes.
+            if (!ReferenceEquals(clanTerrainModifierCacheSource, infos) || clanTerrainModifierCache == null)
+            {
+                clanTerrainModifierCache = new Dictionary<(string, string), int>();
+                clanTerrainModifierCacheSource = infos;
+            }
+
+            var key = (clanName, terrainName);
+            if (clanTerrainModifierCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            var modifier = 0;
+            for (var i = 0; i < infos.Count; i++)
+            {
+                var info = infos[i];
+                if (info.ClanName == clanName && info.TerrainName == terrainName)
+                {
+                    modifier = info.Modifier;
+                    break;
+                }
+            }
+
+            clanTerrainModifierCache[key] = modifier;
+            return modifier;
+        }
+
+        [System.ThreadStatic] private static Dictionary<(string, string), int> clanTerrainModifierCache;
+        [System.ThreadStatic] private static IList<ClanTerrainModifierInfo> clanTerrainModifierCacheSource;
 
         public static IList<Army> LoadArmies(string path)
         {
@@ -378,8 +415,41 @@ namespace Wism.Client.Modules
             return locationInfos;
         }
 
+        // A snapshot load resolves one artifact info per artifact and artifact boon; without the scope each
+        // lookup re-reads and re-parses the artifact mod file. The scope is per thread and per load.
+        [System.ThreadStatic] private static int loadScopeDepth;
+        [System.ThreadStatic] private static Dictionary<string, IList<ArtifactInfo>> scopedArtifactInfos;
+        [System.ThreadStatic] internal static int ArtifactInfoFileReadsOnThread;
+
+        internal static void EnterLoadScope()
+        {
+            loadScopeDepth++;
+        }
+
+        internal static void ExitLoadScope()
+        {
+            if (--loadScopeDepth == 0)
+            {
+                scopedArtifactInfos = null;
+            }
+        }
+
+        private static IList<ArtifactInfo> LoadScopedArtifactInfos(string path)
+        {
+            var key = path + "\n" + string.Join("\n", ActiveFeaturePackIds ?? new List<string>());
+            scopedArtifactInfos = scopedArtifactInfos ?? new Dictionary<string, IList<ArtifactInfo>>();
+            if (!scopedArtifactInfos.TryGetValue(key, out var infos))
+            {
+                infos = LoadArtifactInfos(path);
+                scopedArtifactInfos[key] = infos;
+            }
+
+            return infos;
+        }
+
         private static IList<ArtifactInfo> LoadArtifactInfos(string path)
         {
+            ArtifactInfoFileReadsOnThread++;
             var filePath = System.IO.Path.Combine(path, ArtifactInfo.FileName);
             artifactInfos = LoadModFiles<ArtifactInfo>(filePath);
             ModOverlayApplicator.ApplyArtifactOverlays(artifactInfos, path, ActiveFeaturePackIds);

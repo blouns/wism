@@ -50,21 +50,23 @@ namespace Wism.Client.Core.Armies.WarStrategies.CombatModifiers
     /// </summary>
     public class AttackingForceCombatModifier : ICombatModifier
     {
-        private readonly List<ICombatModifier> modifiers = new List<ICombatModifier>();
-
-        public AttackingForceCombatModifier()
+        // Standard Warlords rules. The parts are stateless, so one ordered set is shared.
+        internal static readonly ICombatModifier[] StandardModifiers =
         {
-            // Standard Warlords rules
-            this.modifiers.Add(new HeroPresentAFCM());
-            this.modifiers.Add(new FlyingArmyPresentAFCM());
-            this.modifiers.Add(new SpecialArmyPresentAFCM());
-            this.modifiers.Add(new CommandItemPresentAFCM());
-            this.modifiers.Add(new TerrainAFCM());
-        }
+            new HeroPresentAFCM(),
+            new FlyingArmyPresentAFCM(),
+            new SpecialArmyPresentAFCM(),
+            new CommandItemPresentAFCM(),
+            new TerrainAFCM()
+        };
 
         public int Calculate(Army attacker, Tile target, int modifier = 0)
         {
-            var compositeModifer = this.modifiers.Sum(v => v.Calculate(attacker, target, modifier));
+            var compositeModifer = 0;
+            for (var i = 0; i < StandardModifiers.Length; i++)
+            {
+                compositeModifer += StandardModifiers[i].Calculate(attacker, target, modifier);
+            }
 
             return modifier + compositeModifer;
         }

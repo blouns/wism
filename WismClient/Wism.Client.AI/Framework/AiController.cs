@@ -91,6 +91,7 @@ namespace Wism.Client.AI.Framework
         {
             using (Wism.Client.Diagnostics.PerformanceProbe.Measure("ai-plan-total"))
             using (this.garrisonPolicy?.BeginDecision())
+            using (Wism.Client.AI.Services.CombatEstimator.BeginDecision())
             {
                 var captureScopes = new List<IDisposable>();
                 try

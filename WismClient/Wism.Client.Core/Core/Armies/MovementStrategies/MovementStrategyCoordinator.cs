@@ -92,16 +92,52 @@ namespace Wism.Client.Core.Armies
 
         public int GetMovementCost(List<Army> armies, Army army, Tile tile)
         {
-            // Only the selected built-in mounted-flight rule changes carrier cost.
-            // Custom movement strategies retain their existing cost contract.
-            if (this.Strategies.Count == 3 &&
-                this.Strategies[0].GetType() == typeof(NavalMovementStrategy) &&
-                this.Strategies[1].GetType() == typeof(HeroFlightMovementStrategy) &&
-                this.Strategies[2].GetType() == typeof(StandardMovementStrategy) &&
-                armies.All(a => a.GetType() == typeof(Army) || a.GetType() == typeof(Hero)) &&
-                !this.Strategies[0].IsRelevant(armies, tile) && this.Strategies[1].IsRelevant(armies, tile) && army.CanFly)
+            return this.GetMovementCost(army, tile, this.IsMountedFlightTile(armies, tile));
+        }
+
+        /// <summary>
+        ///     Maximum per-army cost to enter <paramref name="tile" />, evaluating the stack-wide
+        ///     mounted-flight rule once instead of once per army. Same result and exceptions as
+        ///     <c>applicable.Max(a => GetMovementCost(armies, a, tile))</c>.
+        /// </summary>
+        internal int GetMaxMovementCost(List<Army> armies, List<Army> applicable, Tile tile)
+        {
+            if (applicable.Count == 0)
+            {
+                return applicable.Max(army => 0);
+            }
+
+            var mountedFlight = this.IsMountedFlightTile(armies, tile);
+            var max = int.MinValue;
+            foreach (var army in applicable)
+            {
+                var cost = this.GetMovementCost(army, tile, mountedFlight);
+                if (cost > max)
+                {
+                    max = cost;
+                }
+            }
+
+            return max;
+        }
+
+        private int GetMovementCost(Army army, Tile tile, bool mountedFlight)
+        {
+            if (mountedFlight && army.CanFly)
                 return tile.HasCity() || tile.Terrain.ShortName == "Road" || tile.Terrain.ShortName == "Castle" ? 1 : 2;
             return army.GetEffectiveMovementCost(tile);
+        }
+
+        // Only the selected built-in mounted-flight rule changes carrier cost.
+        // Custom movement strategies retain their existing cost contract.
+        private bool IsMountedFlightTile(List<Army> armies, Tile tile)
+        {
+            return this.Strategies.Count == 3 &&
+                   this.Strategies[0].GetType() == typeof(NavalMovementStrategy) &&
+                   this.Strategies[1].GetType() == typeof(HeroFlightMovementStrategy) &&
+                   this.Strategies[2].GetType() == typeof(StandardMovementStrategy) &&
+                   armies.All(a => a.GetType() == typeof(Army) || a.GetType() == typeof(Hero)) &&
+                   !this.Strategies[0].IsRelevant(armies, tile) && this.Strategies[1].IsRelevant(armies, tile);
         }
 
         /// <summary>

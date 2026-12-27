@@ -17,18 +17,33 @@ namespace Wism.Client.Core.Armies.TerrainTraversalStrategies
 
         public List<ITraversalStrategy> Strategies { get; set; }
 
+        // Same order and short-circuit as List.Find, without a closure per tile check (pathing hot path).
         public bool CanTraverse(List<Army> armies, Tile tile, bool ignoreClan = false)
         {
-            var strategy = this.Strategies.Find(s => s.CanTraverse(armies, tile, ignoreClan));
+            var strategies = this.Strategies;
+            for (var i = 0; i < strategies.Count; i++)
+            {
+                if (strategies[i].CanTraverse(armies, tile, ignoreClan))
+                {
+                    return true;
+                }
+            }
 
-            return strategy != null;
+            return false;
         }
 
         public bool CanTraverse(Clan clan, ArmyInfo armyInfo, Tile tile, bool ignoreClan = false)
         {
-            var strategy = this.Strategies.Find(s => s.CanTraverse(clan, armyInfo, tile, ignoreClan));
+            var strategies = this.Strategies;
+            for (var i = 0; i < strategies.Count; i++)
+            {
+                if (strategies[i].CanTraverse(clan, armyInfo, tile, ignoreClan))
+                {
+                    return true;
+                }
+            }
 
-            return strategy != null;
+            return false;
         }
 
         /// <summary>

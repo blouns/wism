@@ -297,6 +297,39 @@ public class GarrisonRoleSelectionTests
             reserved.Strength, reserved == f.Strong ? "strong-slow" : "weak-fast");
     }
 
+    [Test]
+    public void NearbyEnemyCountMatchesOracleWithoutAllocating()
+    {
+        var f = CreateFixture(raiders: 3);
+        var origin = World.Current.Map[CityX, CityY];
+        var method = typeof(GarrisonPolicy).GetMethod("CountNearbyEnemies",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static,
+            null, new[] { typeof(Player), typeof(Tile) }, null)!;
+        var expected = Game.Current.Players
+            .Where(other => other != f.Player && !other.IsDead)
+            .SelectMany(other => other.GetArmies())
+            .Count(army => !army.IsDead && army.Tile != null &&
+                System.Math.Abs(army.Tile.X - origin.X) + System.Math.Abs(army.Tile.Y - origin.Y) <= 6);
+        Assert.That(expected, Is.GreaterThanOrEqualTo(3), "setup: raiders must be inside the threat radius");
+        var args = new object[] { f.Player, origin };
+
+        int Sweep()
+        {
+            var total = 0;
+            for (var i = 0; i < 50; i++) total += (int)method.Invoke(null, args)!;
+            return total;
+        }
+
+        Assert.That(Sweep(), Is.EqualTo(expected * 50));
+        var before = System.GC.GetAllocatedBytesForCurrentThread();
+        var measured = Sweep();
+        var allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.That(measured, Is.EqualTo(expected * 50));
+        // Reflection boxes each int result (24 bytes); anything more is enumeration garbage.
+        Assert.That(allocated, Is.LessThanOrEqualTo(50 * 24));
+    }
+
     private static Fixture CreateFixture(int raiders, bool withFast = true, bool withStrong = true)
     {
         var cp = TestUtilities.CreateControllerProvider();

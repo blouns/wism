@@ -59,7 +59,7 @@ namespace Wism.Client.AI.Services
 
             if (owner != null)
             {
-                if (owner.GetCities().Count == 1)
+                if (owner.CityCount == 1)
                 {
                     value += 12.0;
                 }
@@ -70,7 +70,7 @@ namespace Wism.Client.AI.Services
                 }
             }
 
-            if (!city.MusterArmies().Any(army => army.Clan != armies[0].Clan))
+            if (!HasOtherClanArmy(city, armies[0].Clan))
             {
                 value += 2.0;
             }
@@ -83,9 +83,35 @@ namespace Wism.Client.AI.Services
             return value / (distance + 1);
         }
 
+        // Same answer and dead-army pruning as MusterArmies().Any(...), without the per-call list.
+        private static bool HasOtherClanArmy(City city, Clan clan)
+        {
+            var tiles = city.GetTiles();
+            var found = false;
+            for (var i = 0; i < 4; i++)
+            {
+                if (!tiles[i].HasArmies() || found)
+                {
+                    continue;
+                }
+
+                var tileArmies = tiles[i].Armies;
+                for (var j = 0; j < tileArmies.Count; j++)
+                {
+                    if (tileArmies[j].Clan != clan)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+
+            return found;
+        }
+
         private static bool IsOpeningExpansion(Player player)
         {
-            return player != null && player.GetCities().Count < OpeningExpansionCityCount;
+            return player != null && player.CityCount < OpeningExpansionCityCount;
         }
 
         public int GetDistanceToCity(Tile origin, City city)
@@ -95,11 +121,22 @@ namespace Wism.Client.AI.Services
                 return int.MaxValue;
             }
 
-            return city.GetTiles()
-                .Where(tile => tile != null)
-                .Select(tile => Math.Abs(origin.X - tile.X) + Math.Abs(origin.Y - tile.Y))
-                .DefaultIfEmpty(int.MaxValue)
-                .Min();
+            var best = int.MaxValue;
+            foreach (var tile in city.GetTiles())
+            {
+                if (tile == null)
+                {
+                    continue;
+                }
+
+                var distance = Math.Abs(origin.X - tile.X) + Math.Abs(origin.Y - tile.Y);
+                if (distance < best)
+                {
+                    best = distance;
+                }
+            }
+
+            return best;
         }
 
         private static bool CanCaptureDirectly(List<Army> armies, City city)

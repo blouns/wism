@@ -63,16 +63,17 @@ namespace Wism.Client.MapObjects
 
         public virtual int GetAttackModifier(Tile target)
         {
-            ICombatModifier attackModifier = new AttackingForceCombatModifier();
-            var attackerModifier = attackModifier.Calculate(this, target);
+            var attackerModifier = AttackModifier.Calculate(this, target);
 
             return attackerModifier;
         }
 
+        private static readonly ICombatModifier AttackModifier = new AttackingForceCombatModifier();
+        private static readonly ICombatModifier DefenseModifier = new DefendingForceCombatModifer();
+
         public virtual int GetDefenseModifier()
         {
-            ICombatModifier defenseModifier = new DefendingForceCombatModifer();
-            var defenderModifier = defenseModifier.Calculate(this, this.Tile);
+            var defenderModifier = DefenseModifier.Calculate(this, this.Tile);
 
             return defenderModifier;
         }

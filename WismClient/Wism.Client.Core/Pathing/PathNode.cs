@@ -14,7 +14,14 @@ namespace Wism.Client.Pathing
 
         internal PathNode Previous { get; set; }
 
-        internal List<PathNode> Neighbors { get; set; } = new List<PathNode>();
+        private List<PathNode> neighbors;
+
+        // Lazy: search strategies that track adjacency externally never pay for this list.
+        internal List<PathNode> Neighbors
+        {
+            get => this.neighbors ?? (this.neighbors = new List<PathNode>());
+            set => this.neighbors = value;
+        }
 
         /// <summary>
         ///     Calculate Euclidean distance between the two tiles
@@ -44,9 +51,9 @@ namespace Wism.Client.Pathing
 
         internal static int GetMovementCost(Tile tile, List<Army> armiesToMove)
         {
-            var armiesWithApplicableMoves =
-                Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armiesToMove, tile);
-            return armiesWithApplicableMoves.Max(army => Game.Current.MovementCoordinator.GetMovementCost(armiesToMove, army, tile));
+            var coordinator = Game.Current.MovementCoordinator;
+            var armiesWithApplicableMoves = coordinator.GetArmiesWithApplicableMoves(armiesToMove, tile);
+            return coordinator.GetMaxMovementCost(armiesToMove, armiesWithApplicableMoves, tile);
         }
 
         internal void AddNeighbor(PathNode neighbor)

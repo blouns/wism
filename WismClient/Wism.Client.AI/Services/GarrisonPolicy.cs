@@ -147,7 +147,7 @@ namespace Wism.Client.AI.Services
             if (this.minimumOwnedCityDefenders <= 0 || city == null || player == null || city.Player != player)
                 return 0;
 
-            var cities = player.GetCities().Count;
+            var cities = player.CityCount;
             // Opening forces may explore and expand freely. A mature but small
             // or recovering realm still uses the lighter established-city target.
             if (player.Turn <= 8) return 0;
@@ -253,12 +253,15 @@ namespace Wism.Client.AI.Services
                 .Select(group => new { Tile = group.Key, EntryCost = group.Min(approach => approach.EntryCost) })
                 .ToList();
 
+            var reachTrees = new List<KeyValuePair<int, DijkstraPathingStrategy.SourceTree>>();
             foreach (var enemy in Game.Current.Players
                 .Where(other => other != player && !other.IsDead)
                 .SelectMany(other => other.GetArmies())
                 .Where(army => !army.IsDead && army.Tile != null))
             {
                 var attacker = new List<Army> { enemy };
+                try
+                {
                 foreach (var approach in approaches)
                 {
                     var movesToApproach = enemy.Moves * turns - approach.EntryCost;
@@ -279,25 +282,66 @@ namespace Wism.Client.AI.Services
                         continue;
                     }
 
-                    if (CanReachApproach(enemy, attacker, approach.Tile, movesToApproach))
+                    if (CanReachApproach(enemy, attacker, approach.Tile, movesToApproach, reachTrees))
                     {
                         return true;
                     }
+                }
+                }
+                finally
+                {
+                    foreach (var entry in reachTrees) entry.Value.Release();
+                    reachTrees.Clear();
                 }
             }
 
             return false;
         }
 
-        private static bool CanReachApproach(Army enemy, List<Army> attacker, Tile approach, int budget)
+        private static readonly DijkstraPathingStrategy ReachTreeRouter = new DijkstraPathingStrategy();
+
+        // One resumable search per (enemy, budget): the admission box depends only on those, so each answer
+        // equals the independent constrained search that the loop would otherwise repeat per approach.
+        private static DijkstraPathingStrategy.SourceTree GetReachTree(IPathingStrategy pathing, Army enemy,
+            List<Army> attacker, int budget, List<KeyValuePair<int, DijkstraPathingStrategy.SourceTree>> trees)
+        {
+            if (trees == null) return null;
+            // AStarPathingStrategy forwards every query unchanged to a stateless Dijkstra router.
+            DijkstraPathingStrategy dijkstra;
+            if (pathing.GetType() == typeof(DijkstraPathingStrategy)) dijkstra = (DijkstraPathingStrategy)pathing;
+            else if (pathing.GetType() == typeof(AStarPathingStrategy)) dijkstra = ReachTreeRouter;
+            else return null;
+
+            foreach (var entry in trees)
+            {
+                if (entry.Key == budget) return entry.Value;
+            }
+
+            var tree = dijkstra.CreateSourceTree(World.Current.Map, attacker, false, CreateApproachAdmission(enemy, budget));
+            if (tree != null) trees.Add(new KeyValuePair<int, DijkstraPathingStrategy.SourceTree>(budget, tree));
+            return tree;
+        }
+
+        private static Predicate<Tile> CreateApproachAdmission(Army enemy, int budget)
+        {
+            return CostNeutralTileAdmission.Wrap(tile => tile == enemy.Tile || (tile.HasRoom(1) &&
+                Math.Abs(tile.X - enemy.Tile.X) <= budget && Math.Abs(tile.Y - enemy.Tile.Y) <= budget));
+        }
+
+        private static bool CanReachApproach(Army enemy, List<Army> attacker, Tile approach, int budget,
+            List<KeyValuePair<int, DijkstraPathingStrategy.SourceTree>> trees = null)
         {
             var pathing = Game.Current.PathingStrategy;
             IList<Tile> route;
-            if (pathing is IConstrainedPathingStrategy constrained)
+            var tree = GetReachTree(pathing, enemy, attacker, budget, trees);
+            if (tree != null && tree.TryFindRoute(approach, out route, out _))
+            {
+                // Answered by the shared search.
+            }
+            else if (pathing is IConstrainedPathingStrategy constrained)
             {
                 constrained.FindShortestRoute(World.Current.Map, attacker, approach, out route, out _, false,
-                    tile => tile == enemy.Tile || (tile.HasRoom(1) &&
-                        Math.Abs(tile.X - enemy.Tile.X) <= budget && Math.Abs(tile.Y - enemy.Tile.Y) <= budget));
+                    CreateApproachAdmission(enemy, budget));
             }
             else
             {
@@ -331,14 +375,29 @@ namespace Wism.Client.AI.Services
                 return 0;
             }
 
-            return Game.Current.Players
-                .Where(other => other != null && other != player && !other.IsDead)
-                .SelectMany(other => other.GetArmies())
-                .Count(army =>
-                    army != null &&
-                    !army.IsDead &&
-                    army.Tile != null &&
-                    GetManhattanDistance(origin, army.Tile) <= OwnedCityThreatRadius);
+            var count = 0;
+            foreach (var other in Game.Current.Players)
+            {
+                if (other == null || other == player || other.IsDead)
+                {
+                    continue;
+                }
+
+                var armies = other.ArmiesView;
+                for (var i = 0; i < armies.Count; i++)
+                {
+                    var army = armies[i];
+                    if (army != null &&
+                        !army.IsDead &&
+                        army.Tile != null &&
+                        GetManhattanDistance(origin, army.Tile) <= OwnedCityThreatRadius)
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
         }
 
         private static int GetManhattanDistance(Tile a, Tile b)

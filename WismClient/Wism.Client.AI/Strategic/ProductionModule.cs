@@ -376,7 +376,7 @@ namespace Wism.Client.AI.Strategic
 
             if (owner != null)
             {
-                if (owner.GetCities().Count == 1)
+                if (owner.CityCount == 1)
                 {
                     value += 12.0;
                 }

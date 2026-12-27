@@ -263,6 +263,8 @@ namespace Wism.Client.AI.Tactical
             return enemies
                 .Select(enemy => enemy.Tile)
                 .Where(tile => tile != null)
+                // Pre-dedupe stacked enemies; the final (distance, X, Y) sort is a total order, so the result is unchanged.
+                .Distinct()
                 // A city defends its entire footprint. Approach and attack its
                 // nearest tile, not the interior tile where a defender stands.
                 .Select(tile => tile.City == null ? tile : tile.City.GetTiles()
