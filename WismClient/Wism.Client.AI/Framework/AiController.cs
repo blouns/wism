@@ -31,6 +31,7 @@ namespace Wism.Client.AI.Framework
         private readonly Dictionary<string, int> commandSignatureCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, int> blockedBidCounts = new Dictionary<string, int>();
         private readonly Dictionary<string, CaptureDeparture> captureDepartures = new Dictionary<string, CaptureDeparture>();
+        private readonly HashSet<int> waitedForAssembly = new HashSet<int>();
         private Game commandSignatureGame;
         private List<AiDecisionTrace> lastDecisionTraces = new List<AiDecisionTrace>();
         private string commandSignatureTurnContext;
@@ -200,7 +201,7 @@ namespace Wism.Client.AI.Framework
             var armyIdsWaitingForSearch = new HashSet<int>();
             var rallies = new List<MoveOnceCommand>();
             var marches = new List<MoveOnceCommand>();
-            var travelers = new List<List<ICommandAction>>();
+            var travelers = new List<(IBid Bid, List<ICommandAction> Orders, int Trace)>();
             Dictionary<int, Tile> waitingForCapture = null;
 
             foreach (var bid in commandBids)
@@ -308,7 +309,7 @@ namespace Wism.Client.AI.Framework
                             !hero.CanFly && !hero.Tile.HasLocation() &&
                             generated.Count == 3 && generated[0] is SelectArmyCommand &&
                             generated[1] == move && generated[2] is DeselectArmyCommand)
-                            travelers.Add(generated);
+                            travelers.Add((bid, generated, traces.Count - 1));
                     }
                     RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
@@ -323,12 +324,32 @@ namespace Wism.Client.AI.Framework
                 }
             }
 
+            // Only one escort can take the spare place. Count and describe the final
+            // order, never a trip that was withdrawn or replaced by support.
             foreach (var travel in travelers)
             {
-                var order = (MoveOnceCommand)travel[1];
-                if (AssaultSupport.TryJoin(order, marches, world)) break;
-                if (AssaultSupport.WaitForRally((Hero)order.Armies[0], rallies, world))
-                    commands.RemoveAll(c => travel.Contains(c));
+                var order = (MoveOnceCommand)travel.Orders[1];
+                var hero = (Hero)order.Armies[0];
+                var signature = CreateCommandBatchSignature(travel.Bid, travel.Orders);
+                var joined = AssaultSupport.TryJoin(order, marches, world);
+                if (!joined && (waitedForAssembly.Contains(hero.Id) ||
+                    !AssaultSupport.WaitForRally(hero, rallies, world))) continue;
+
+                commandSignatureCounts[signature]--;
+                RememberCaptureDeparture(travel.Bid, new List<ICommandAction>());
+                var issue = joined && SuppressRepeatedCommandBatch(travel.Bid, travel.Orders).Count > 0;
+                if (!issue)
+                {
+                    commands.RemoveAll(c => travel.Orders.Contains(c));
+                    waitedForAssembly.Add(hero.Id);
+                }
+
+                var prior = traces[travel.Trace];
+                traces[travel.Trace] = new AiDecisionTrace("Support", prior.ModuleName, prior.Score,
+                    joined ? $"({order.X},{order.Y})" : "Rally", "Coordinate assault", prior.ArmyIds,
+                    issue ? prior.CommandNames : Array.Empty<string>(), issue ? "executed" : "blocked",
+                    issue ? null : joined ? "RepeatedOrder" : "WaitingForAssembly");
+                if (joined) break;
             }
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
@@ -397,8 +418,9 @@ namespace Wism.Client.AI.Framework
                 // A garrison is not an assault force. Count only field armies or
                 // a stronger local recruit already paid for and due next turn.
                 return leader.Player.GetArmies().Any(a => a.Strength > strength && !a.IsDead &&
-                        a.Tile != null && !a.Tile.HasCity() &&
-                        Math.Max(Math.Abs(a.X - move.X), Math.Abs(a.Y - move.Y)) <= a.Moves) ||
+                        a.Tile != null && !a.Tile.HasCity() && !a.IsDefending &&
+                        Math.Max(Math.Abs(a.X - move.X), Math.Abs(a.Y - move.Y)) <= a.Moves &&
+                        CanReachAssembly(a, World.Current.Map[move.X, move.Y])) ||
                     leader.Player.GetCities().Any(source =>
                     {
                         var recruit = source.Barracks.ArmyInTraining;
@@ -408,6 +430,15 @@ namespace Wism.Client.AI.Framework
                     });
             }
             return false;
+        }
+
+        private static bool CanReachAssembly(Army army, Tile front)
+        {
+            if (army.Tile == front) return true;
+            Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map, new List<Army> { army },
+                front, out var path, out _, ignoreClan: false);
+            return path != null && path.Count > 1 && path[0] == army.Tile &&
+                   path[path.Count - 1] == front && path.Skip(1).Sum(army.GetEffectiveMovementCost) <= army.Moves;
         }
 
         private bool WaitForPartner(MoveOnceCommand move, List<ICommandAction> commands)
@@ -864,6 +895,7 @@ namespace Wism.Client.AI.Framework
             commandSignatureCounts.Clear();
             blockedBidCounts.Clear();
             captureDepartures.Clear();
+            waitedForAssembly.Clear();
             commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;
         }
