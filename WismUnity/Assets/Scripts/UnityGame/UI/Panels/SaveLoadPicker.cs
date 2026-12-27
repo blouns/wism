@@ -23,6 +23,7 @@ namespace Assets.Scripts.UI
         private bool isInitialized;
         private string[] filenames;
         private bool isSaving;
+        private Text nameNeeded;
         private readonly int[] baseNameFontSizes = new int[8];
         private readonly UnityEngine.Events.UnityAction<string>[] nameEditedHandlers = new UnityEngine.Events.UnityAction<string>[8];
 
@@ -43,6 +44,7 @@ namespace Assets.Scripts.UI
             this.SelectedIndex = -1;
             this.OkCancelResult = OkCancel.Picking;
             this.isSaving = isSaving;
+            ShowNameNeeded(false);
 
             if (this.isSaving)
             {
@@ -73,12 +75,47 @@ namespace Assets.Scripts.UI
                 this.SelectedIndex = -1;
                 this.okButton.interactable = false;
                 this.okButton.GetComponentInChildren<Text>().text = this.isSaving ? "Save" : "Load";
+                ShowNameNeeded(false);
                 return;
             }
 
             this.SelectedIndex = index;
             this.okButton.GetComponentInChildren<Text>().text = (this.isSaving ? "Save " : "Load ") + (index + 1);
-            this.okButton.interactable = true;
+            bool missing = IsNameMissing();
+            this.okButton.interactable = !missing;
+            ShowNameNeeded(missing);
+        }
+
+        private bool IsNameMissing() => this.isSaving && string.IsNullOrWhiteSpace(GetCurrentSaveName());
+
+        private void ShowNameNeeded(bool show)
+        {
+            if (this.nameNeeded == null)
+            {
+                if (!show) return;
+                // Use the gap between the two existing buttons without intercepting clicks.
+                var ok = (RectTransform)this.okButton.transform;
+                var cancel = (RectTransform)this.cancelButton.transform;
+                var style = this.okButton.GetComponentInChildren<Text>(true);
+                var label = new GameObject("SaveNameNeeded", typeof(RectTransform)).AddComponent<Text>();
+                label.gameObject.layer = this.gameObject.layer;
+                var rect = label.rectTransform;
+                rect.SetParent(this.transform, false);
+                rect.anchorMin = ok.anchorMin;
+                rect.anchorMax = ok.anchorMax;
+                float left = ok.anchoredPosition.x + ok.rect.xMax;
+                float right = cancel.anchoredPosition.x + cancel.rect.xMin;
+                rect.anchoredPosition = new Vector2((left + right) / 2f, ok.anchoredPosition.y + ok.rect.center.y);
+                rect.sizeDelta = new Vector2(right - left - 16f, ok.rect.height);
+                label.font = style.font;
+                label.fontSize = 24;
+                label.color = style.color;
+                label.alignment = TextAnchor.MiddleCenter;
+                label.raycastTarget = false;
+                this.nameNeeded = label;
+            }
+            this.nameNeeded.gameObject.SetActive(show);
+            if (show) this.nameNeeded.text = "Type a name for slot " + (this.SelectedIndex + 1) + ".";
         }
 
         public string GetCurrentFilename()
@@ -110,6 +147,12 @@ namespace Assets.Scripts.UI
             {
                 // Nothing to select
                 Cancel();
+                return;
+            }
+
+            if (IsNameMissing())
+            {
+                SetCurrentItem(this.SelectedIndex);
                 return;
             }
 

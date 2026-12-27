@@ -3,14 +3,74 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using Assets.Scripts.Managers;
+using Assets.Scripts.UI;
 using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
 public sealed partial class ArmyUiInputTests
 {
+    [UnityTest]
+    public IEnumerator SupportedSavePicker_BlankNamesStayEditableAndNeverConfirm()
+    {
+        var picker = unity.SaveLoadPicker;
+        using (var saves = new SaveDirectoryScope("blank-save-name"))
+        {
+            var file = Path.Combine(saves.Directory, "WISM8.SAV");
+            File.WriteAllText(file, JsonConvert.SerializeObject(new { DisplayName = " " }));
+            var original = File.ReadAllBytes(file);
+            try
+            {
+                picker.Initialize(unity, true);
+                yield return null;
+                picker.SetCurrentItem(7);
+                var field = picker.transform.Find("Filename8").GetComponent<InputField>();
+                var confirm = picker.GetComponentsInChildren<Button>().Single(b =>
+                    b.GetComponentInChildren<Text>()?.text == "Save 8");
+                Assert.That(confirm.interactable, Is.False, "Existing blank name");
+                foreach (var blank in new[] { "", "   ", "\u00a0" })
+                {
+                    field.text = "Edited";
+                    Assert.That(confirm.interactable, Is.True);
+                    field.text = blank;
+                    Assert.That(confirm.interactable, Is.False);
+                    ExecuteEvents.Execute(confirm.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+                    picker.Ok();
+                    yield return null;
+                    Assert.That(picker.IsInitialized(), Is.True);
+                    Assert.That(picker.OkCancelResult, Is.EqualTo(OkCancel.Picking));
+                    Assert.That(picker.SelectedIndex, Is.EqualTo(7));
+                    Assert.That(File.ReadAllBytes(file), Is.EqualTo(original));
+                }
+                var hint = picker.transform.Find("SaveNameNeeded").GetComponent<Text>();
+                Assert.That(hint.text, Is.EqualTo("Type a name for slot 8."));
+                Assert.That(hint.raycastTarget, Is.False);
+                Assert.That(hint.preferredWidth, Is.LessThanOrEqualTo(hint.rectTransform.rect.width));
+                Assert.That(hint.preferredHeight, Is.LessThanOrEqualTo(hint.rectTransform.rect.height));
+                picker.SetCurrentItem(1);
+                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Assert.That(confirm.interactable, Is.True);
+                field.text = " Corrected ";
+                Assert.That(picker.SelectedIndex, Is.EqualTo(7));
+                Assert.That(picker.GetCurrentSaveName(), Is.EqualTo(" Corrected "));
+                Assert.That(confirm.interactable, Is.True);
+                picker.Cancel();
+                picker.Initialize(unity, false);
+                yield return null;
+                picker.SetCurrentItem(7);
+                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Assert.That(confirm.interactable, Is.True, "Load must allow a legacy blank name.");
+                picker.Ok();
+                Assert.That(picker.OkCancelResult, Is.EqualTo(OkCancel.Ok));
+                Assert.That(File.ReadAllBytes(file), Is.EqualTo(original));
+            }
+            finally { picker.Cancel(); }
+        }
+    }
+
     [UnityTest]
     public IEnumerator SupportedSavePicker_LongNameSlot8AndRepeatedOpenPreserveSelection()
     {
