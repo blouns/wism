@@ -15,6 +15,43 @@ using Wism.Client.Core;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator WindowsDisplay_CancelDiscardsDraftWithoutIssuingOrders()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        var before = TerminalState();
+        var command = unity.LastCommandId;
+        yield return Click(MenuPoint("OpenGameMenu"));
+        if (Application.platform != RuntimePlatform.WindowsPlayer &&
+            Application.platform != RuntimePlatform.WindowsEditor)
+        {
+            Assert.That(unity.GameMenu.GetComponentsInChildren<Button>(true)
+                .Any(button => button.name == "ApplyDisplay"), Is.False);
+            unity.GameMenu.Cancel();
+            yield break;
+        }
+
+        var mode = MenuButton("DisplayMode");
+        var size = MenuButton("DisplayResolution");
+        var apply = MenuButton("ApplyDisplay");
+        Assert.That(apply.interactable, Is.True);
+        Assert.That(MenuPoint("PlayerControl").y, Is.GreaterThan(MenuPoint(mode.name).y));
+        Assert.That(MenuPoint(mode.name).y, Is.GreaterThan(MenuPoint(size.name).y));
+        Assert.That(MenuPoint(size.name).y, Is.GreaterThan(MenuPoint(apply.name).y));
+        Assert.That(MenuPoint(apply.name).y, Is.Positive);
+        var label = mode.GetComponentInChildren<Text>();
+        var original = label.text;
+        yield return Click(MenuPoint(mode.name));
+        Assert.That(label.text, Is.Not.EqualTo(original));
+        yield return PressJourneyKey(Key.Escape);
+        Assert.That(unity.GameMenu.IsOpen, Is.False);
+        yield return Click(MenuPoint("OpenGameMenu"));
+        Assert.That(label.text, Is.EqualTo(original));
+        unity.GameMenu.Cancel();
+        Assert.That(TerminalState(), Is.EqualTo(before));
+        Assert.That(unity.LastCommandId, Is.EqualTo(command));
+    }
+
+    [UnityTest]
     public IEnumerator PlayerControls_MenuCancelAndApplyDoNotChangeCurrentOwner()
     {
         yield return new WaitForLastCommand(manager.ControllerProvider);

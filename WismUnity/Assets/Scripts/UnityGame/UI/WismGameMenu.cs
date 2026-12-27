@@ -46,6 +46,7 @@ namespace Assets.Scripts.UI
         private Toggle soundToggle;
         private GameObject aboutPanel;
         private Button controlButton;
+        private Action refreshDisplay;
         public PlayerControlView PlayerControls { get; private set; }
         public StrategicReportView Reports { get; private set; }
         private Button saveButton;
@@ -103,7 +104,10 @@ namespace Assets.Scripts.UI
             shield.AddComponent<Button>().onClick.AddListener(Cancel);
 
             menu = Panel(shield.transform, "GameMenu", Stone);
-            Place((RectTransform)menu.transform, new Vector2(0, 1), new Vector2(8, -56), new Vector2(304, 396));
+            bool windows = Application.platform == RuntimePlatform.WindowsPlayer ||
+                           Application.platform == RuntimePlatform.WindowsEditor;
+            Place((RectTransform)menu.transform, new Vector2(0, 1), new Vector2(8, -56),
+                new Vector2(304, windows ? 540 : 396));
             observeToggle = Preference("ObserveMovement", "Observe AI Moves", "game.observe", 8,
                 value => manager.ObserveAiMovement = value);
             combatToggle = Preference("ShowAiCombat", "Show AI Combat", "game.show-ai-combat", 56,
@@ -120,6 +124,16 @@ namespace Assets.Scripts.UI
             PlaceRow(aboutButton, 296);
             controlButton = Button(menu.transform, "PlayerControl", "Player Control", "game.control", OpenPlayerControls);
             PlaceRow(controlButton, 344);
+            if (windows)
+            {
+                var mode = Button(menu.transform, "DisplayMode", "Display Mode", "game.display.mode");
+                var size = Button(menu.transform, "DisplayResolution", "Resolution", "game.display.resolution");
+                var apply = Button(menu.transform, "ApplyDisplay", "Apply Display", "game.display.apply");
+                PlaceRow(mode, 392);
+                PlaceRow(size, 440);
+                PlaceRow(apply, 488);
+                refreshDisplay = WindowsDisplaySettings.Connect(mode, size, apply);
+            }
             viewMenu = Panel(shield.transform, "ViewMenu", Stone);
             Place((RectTransform)viewMenu.transform, new Vector2(0, 1), new Vector2(252, -56), new Vector2(240, 348));
             capitalButton = Button(viewMenu.transform, "Capital", "Capital", "view.capital", NavigateToCapital);
@@ -240,6 +254,7 @@ namespace Assets.Scripts.UI
             observeToggle.SetIsOnWithoutNotify(manager.ObserveAiMovement);
             combatToggle.SetIsOnWithoutNotify(manager.ShowAiCombat);
             soundToggle.SetIsOnWithoutNotify(manager.SoundEnabled);
+            refreshDisplay?.Invoke();
             aboutPanel.SetActive(false);
             PlayerControls.gameObject.SetActive(false);
             controlButton.interactable = Wism.Client.Core.Game.Current.GameState != Wism.Client.Core.GameState.GameOver;
@@ -697,7 +712,7 @@ namespace Assets.Scripts.UI
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(target);
         }
 
-        private Button Button(Transform parent, string name, string label, string action, UnityEngine.Events.UnityAction click)
+        private Button Button(Transform parent, string name, string label, string action, UnityEngine.Events.UnityAction click = null)
         {
             var button = WismUiFactory.CreateButton(parent, name, label, action, action, overlapPriority: 100);
             button.image.color = new Color32(151, 151, 151, 255);
@@ -712,7 +727,7 @@ namespace Assets.Scripts.UI
             text.font = font;
             text.fontSize = 22;
             Bevel((RectTransform)button.transform);
-            button.onClick.AddListener(click);
+            if (click != null) button.onClick.AddListener(click);
             return button;
         }
 
