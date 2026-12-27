@@ -90,6 +90,20 @@ namespace Wism.Client.AI.Services
                 .Distinct()
                 .Where(army => army.Player == player)
                 .ToList();
+            // Losing a capital moves the capital flag. Its original clan still
+            // needs to cover the home city after a recapture.
+            if (friendlyCityArmies.Count <= 2 && IsHomeCity(city, player) &&
+                friendlyCityArmies.Any(a => a is Hero) &&
+                (friendlyCityArmies.Count == 1 || !this.CanEnemyReachCity(city, player, 1)) &&
+                this.CanEnemyReachCity(city, player, 2))
+            {
+                // Evaluate all residents, not just this bidding stack. The hero
+                // can release a faster expedition, then yield to slower relief.
+                var guard = friendlyCityArmies.OrderBy(a => a.Moves)
+                    .ThenBy(a => a is Hero).ThenBy(a => a.Id).First();
+                return stack.Where(a => a != guard && !routineReserves.Contains(a)).ToList();
+            }
+
             // A fast enemy can threaten a city from beyond the local radius.
             // A sole defender needs one reaction turn before an approaching enemy
             // arrives. Spare defenders retain the existing one-turn horizon.
@@ -142,6 +156,11 @@ namespace Wism.Client.AI.Services
                 .ToList();
         }
 
+        internal static bool IsHomeCity(City city, Player player)
+        {
+            return city == player.Capitol || city.Info.ClanName == player.Clan.ShortName;
+        }
+
         internal int GetRoutineDefenderTarget(City city, Player player)
         {
             if (this.minimumOwnedCityDefenders <= 0 || city == null || player == null || city.Player != player)
@@ -190,19 +209,40 @@ namespace Wism.Client.AI.Services
                 .ThenByDescending(entry => entry.City.Income)
                 .ThenBy(entry => entry.City.ShortName, StringComparer.Ordinal)
                 .ToList();
+            // An arriving expedition should not pull an existing sentry off
+            // another post when the ordinary garrison budget is already full.
+            // Count the traveler's remaining watch only until movement refreshes.
+            Army consolidating = null;
+            if (budget > 0 && cities.Count > budget)
+            {
+                var outpost = cities.FirstOrDefault(entry => entry.Armies.Count == 1 &&
+                    entry.Armies[0].MovesRemaining < entry.Armies[0].Moves &&
+                    entry.City.Barracks?.ArmyInTraining == null && !IsHomeCity(entry.City, player));
+                consolidating = outpost?.Armies[0];
+            }
             var reserved = new HashSet<Army>();
             // Fill light coverage before adding a second defender anywhere.
             for (var rank = 0; rank < 2 && reserved.Count < budget; rank++)
             {
                 foreach (var entry in cities)
                 {
-                    if (rank < entry.Target && rank < entry.Armies.Count)
+                    if (rank < entry.Target && rank < entry.Armies.Count && entry.Armies[rank] != consolidating)
                         reserved.Add(entry.Armies[rank]);
                     if (reserved.Count >= budget) break;
                 }
             }
+            if (consolidating != null) reserved.Add(consolidating);
             if (this.decisionRoutineReserves != null) this.decisionRoutineReserves[player] = reserved;
             return reserved;
+        }
+
+        internal bool HasRoomForExpedition(Player player)
+        {
+            // Do not borrow another guard when an arrival is already covering
+            // an extra post outside the normal half-army allowance.
+            var ordinary = player.GetArmies().Count(a => !a.IsDead && !(a is Hero) &&
+                !a.IsSpecial() && (a.CanWalk || a.CanFly));
+            return GetRoutineReserves(player).Count <= ordinary / 2;
         }
 
         private static int GetProductionReserve(City city)

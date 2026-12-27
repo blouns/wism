@@ -137,6 +137,98 @@ public class CityGarrisonLifecycleTests
         Assert.That(f.Player.Gold, Is.EqualTo(gold));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ReturningHeroCoversThreatenedHomeButNotOrdinaryConquest(bool originalHome)
+    {
+        var f = CreateProductionFixture();
+        f.City.Info.ClanName = originalHome ? f.Player.Clan.ShortName : "Neutral";
+        var hero = f.Player.HireHero(f.City.Tile);
+        var policy = new GarrisonPolicy();
+        var group = new List<Army> { hero };
+        Assert.That(f.City, Is.Not.SameAs(f.Player.Capitol));
+        Assert.That(policy.GetMobileArmies(group), Does.Contain(hero));
+        AddApproachingForce(f, policy);
+        Assert.That(policy.GetMobileArmies(group).Contains(hero), Is.EqualTo(!originalHome));
+    }
+
+    [Test]
+    public void CapitalReleasesFastExpeditionAndThenHandsWatchToInfantry()
+    {
+        var f = CreateProductionFixture();
+        f.Player.Capitol = f.City;
+        typeof(Player).GetProperty(nameof(Player.Turn)).SetValue(f.Player, 5);
+        var hero = f.Player.HireHero(f.City.Tile);
+        var cavalry = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("Cavalry"),
+            f.City.GetTiles().First(t => t != hero.Tile));
+        typeof(Army).GetProperty(nameof(Army.Moves)).SetValue(cavalry, 20);
+        var policy = new GarrisonPolicy();
+        AddApproachingForce(f, policy);
+        Assert.That(policy.GetMobileArmies(new List<Army> { cavalry }), Does.Contain(cavalry));
+        Assert.That(policy.GetMobileArmies(new List<Army> { hero }), Is.Empty);
+        var module = new Wism.Client.AI.Strategic.ProductionModule(f.Controllers.CityController,
+            TestUtilities.CreateLogFactory().CreateLogger());
+        var order = module.GenerateCommands(World.Current).OfType<Wism.Client.Commands.Cities.StartProductionCommand>()
+            .Single(c => c.ProductionCity == f.City);
+        Assert.That(order.DestinationCity, Is.Null);
+        Assert.That(order.ArmyInfo.ShortName, Is.EqualTo("LightInfantry"));
+        cavalry.Tile.RemoveArmies(new List<Army> { cavalry });
+        World.Current.Map[55, 3].AddArmy(cavalry);
+        var relief = f.Player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), f.City.Tile);
+        Assert.That(policy.GetMobileArmies(new List<Army> { hero }), Does.Contain(hero));
+        Assert.That(policy.GetMobileArmies(new List<Army> { relief }), Is.Empty);
+    }
+
+    [TestCase("safe")]
+    [TestCase("home")]
+    [TestCase("incoming")]
+    [TestCase("paid")]
+    [TestCase("fresh")]
+    [TestCase("distant")]
+    public void OutpostDepartureRequiresNearbyNeutralAndLocalRelief(string scenario)
+    {
+        var f = CreateFixture(10, 4, production: true);
+        foreach (var unit in f.Residents.Where(unit => unit != f.Fast))
+        {
+            unit.Tile.RemoveArmies(new List<Army> { unit });
+            World.Current.Map[55, 3].AddArmy(unit);
+        }
+        f.Fast.MovesRemaining = scenario == "fresh" ? f.Fast.Moves : scenario == "distant" ? 1 : 7;
+        var policy = new GarrisonPolicy();
+        if (scenario == "home") f.Player.Capitol = f.City;
+        if (scenario == "incoming") AddApproachingForce(f, policy);
+        if (scenario == "paid")
+            Assert.That(f.City.Barracks.StartProduction(ArmyInfo.GetArmyInfo("Cavalry"), f.Player.Capitol), Is.True);
+        var capture = new CaptureModule(f.Controllers.ArmyController, f.Controllers.CityController, policy,
+            TestUtilities.CreateLogFactory().CreateLogger());
+        Assert.That(policy.GetMobileArmies(new List<Army> { f.Fast }), Is.Empty);
+        var bids = capture.GenerateBids(World.Current).Where(b => b.Armies.Contains(f.Fast)).ToList();
+        if (scenario != "safe")
+        {
+            Assert.That(bids, Is.Empty);
+            return;
+        }
+
+        var order = capture.GenerateCommands(bids.Single().Armies, World.Current).Single()
+            as Wism.Client.Commands.Cities.StartProductionCommand;
+        Assert.That(order, Is.Not.Null);
+        Assert.That(order.ProductionCity, Is.SameAs(f.City));
+        Assert.That(order.DestinationCity, Is.Null);
+        Assert.That(order.ArmyInfo.ShortName, Is.EqualTo("LightInfantry"));
+        Assert.That(order.Execute(), Is.EqualTo(ActionState.Succeeded));
+        var next = capture.GenerateBids(World.Current).Single(b => b.Armies.Contains(f.Fast));
+        Assert.That(capture.GenerateCommands(next.Armies, World.Current).Any(c => c.GetType().Name.Contains("Move")), Is.True);
+    }
+
+
+    private static void AddApproachingForce(Fixture f, GarrisonPolicy policy)
+    {
+        var enemy = f.Enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[19, 3]);
+        typeof(Army).GetProperty(nameof(Army.Moves)).SetValue(enemy, 10);
+        Assert.That(policy.CanEnemyReachCity(f.City, f.Player, 1), Is.False);
+        Assert.That(policy.CanEnemyReachCity(f.City, f.Player, 2), Is.True);
+    }
+
     private static Fixture CreateProductionFixture()
     {
         var f = CreateFixture(12, 4, production: true);

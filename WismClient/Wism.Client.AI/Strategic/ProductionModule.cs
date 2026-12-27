@@ -106,8 +106,9 @@ namespace Wism.Client.AI.Strategic
                     continue;
                 }
                 var pressureTarget = SelectPressureTarget(city, pressureTargets);
-                var destination = ChooseDestination(city, ownedCities, pressureTargets, pressureTarget);
-                var production = ChooseRoutineGarrisonProduction(city, player) ??
+                var relief = ChooseWatchRelief(city, player);
+                var destination = relief == null ? ChooseDestination(city, ownedCities, pressureTargets, pressureTarget) : null;
+                var production = relief ?? ChooseRoutineGarrisonProduction(city, player) ??
                     ChooseProduction(city, pressureTarget, destination);
                 if (production == null)
                 {
@@ -162,7 +163,7 @@ namespace Wism.Client.AI.Strategic
             return this.garrisonPolicy.CanEnemyReachCity(city, player, 2) ? quickest : null;
         }
 
-        private static bool IsLandDefender(ArmyInfo info)
+        internal static bool IsLandDefender(ArmyInfo info)
         {
             return info != null && (info.CanWalk || info.CanFly);
         }
@@ -173,6 +174,32 @@ namespace Wism.Client.AI.Strategic
             return target > 0 && city.GetTiles().SelectMany(tile => tile.GetAllArmies())
                 .Distinct().Count(army => !army.IsDead && army.Player == player &&
                     !(army is Hero) && !army.IsSpecial() && (army.CanWalk || army.CanFly)) < target;
+        }
+
+        private ProductionInfo ChooseWatchRelief(City city, Player player)
+        {
+            // Do not displace a first opening order or an active project.
+            if (player.Turn <= 1 || !GarrisonPolicy.IsHomeCity(city, player)) return null;
+            var residents = city.GetTiles().SelectMany(tile => tile.GetAllArmies())
+                .Where(a => !a.IsDead && a.Player == player).Distinct().ToList();
+            var hero = residents.OfType<Hero>().FirstOrDefault();
+            if (hero == null || residents.Count > 2 ||
+                (residents.Count == 2 && !residents.Any(a => !(a is Hero) && a.Moves > hero.Moves)) ||
+                !this.garrisonPolicy.CanEnemyReachCity(city, player, 2)) return null;
+            return QuickLocalGuard(city);
+        }
+
+        internal static ProductionInfo QuickLocalGuard(City city)
+        {
+            return city.Barracks.GetProductionKinds()
+                .Where(info => info.TurnsToProduce == 1 && info.Strength > 0)
+                .Where(info =>
+                {
+                    var kind = ModFactory.FindArmyInfo(info.ArmyInfoName);
+                    return IsLandDefender(kind) && !kind.IsSpecial && city.Barracks.CanStartProduction(kind);
+                })
+                .OrderByDescending(info => info.Strength).ThenBy(info => info.Upkeep)
+                .ThenBy(info => info.ArmyInfoName).FirstOrDefault();
         }
 
         private ProductionInfo ChooseRoutineGarrisonProduction(City city, Player player)

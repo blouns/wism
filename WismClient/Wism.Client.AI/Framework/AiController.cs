@@ -8,6 +8,7 @@ using Wism.Client.AI.Strategic;
 using Wism.Client.AI.Tactical;
 using Wism.Client.Commands;
 using Wism.Client.Commands.Armies;
+using Wism.Client.Commands.Cities;
 using Wism.Client.Common;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
@@ -108,11 +109,42 @@ namespace Wism.Client.AI.Framework
             }
         }
 
+        // Resolve a potentially decisive assault before issuing unrelated
+        // orders. The next decision checks actual ownership even if we lost.
+        private static bool CouldTakeLastEnemyCity(AttackOnceCommand attack)
+        {
+            if (Game.Current.IgnoreGameOver) return false;
+            var target = World.Current.Map[attack.X, attack.Y].City;
+            if (target == null) return false;
+            var player = Game.Current.GetCurrentPlayer();
+            var remaining = Game.Current.Players.Where(p => p != player && !p.IsDead)
+                .SelectMany(p => p.GetCities()).Take(2).ToList();
+            return remaining.Count == 1 && remaining[0] == target;
+        }
+
+        private static bool AllRivalsAwaitElimination(Game game)
+        {
+            if (game.IgnoreGameOver || (game.GameState != GameState.Ready &&
+                game.GameState != GameState.SelectedArmy))
+                return false;
+            var current = game.GetCurrentPlayer();
+            var pending = false;
+            foreach (var rival in game.Players)
+            {
+                if (rival == current || rival.IsDead) continue;
+                if (rival.GetCities().Count > 0) return false;
+                pending = true;
+            }
+            return pending && current != null && current.GetCities().Count > 0;
+        }
+
         private List<ICommandAction> PlanCommands(World world)
         {
             var commands = new List<ICommandAction>();
             var traces = new List<AiDecisionTrace>();
-            if (Game.Current.GameState == GameState.GameOver)
+            // Let the provider queue its normal EndTurn. Only the engine can
+            // eliminate the remaining cityless players and resolve victory.
+            if (Game.Current.GameState == GameState.GameOver || AllRivalsAwaitElimination(Game.Current))
             {
                 this.lastDecisionTraces = traces;
                 return commands;
@@ -225,6 +257,14 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                // Reconsider travel each decision. Never delay an actual attack or relief order.
+                if ((bid.Module is CaptureModule || bid.Module is ExterminationModule || bid.Module is RallyModule) &&
+                    !generated.Any(c => c is AttackOnceCommand || c is CaptureCityCommand) &&
+                    generated.OfType<MoveOnceCommand>().Any(m => WaitForPartner(m, commands) ||
+                        ((bid.Module is CaptureModule || bid.Module is RallyModule) &&
+                         LeavesSiegeForCoveredObjective(m, bid.Module is RallyModule)) ||
+                        (!(bid.Module is RallyModule) && IsDistantUnderstrengthAssault(m))))
+                    continue;
                 var generatedBeforeSuppression = generated.Count;
                 generated = SuppressRepeatedCommandBatch(bid, generated);
                 LogBidCommands(bid, generated);
@@ -262,12 +302,110 @@ namespace Wism.Client.AI.Framework
                                 departingArmyIds.Add(army.Id);
                     foreach (var receiver in rallyReceivers)
                         reservedArmyIds.Add(receiver.Id);
+                    if (generated.OfType<AttackOnceCommand>().Any(CouldTakeLastEnemyCity)) break;
                 }
             }
 
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
             return commands;
+        }
+
+        // Re-evaluate from the board on every batch. The nearby siege can use a
+        // lone reinforcement even when another expedition wins the capture bid.
+        private static bool LeavesSiegeForCoveredObjective(MoveOnceCommand move, bool rally)
+        {
+            if (move.Armies.Count != 1) return false;
+            var unit = move.Armies[0];
+            if (unit is Hero || unit.Player.Turn <= 8) return false;
+
+            var destination = World.Current.Map[move.X, move.Y];
+            var distant = Math.Max(Math.Abs(move.X - unit.X), Math.Abs(move.Y - unit.Y)) > unit.Moves;
+            if (!distant && !rally || unit.Tile.IsNeighbor(destination)) return false;
+            var atHome = unit.Tile.City?.Player == unit.Player;
+
+            foreach (var rival in Game.Current.Players)
+            {
+                if (rival == unit.Player || rival.IsDead) continue;
+                foreach (var city in rival.GetCities())
+                {
+                    var atFront = city.GetTiles().Any(t => t.IsNeighbor(unit.Tile));
+                    if (!atFront && (!atHome ||
+                        Math.Max(Math.Abs(city.X - unit.X), Math.Abs(city.Y - unit.Y)) > unit.Moves)) continue;
+
+                    // Don't feed units into overwhelming defenses. Only hold
+                    // position against a garrison a pair of peers could match.
+                    var defense = city.MusterArmies().Sum(a => a.Strength);
+                    if (defense <= 0 || defense > 2 * unit.Strength) continue;
+                    if (rally && atFront && (distant || destination.City?.Player == unit.Player)) return true;
+
+                    // A rally fallback can pull the same unit away as a neutral
+                    // capture bid. Leave that expedition to the stronger nearby hero.
+                    if (rally && Math.Max(Math.Abs(city.X - move.X), Math.Abs(city.Y - move.Y)) <= unit.Moves)
+                        continue;
+                    if (!unit.Player.GetArmies().Any(a => a is Hero && !a.IsDead && a.Tile != null &&
+                        a.Strength > unit.Strength &&
+                        Math.Max(Math.Abs(a.X - move.X), Math.Abs(a.Y - move.Y)) <= a.Moves / 2)) continue;
+                    if (rally || World.Current.GetCities().Any(c =>
+                        (c.Clan == null || c.Clan.ShortName == "Neutral") &&
+                        c.GetTiles().Any(t => t.IsNeighbor(destination)))) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsDistantUnderstrengthAssault(MoveOnceCommand move)
+        {
+            var group = move.Armies;
+            if (group.Count == 0 || group.Count >= Army.MaxArmies / 2 || group.Any(a => a is Hero))
+                return false;
+            var leader = group[0];
+            if (leader.Player.Turn <= 8 ||
+                Math.Max(Math.Abs(move.X - leader.X), Math.Abs(move.Y - leader.Y)) <= leader.Moves)
+                return false;
+            foreach (var rival in Game.Current.Players)
+            {
+                if (rival == leader.Player || rival.IsDead) continue;
+                var cities = rival.GetCities();
+                if (cities.Count != 1 || !cities[0].GetTiles().Any(t => t.IsNeighbor(World.Current.Map[move.X, move.Y]))) continue;
+                var strength = group.Sum(a => a.Strength);
+                if (strength >= cities[0].MusterArmies().Sum(a => a.Strength)) return false;
+                // A garrison is not an assault force. Count only field armies or
+                // a stronger local recruit already paid for and due next turn.
+                return leader.Player.GetArmies().Any(a => a.Strength > strength && !a.IsDead &&
+                        a.Tile != null && !a.Tile.HasCity() &&
+                        Math.Max(Math.Abs(a.X - move.X), Math.Abs(a.Y - move.Y)) <= a.Moves) ||
+                    leader.Player.GetCities().Any(source =>
+                    {
+                        var recruit = source.Barracks.ArmyInTraining;
+                        return recruit != null && recruit.Strength > strength && recruit.TurnsToProduce == 1 &&
+                            (recruit.DestinationCity == null || recruit.DestinationCity == source) &&
+                            Math.Max(Math.Abs(source.X - move.X), Math.Abs(source.Y - move.Y)) <= recruit.Moves;
+                    });
+            }
+            return false;
+        }
+
+        private bool WaitForPartner(MoveOnceCommand move, List<ICommandAction> commands)
+        {
+            if (move.Armies.Count != 1 || garrisonPolicy == null) return false;
+            var unit = move.Armies[0];
+            var city = unit.Tile?.City;
+            if (city == null || city.Player != unit.Player || unit is Hero || unit.Player.Turn <= 8 ||
+                unit.MovesRemaining != unit.Moves || unit.Tile.IsNeighbor(World.Current.Map[move.X, move.Y]))
+                return false;
+            var stack = unit.Tile.GetAllArmies().ToList();
+            if (stack.Count < 2 || garrisonPolicy.GetMobileArmies(stack).Count != 1) return false;
+            var project = city.Barracks.ArmyInTraining;
+            var due = project != null
+                ? project.TurnsToProduce == 1 && (project.DestinationCity == null || project.DestinationCity == city)
+                : commands.OfType<StartProductionCommand>().Any(c => c.ProductionCity == city &&
+                    (c.DestinationCity == null || c.DestinationCity == city) &&
+                    city.Barracks.GetProductionKinds().Any(p => p.ArmyInfoName == c.ArmyInfo.ShortName && p.TurnsToProduce == 1));
+            return due && Game.Current.Players.Any(rival => rival != unit.Player && !rival.IsDead &&
+                rival.GetCities().Count == 1 && rival.GetCities().Any(target =>
+                    Math.Max(Math.Abs(target.X - unit.X), Math.Abs(target.Y - unit.Y)) <= unit.Moves &&
+                    target.MusterArmies().Count > 0));
         }
 
         private List<Army> GetImmediateRallyReceivers(IBid bid, List<ICommandAction> commands, World world)

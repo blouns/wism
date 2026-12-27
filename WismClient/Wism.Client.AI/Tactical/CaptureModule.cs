@@ -8,6 +8,8 @@ using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
 using System.Linq;
+using Wism.Client.AI.Strategic;
+using Wism.Client.Modules;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
 using Wism.Client.Common;
@@ -116,12 +118,18 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         foreach (var group in stacks)
         {
             var stack = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(group.ToList()));
-            if (stack.Count == 0)
-                continue;
+            var continuing = stack.Count == 0;
+            if (continuing)
+            {
+                if (group.Count() != 1 || !CanContinueExpansion(group.First())) continue;
+                stack.Add(group.First());
+            }
 
             var leader = stack[0];
 
-            var targetCity = FindBestCapturableCity(stack, CandidateCitiesForStack(leader.Tile, cities));
+            var candidates = CandidateCitiesForStack(leader.Tile, cities);
+            if (continuing) candidates = candidates.Where(city => IsNearbyNeutral(leader, city)).ToList();
+            var targetCity = FindBestCapturableCity(stack, candidates);
             if (targetCity == null)
             {
                 if (shouldLog)
@@ -162,6 +170,34 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         return bids;
     }
 
+    // A fast expedition that just reached an idle outpost can continue
+    // toward a nearby neutral before its movement refreshes. Routine guards
+    // resume on the next turn. Do not lend this exception to other missions.
+    private bool CanContinueExpansion(Army army)
+    {
+        if (army == null || army.IsDead || army.Player == null || cityController == null) return false;
+        var city = army.Tile?.City;
+        var player = army.Player;
+        return city != null && city.Player == player && !GarrisonPolicy.IsHomeCity(city, player)
+            && !(army is Hero) && !army.IsSpecial() && army.MovesRemaining > 0
+            && army.MovesRemaining < army.Moves && city.Barracks != null
+            && this.garrisonPolicy.HasRoomForExpedition(player)
+            && (city.Barracks.ArmyInTraining == null
+                ? ProductionModule.QuickLocalGuard(city) != null
+                : city.Barracks.ArmyInTraining.TurnsToProduce == 1 &&
+                  city.Barracks.ArmyInTraining.DestinationCity == null &&
+                  ProductionModule.IsLandDefender(city.Barracks.ArmyInTraining.ArmyInfo) &&
+                  !city.Barracks.ArmyInTraining.ArmyInfo.IsSpecial)
+            && !this.garrisonPolicy.CanEnemyReachCity(city, player, 2);
+    }
+
+    private static bool IsNearbyNeutral(Army army, City target)
+    {
+        return target != null && (target.Clan == null ||
+            string.Equals(target.Clan.ShortName, "Neutral", StringComparison.OrdinalIgnoreCase))
+            && target.GetTiles().Any(tile => Math.Max(Math.Abs(tile.X - army.X), Math.Abs(tile.Y - army.Y)) <= army.MovesRemaining);
+    }
+
     public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world)
     {
         LastBlockingReason = null;
@@ -173,7 +209,21 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return commands;
         }
 
-        armies = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(armies));
+        var mobile = GetUsableSameTileArmies(this.garrisonPolicy.GetMobileArmies(armies));
+        if (mobile.Count == 0 && armies.Count == 1 && CanContinueExpansion(armies[0]) &&
+            IsNearbyNeutral(armies[0], FindRememberedBidTarget(armies, world)))
+        {
+            var outpost = armies[0].Tile.City;
+            if (outpost.Barracks.ArmyInTraining == null)
+            {
+                var guard = ProductionModule.QuickLocalGuard(outpost);
+                commands.Add(new StartProductionCommand(cityController, outpost,
+                    ModFactory.FindArmyInfo(guard.ArmyInfoName)));
+                return commands;
+            }
+            mobile = GetUsableSameTileArmies(armies);
+        }
+        armies = mobile;
         if (armies.Count == 0)
         {
             LastBlockingReason = BlockedReasonCategories.NoSelectedAssets;
