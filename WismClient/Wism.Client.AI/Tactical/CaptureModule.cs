@@ -142,6 +142,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
             var captureArmies = SelectDirectCaptureArmies(stack, targetCity);
             var bidArmies = captureArmies.Count > 0 ? captureArmies : SelectCityPressureArmies(stack);
+            if (captureArmies.Count == 0 && bidArmies.Count >= 3 && stack.Count > bidArmies.Count &&
+                player.Turn > 8 && !leader.Tile.HasCity() && targetCity.GetTiles().Any(t => t.IsNeighbor(leader.Tile)) &&
+                targetCity.MusterArmies().Count >= 3)
+            {
+                var escort = stack.OfType<Hero>().FirstOrDefault(hero => hero.MovesRemaining < hero.Moves &&
+                    hero.MovesRemaining >= 2 && !hero.IsDefending);
+                if (escort != null) bidArmies.Add(escort);
+            }
             var targetScore = this.cityTargetEvaluator.Score(bidArmies, targetCity);
             var utility = captureArmies.Count > 0
                 ? ImmediateCaptureUtility + targetScore

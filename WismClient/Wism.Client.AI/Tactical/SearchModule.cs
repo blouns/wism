@@ -150,6 +150,9 @@ namespace Wism.Client.AI.Tactical
                     continue;
                 }
 
+                if (player.Turn > 8 && stack.Count >= 4 && stack.Any(a => a is Hero && a.MovesRemaining < a.Moves) &&
+                    Game.Current.Players.Any(p => p != player && !p.IsDead && p.GetCities().Any(c =>
+                        c.GetTiles().Any(t => t.IsNeighbor(stack[0].Tile)) && c.MusterArmies().Count >= 3))) continue;
                 if (HasAdjacentAttackableEnemy(stack))
                 {
                     logger.LogInformation($"[Search] Skipping travel search for stack at ({stack[0].Tile.X},{stack[0].Tile.Y}) because an adjacent enemy is attackable.");

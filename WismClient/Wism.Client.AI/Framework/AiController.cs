@@ -198,6 +198,9 @@ namespace Wism.Client.AI.Framework
             var reservedArmyIds = new HashSet<int>();
             var departingArmyIds = new HashSet<int>();
             var armyIdsWaitingForSearch = new HashSet<int>();
+            var rallies = new List<MoveOnceCommand>();
+            var marches = new List<MoveOnceCommand>();
+            var travelers = new List<List<ICommandAction>>();
             Dictionary<int, Tile> waitingForCapture = null;
 
             foreach (var bid in commandBids)
@@ -293,6 +296,20 @@ namespace Wism.Client.AI.Framework
                 UpdateBlockedBidMemory(bid, trace);
                 if (generated.Count > 0)
                 {
+                    foreach (var move in generated.OfType<MoveOnceCommand>())
+                    {
+                        if (bid.Module is RallyModule && rallyReceivers.Count >= 2)
+                            rallies.Add(move);
+                        if (bid.Module is CaptureModule && move.Armies.Count >= 3 && !move.Armies.Any(a => a is Hero))
+                            marches.Add(move);
+                        if ((bid.Module is SearchModule || bid.Module is CaptureModule) &&
+                            move.Armies.Count == 1 && move.Armies[0] is Hero hero && hero.Player.Turn > 8 &&
+                            hero.MovesRemaining == hero.Moves && !hero.Tile.HasCity() && !hero.IsDefending &&
+                            !hero.CanFly && !hero.Tile.HasLocation() &&
+                            generated.Count == 3 && generated[0] is SelectArmyCommand &&
+                            generated[1] == move && generated[2] is DeselectArmyCommand)
+                            travelers.Add(generated);
+                    }
                     RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
                     ReserveArmies(bid, reservedArmyIds);
@@ -306,6 +323,13 @@ namespace Wism.Client.AI.Framework
                 }
             }
 
+            foreach (var travel in travelers)
+            {
+                var order = (MoveOnceCommand)travel[1];
+                if (AssaultSupport.TryJoin(order, marches, world)) break;
+                if (AssaultSupport.WaitForRally((Hero)order.Armies[0], rallies, world))
+                    commands.RemoveAll(c => travel.Contains(c));
+            }
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
             return commands;
