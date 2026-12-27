@@ -13,7 +13,7 @@ namespace Wism.Client.AI.Tactical
 {
     public class RallyModule : ITacticalModule
     {
-        private const double AdjacentRallyUtility = 5.5;
+        private const double AdjacentRallyUtility = 2.5;
         private const double TravelRallyUtility = 1.0;
 
         private readonly ArmyController armyController;
