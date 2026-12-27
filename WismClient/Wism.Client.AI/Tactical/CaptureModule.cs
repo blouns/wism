@@ -223,7 +223,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         if (attackTile != null)
         {
             var estimate = this.combatEstimator.EstimateAttack(armies, attackTile);
-            var minimumWinProbability = GetMinimumCityAttackWinProbability(armies, target);
+            var minimumWinProbability = GetMinimumCityAttackWinProbability(armies, target, estimate);
             if (estimate.DefenderCount > 0 && estimate.WinProbability < minimumWinProbability)
             {
                 LastBlockingReason = BlockedReasonCategories.LowOddsCityAttack;
@@ -519,7 +519,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         {
             var estimate = this.combatEstimator.EstimateAttack(armies, attackTile);
             return estimate.DefenderCount == 0 ||
-                   estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city);
+                   estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city, estimate);
         }
 
         var attackPosition = AiUtilities.FindAttackPosition(
@@ -589,46 +589,23 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return true;
         }
 
-        // Every tile of this city musters the same garrison, and the estimate depends on the target
-        // tile only through its terrain name, so same-terrain city tiles share one estimate.
-        var winProbabilities = new List<double>(defenderTiles.Count);
-        List<KeyValuePair<string, double>> cityTerrainEstimates = null;
+        // City tiles with the same terrain muster the same defenders.
+        HashSet<string> evaluated = null;
+        var bestWinProbability = 0.0;
         foreach (var tile in defenderTiles)
         {
-            if (!tile.HasCity() || !ReferenceEquals(tile.City, city))
+            if (tile.HasCity() && ReferenceEquals(tile.City, city))
             {
-                winProbabilities.Add(this.combatEstimator.EstimateAttack(armies, tile).WinProbability);
-                continue;
+                evaluated ??= new HashSet<string>();
+                if (!evaluated.Add(tile.Terrain.ShortName)) continue;
             }
 
-            cityTerrainEstimates ??= new List<KeyValuePair<string, double>>(4);
-            var terrainName = tile.Terrain.ShortName;
-            var found = false;
-            for (var i = 0; i < cityTerrainEstimates.Count; i++)
+            var estimate = this.combatEstimator.EstimateAttack(armies, tile);
+            bestWinProbability = Math.Max(bestWinProbability, estimate.WinProbability);
+            if (estimate.WinProbability >= GetMinimumCityAttackWinProbability(armies, city, estimate))
             {
-                if (string.Equals(cityTerrainEstimates[i].Key, terrainName, StringComparison.Ordinal))
-                {
-                    winProbabilities.Add(cityTerrainEstimates[i].Value);
-                    found = true;
-                    break;
-                }
+                return true;
             }
-
-            if (!found)
-            {
-                var winProbability = this.combatEstimator.EstimateAttack(armies, tile).WinProbability;
-                cityTerrainEstimates.Add(new KeyValuePair<string, double>(terrainName, winProbability));
-                winProbabilities.Add(winProbability);
-            }
-        }
-
-        var bestWinProbability = winProbabilities
-            .DefaultIfEmpty(0.0)
-            .Max();
-
-        if (bestWinProbability >= GetMinimumCityAttackWinProbability(armies, city))
-        {
-            return true;
         }
 
         if (shouldLog)
@@ -666,10 +643,15 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         return found;
     }
 
-    private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city)
+    private static double GetMinimumCityAttackWinProbability(List<Army> armies, City city, CombatEstimate estimate)
     {
         var policy = AiDifficultyPolicy.ForCurrentPlayer();
-        return IsEndgameAssault(armies, city)
+        // Empire-wide superiority must not discount a weak replacement arriving alone.
+        // Strong outnumbered forces can still qualify through the ordinary odds threshold.
+        // A force of at least half a full stack retains the attritional finishing option.
+        var assembledForce = estimate.AttackerCount >= estimate.DefenderCount ||
+                             estimate.AttackerCount >= Army.MaxArmies / 2;
+        return assembledForce && IsEndgameAssault(armies, city)
             ? policy.EndgameCityAttackWinProbability
             : policy.CityAttackWinProbability;
     }
