@@ -5,6 +5,28 @@ using NUnit.Framework;
 public sealed class AutonomousPlaytestDurationTests
 {
     [Test]
+    public void ClassicImportNeedsExplicitSelectionAndSource()
+    {
+        Assert.That(AutonomousPlaytest.SelectClassic(Array.Empty<string>(), out _), Is.False);
+        var installed = new[] { "-wismModRoot", "warlords-classic" };
+        Assert.That(AutonomousPlaytest.SelectClassic(installed, out var source), Is.True);
+        Assert.That(source, Is.Null);
+        var import = new[] { "-wismModRoot", "warlords-classic", "-wism-classic-source", "Stock Game" };
+        Assert.That(AutonomousPlaytest.SelectClassic(import, out source), Is.True);
+        Assert.That(source, Is.EqualTo("Stock Game"));
+    }
+
+    [TestCase("-wism-classic-source Game")]
+    [TestCase("-wismModRoot unknown")]
+    [TestCase("-wismModRoot warlords-classic -wism-classic-source")]
+    [TestCase("-wismModRoot warlords-classic -wism-classic-source -batchmode")]
+    [TestCase("-wismModRoot warlords-classic -wismModRoot warlords-classic")]
+    public void InvalidClassicOptionsCannotFallBackToBundledContent(string commandLine)
+    {
+        Assert.Throws<ArgumentException>(() => AutonomousPlaytest.SelectClassic(commandLine.Split(' '), out _));
+    }
+
+    [Test]
     public void AbsentDurationRetainsTwoHourDefault()
     {
         Assert.That(AutonomousPlaytest.ParseDurationSeconds(Array.Empty<string>()), Is.EqualTo(7200));

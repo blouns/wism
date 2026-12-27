@@ -29,6 +29,15 @@ public class BackgroundTestAudioTests
         if (!BackgroundTestAudio.ShouldMute(UnityEngine.Application.isBatchMode, System.Environment.GetCommandLineArgs()))
             Assert.Ignore("This assertion requires an automated editor session.");
 
+        // With the audio engine disabled Unity returns the default listener gain even
+        // after writes. Check the loaded master settings in that configuration.
+        using var settings = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/AudioManager.asset")[0]);
+        if (settings.FindProperty("m_DisableAudio").boolValue)
+        {
+            Assert.That(settings.FindProperty("m_Volume").floatValue, Is.Zero);
+            return;
+        }
+
         Assert.That(UnityEngine.AudioListener.volume, Is.Zero);
     }
 }

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Globalization;
 using System.Linq;
 using Assets.Scripts.Managers;
+using Assets.Scripts.UnityGame.ModKit;
 using Assets.Scripts.UnityGame.Persistance.Entities;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -16,6 +17,14 @@ namespace Assets.Scripts.Telemetry
         private double started, deadline, nextProgress;
         private bool initialProgressLogged;
         private readonly AutoplayFrameGapSummary frameGaps = new AutoplayFrameGapSummary();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void SilenceBackgroundRuns()
+        {
+            if (!UnityManager.RequiresSilentAudio(Application.isBatchMode, Environment.GetCommandLineArgs())) return;
+            AudioListener.pause = true;
+            AudioListener.volume = 0f;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -69,6 +78,32 @@ namespace Assets.Scripts.Telemetry
             };
         }
 
+        public static bool SelectClassic(string[] args, out string source)
+        {
+            source = Option(args, "-wism-classic-source");
+            var root = Option(args, UnityModKitSelection.ModRootArgument);
+            if (root == UnityModKitSelection.ClassicId) return true;
+            if (source != null || root != null)
+                throw new ArgumentException("Classic autoplay requires -wismModRoot warlords-classic.");
+            return false;
+        }
+
+        private static string Option(string[] args, string name)
+        {
+            string value = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (!string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (value != null || i + 1 == args.Length || string.IsNullOrWhiteSpace(args[i + 1]) ||
+                    args[i + 1].StartsWith("-", StringComparison.Ordinal))
+                    throw new ArgumentException("Expected a single value for " + name);
+                value = args[i + 1];
+            }
+            return value;
+        }
+
+        private string classicFingerprint;
+
         private IEnumerator Start()
         {
             DontDestroyOnLoad(gameObject);
@@ -77,7 +112,27 @@ namespace Assets.Scripts.Telemetry
             AudioListener.volume = 0f;
             // Unload the splash coroutine before it can navigate back to setup.
             yield return null;
-            UnityManager.SetNewGameSettings(Settings());
+            var settings = Settings();
+            try
+            {
+                if (SelectClassic(Environment.GetCommandLineArgs(), out var source))
+                {
+                    if (source != null)
+                        ClassicSetup.Install(source, UnityModKitSelection.UserModsFolder, () => false);
+                    UnityModKitSelection.ActivateClassic();
+                    UnityModKitRuntimeSelection.ApplyTo(settings);
+                    classicFingerprint = settings.ModKitSelection.ContentFingerprint;
+                    if (string.IsNullOrEmpty(classicFingerprint))
+                        throw new InvalidOperationException("Classic content fingerprint missing.");
+                }
+            }
+            catch (Exception error)
+            {
+                Debug.LogError("Classic autoplay setup failed: " + error.Message);
+                Application.Quit(2);
+                yield break;
+            }
+            UnityManager.SetNewGameSettings(settings);
             SceneManager.LoadScene("Illuria");
             started = Time.realtimeSinceStartupAsDouble;
             deadline = started + durationSeconds;
@@ -98,6 +153,20 @@ namespace Assets.Scripts.Telemetry
             }
             if (now >= deadline)
             {
+                if (classicFingerprint != null)
+                {
+                    var active = UnityModKitRuntimeSelection.CurrentSelection;
+                    if (!initialProgressLogged || !ClassicArtwork.Active ||
+                        active?.ModRootId != UnityModKitSelection.ClassicId ||
+                        active.ContentFingerprint != classicFingerprint)
+                    {
+                        Debug.LogError("Classic autoplay lost its selected content or artwork.");
+                        Application.Quit(3);
+                        return;
+                    }
+                    Debug.Log("Classic autoplay content: " + active.ModRootId + " " + active.ContentFingerprint +
+                        " artwork=active cities=" + World.Current.GetCities().Count);
+                }
                 LogProgress("final", now);
                 Debug.Log("Autonomous playtest deadline reached. Exiting normally.");
                 deadline = 0;
