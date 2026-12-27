@@ -165,6 +165,7 @@ namespace Wism.Client.AI.Framework
             var reservedArmyIds = new HashSet<int>();
             var departingArmyIds = new HashSet<int>();
             var armyIdsWaitingForSearch = new HashSet<int>();
+            Dictionary<int, Tile> waitingForCapture = null;
 
             foreach (var bid in commandBids)
             {
@@ -216,6 +217,13 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                if (!isWinningBid && bid.Module is ExterminationModule &&
+                    waitingForCapture != null && TurnsAwayFromCapture(generated, waitingForCapture))
+                {
+                    logger?.LogInformation("[Adapta] Waiting for movement to continue the city approach.");
+                    continue;
+                }
+
                 var generatedBeforeSuppression = generated.Count;
                 generated = SuppressRepeatedCommandBatch(bid, generated);
                 LogBidCommands(bid, generated);
@@ -227,6 +235,17 @@ namespace Wism.Client.AI.Framework
                     // The destination is still viable next turn. Keep the search ahead of
                     // distant pursuit on each decision while allowing actionable alternatives.
                     ReserveArmies(bid, armyIdsWaitingForSearch);
+                    continue;
+                }
+
+                if (isWinningBid && bid.Module is CaptureModule capture &&
+                    trace.BlockingReason == BlockedReasonCategories.InsufficientMoves &&
+                    capture.PendingTravelStep != null)
+                {
+                    // Reconsider this route with fresh movement. A blocked-bid penalty
+                    // would put pursuit first on the next decision of this same turn.
+                    if (waitingForCapture == null) waitingForCapture = new Dictionary<int, Tile>();
+                    foreach (var army in bid.Armies) waitingForCapture[army.Id] = capture.PendingTravelStep;
                     continue;
                 }
 
@@ -684,6 +703,29 @@ namespace Wism.Client.AI.Framework
             captureDepartures.Clear();
             commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;
+        }
+
+        private static bool TurnsAwayFromCapture(List<ICommandAction> commands, Dictionary<int, Tile> targets)
+        {
+            // Keep attacks and other actions. Only reconsider a pure travel fallback.
+            if (commands.Any(c => !(c is MoveOnceCommand || c is SelectArmyCommand || c is DeselectArmyCommand)))
+                return false;
+
+            foreach (var move in commands.OfType<MoveOnceCommand>())
+            {
+                if (move.Path == null || move.Path.Count < 2) continue;
+                var next = move.Path[1];
+                foreach (var army in move.Armies)
+                {
+                    if (!targets.TryGetValue(army.Id, out var target)) continue;
+                    var from = army.Tile;
+                    // Compare actual first steps. A city route may initially lead away from the city.
+                    var alignment = (next.X - from.X) * (target.X - from.X) +
+                                    (next.Y - from.Y) * (target.Y - from.Y);
+                    if (alignment < 0) return true;
+                }
+            }
+            return false;
         }
 
         private int GetBlockedBidCount(IBid bid)
