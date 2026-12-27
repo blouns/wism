@@ -20,6 +20,13 @@ try
 
     switch (command.ToLowerInvariant())
     {
+        case "production-branches":
+            runner.ProductionBranches(
+                ReadString(args, "checkpoint", null) ?? throw new ArgumentException("checkpoint is required"),
+                ReadString(args, "sha256", null) ?? throw new ArgumentException("sha256 is required"),
+                ReadString(args, "out", null) ?? throw new ArgumentException("out is required"),
+                ReadInt(args, "rounds", 2));
+            return 0;
         case "replay-record":
         case "replay-verify":
             var replayOut = ReadString(args, "out", null) ?? throw new ArgumentException("out is required");

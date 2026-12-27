@@ -121,3 +121,35 @@ the boundary, read `control-error.json`. Missing or partial files cannot pass.
 This check covers the recorded continuation only. It does not resume an arbitrary
 mid-turn save, validate other builds, measure performance or enable concurrent
 in-process games. The existing `jump` command remains a viewer.
+
+## Enmouth opening branches
+
+From WismClient, use a trusted Illuria opening save with all eight seats AI,
+Sirians ready after their opening commands and Selentines still unactivated.
+Supply its independently recorded SHA-256 and a new directory.
+
+```powershell
+dotnet $app production-branches --quiet "checkpoint=$save" "sha256=$sha" out=artifacts/enmouth rounds=10
+if ($LASTEXITCODE -ne 0) { throw "Incomplete opening comparison" }
+```
+
+The serial tactical simulation reloads the original save for every arm. Each
+load must match the saved game including RNG, excluding only Timestamp. The
+natural run and unchanged replay must agree on the ordered trace and every
+activation's state digest. Each alternative must match through the decision.
+Only the first local order at idle, hero-only Enmouth may change. Both one-turn
+LightInfantry and four-turn Cavalry must be legal. The matching choice stays
+as a full no-change control. Later orders remain automatic.
+
+A round ends after a Selentines activation (1–20, default 2). Check ownTurns
+and censored in summary.json before interpreting the horizon. The four trace
+files include command results, treasury before and after, movement and battle
+IDs, Waybourne ownership and presence. AI renewal acknowledgements do not
+spend gold. Use actual StartProduction charges. A failed run can leave partial
+traces. Require a successful exit and summary.json.
+
+The decision snapshot is evidence only. Replaying the prefix reconstructs
+the queue and AI provider history. This tests a cold load in Playground.
+It cannot reconstruct unsaved state from an earlier running game or establish
+Unity behavior. For the explicit integration test set WISM_OPENING_SAVE and
+WISM_OPENING_SHA256 and select ReplayAndMatchingOrderAreIdentical.
