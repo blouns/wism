@@ -48,7 +48,7 @@ namespace Assets.Scripts.Managers
 
             var flagGO = Instantiate(flagPrefab, parent.position, Quaternion.identity, parent);
             flagGO.name = "Flag";
-            flagGO.GetComponent<SpriteRenderer>().sortingOrder = 1;
+            flagGO.GetComponent<SpriteRenderer>().sortingOrder = ArmyManager.ArmySortingOrder;
 
             return flagGO;
         }

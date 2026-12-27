@@ -88,7 +88,7 @@ public sealed partial class ArmyUiInputTests
             Assert.That(player.Gold, Is.EqualTo(400));
             var visual = TowerAt(site);
             Assert.That(visual.OwnerClanShortName, Is.EqualTo(player.Clan.ShortName));
-            Assert.That(visual.GetComponent<SpriteRenderer>().sprite, Is.Not.Null);
+            AssertTowerDrawOrder(visual);
             Assert.That(visual.IsRazed, Is.False);
             Capture("tower-built");
 
@@ -120,6 +120,24 @@ public sealed partial class ArmyUiInputTests
         finally { ApplyViewport(oldWidth, oldHeight); }
     }
 
+    private void AssertTowerDrawOrder(TowerOwnershipVisual visual)
+    {
+        var ground = unity.WorldTilemap.GetComponent<UnityEngine.Tilemaps.TilemapRenderer>();
+        var tower = visual.GetComponent<SpriteRenderer>();
+        var unit = unity.GetComponent<ArmyManager>().ArmyDictionary[hero.Id].GameObject;
+        var army = unit.GetComponent<SpriteRenderer>();
+        var flag = unit.transform.Find("Flag").GetComponent<SpriteRenderer>();
+        Assert.That(tower.enabled && tower.gameObject.activeInHierarchy, Is.True);
+        Assert.That(tower.sprite, Is.Not.Null);
+        Assert.That(tower.sortingLayerID, Is.EqualTo(ground.sortingLayerID));
+        Assert.That(tower.sortingOrder, Is.GreaterThan(ground.sortingOrder));
+        foreach (var renderer in new[] { army, flag })
+        {
+            Assert.That(renderer.sortingLayerID, Is.EqualTo(tower.sortingLayerID));
+            Assert.That(renderer.sortingOrder, Is.GreaterThan(tower.sortingOrder));
+        }
+    }
+
     [UnityTest]
     public IEnumerator TowerJourney_LoadRecreatesBuiltAndRazedVisuals()
     {
@@ -143,6 +161,7 @@ public sealed partial class ArmyUiInputTests
         Assert.That(site.IsTower(), Is.True);
         Assert.That(TowerAt(site).OwnerClanShortName, Is.EqualTo(Game.Current.GetCurrentPlayer().Clan.ShortName));
         Assert.That(TowerAt(site).IsRazed, Is.False);
+        AssertTowerDrawOrder(TowerAt(site));
         Assert.That(UnityEngine.Object.FindObjectsOfType<TowerOwnershipVisual>().Count(visual =>
             unity.WorldTilemap.ConvertUnityToGameVector(visual.transform.position) == new Vector2Int(x, y)), Is.EqualTo(1));
         Assert.That(new RazeTowerCommand(site.GetAllArmies(), site).Execute(), Is.EqualTo(Wism.Client.Controllers.ActionState.Succeeded));
@@ -154,6 +173,7 @@ public sealed partial class ArmyUiInputTests
         site = World.Current.Map[x, y];
         Assert.That(site.IsTowerRazed, Is.True);
         Assert.That(TowerAt(site).IsRazed, Is.True);
+        AssertTowerDrawOrder(TowerAt(site));
         Assert.That(new BuildTowerCommand(site.GetAllArmies(), site).Execute(), Is.EqualTo(Wism.Client.Controllers.ActionState.Failed));
     }
 

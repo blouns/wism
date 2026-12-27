@@ -13,6 +13,8 @@ namespace Assets.Scripts.Managers
 {
     public class ArmyManager : MonoBehaviour
     {
+        internal const int ArmySortingOrder = TowerOwnershipVisual.MapSortingOrder + 1;
+
         [SerializeField]
         private ArmyPrefabArrayLayout armiesByClan;
 
@@ -119,7 +121,7 @@ namespace Assets.Scripts.Managers
 
             var armyGO = Instantiate(armyPrefab, worldVector, Quaternion.identity, parent);
             var renderer = armyGO.GetComponent<SpriteRenderer>();
-            renderer.sortingOrder = 1;
+            renderer.sortingOrder = ArmySortingOrder;
             renderer.sprite = ResolveSprite(army.Clan, army.ShortName, renderer.sprite);
 
             // Create flag objects for army GameObjects

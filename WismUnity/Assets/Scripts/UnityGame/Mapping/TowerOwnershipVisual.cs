@@ -7,6 +7,9 @@ namespace Assets.Scripts.UnityGame.Mapping
     [RequireComponent(typeof(SpriteRenderer))]
     public class TowerOwnershipVisual : MonoBehaviour
     {
+        // The terrain tilemap draws at 0. The prefab's editor marker is behind it.
+        internal const int MapSortingOrder = 1;
+
         [SerializeField] private Sprite neutralTower;
         [SerializeField] private Sprite siriansTower;
         [SerializeField] private Sprite stormGiantsTower;
@@ -28,6 +31,7 @@ namespace Assets.Scripts.UnityGame.Mapping
         public void Awake()
         {
             this.spriteRenderer = GetComponent<SpriteRenderer>();
+            this.spriteRenderer.sortingOrder = MapSortingOrder;
             SetOwner(this.OwnerClanShortName);
         }
 
