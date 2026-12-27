@@ -124,6 +124,19 @@ namespace Assets.Scripts.Managers
 
         public void Reset()
         {
+            // Unity also calls Reset in the editor, where nothing may be destroyed this way.
+            if (Application.isPlaying)
+            {
+                // Only icons this manager created; the tilemap has other children.
+                foreach (var icon in this.itemGameObjects.Values)
+                {
+                    if (icon != null)
+                    {
+                        Destroy(icon);
+                    }
+                }
+            }
+
             this.itemGameObjects.Clear();
         }
 
