@@ -415,8 +415,15 @@ namespace Wism.ModKit.Warlords
                 }
             }
 
+            // Only legacy adapters without an explicit mapping infer ground from nearby tiles.
+            var mappedAnchor = adapter.TerrainByMapWord.TryGetValue(adapter.SiteAnchorWord, out var anchorTerrain);
             foreach (var anchor in anchors)
             {
+                if (mappedAnchor)
+                {
+                    terrain[anchor.X, anchor.Y] = anchorTerrain;
+                    continue;
+                }
                 terrain[anchor.X, anchor.Y] = adapter.SiteAnchorTerrainOverrides.TryGetValue($"{anchor.X},{anchor.Y}", out var reviewed)
                     ? reviewed
                     : NeighbourMajority(terrain, anchor.X, anchor.Y, width, height);
@@ -449,7 +456,8 @@ namespace Wism.ModKit.Warlords
                 ["Tiles"] = tiles
             };
             provenance["Map.json"] = Fields(("MapXUpperBound", Install), ("MapYUpperBound", Install), ("SourceRawWord", Install),
-                ("TerrainShortName", Policy + " (terrain by map word; site anchors take the neighbour majority)"));
+                ("TerrainShortName", Policy + (mappedAnchor ? " (terrain by map word)" :
+                    " (terrain by map word; site anchors take the neighbour majority)")));
 
             var anchorRows = new JArray();
             var anchorIndex = 0;
@@ -460,12 +468,12 @@ namespace Wism.ModKit.Warlords
                 {
                     ["ShortName"] = $"S17W{anchorIndex:00}",
                     ["AnchorId"] = $"S17W-{anchorIndex:00}",
-                    ["DisplayName"] = $"Structural Anchor S17W-{anchorIndex:00}",
+                    ["DisplayName"] = mappedAnchor ? $"{anchorTerrain} S17W-{anchorIndex:00}" : $"Structural Anchor S17W-{anchorIndex:00}",
                     ["X"] = anchor.X,
                     ["Y"] = source.MapHeight - 1 - anchor.Y,
                     ["SourceY"] = anchor.Y,
                     ["MapByteOffset"] = (anchor.Y * width + anchor.X) * 2,
-                    ["Terrain"] = "Ruins",
+                    ["Terrain"] = mappedAnchor ? anchorTerrain : "Ruins",
                     ["SourceRawWord"] = "0x" + adapter.SiteAnchorWord.ToString("X4")
                 });
             }

@@ -311,14 +311,41 @@ public sealed class WarlordsModKitImporterTests
         Assert.That(adapter.ManualTerrain.Count, Is.GreaterThan(0));
     }
 
-    private static WarlordsImportResult Import(string source, string output, WarlordsBuild build)
+    [Test]
+    public void Import_ExplicitTowerTerrainSurvivesWaterNeighboursAndOriginConversion()
+    {
+        var source = this.WriteSource(out var build);
+        var output = Path.Combine(this.root, "coast");
+        var adapter = WarlordsClassicAdapter.LoadDefault().Root;
+        adapter["terrainByMapWord"]["0x0007"] = "Grass";
+        adapter["terrainByMapWord"]["0xA407"] = "Water";
+        adapter["terrainByMapWord"]["0x0027"] = "Grass";
+        Import(source, output, build, WarlordsClassicAdapter.Parse(adapter.ToString()));
+
+        var world = Path.Combine(output, "Worlds", "Illuria");
+        var tiles = (JArray)JObject.Parse(File.ReadAllText(Path.Combine(world, "Map.json")))["Tiles"];
+        var tower = tiles[MapWidth * (MapHeight - 1) + 1];
+        var anchor = JArray.Parse(File.ReadAllText(Path.Combine(world, "SiteAnchor.json"))).Single();
+        Assert.That((string)tower["TerrainShortName"], Is.EqualTo("Tower"));
+        Assert.That((int)tower["X"], Is.EqualTo(1));
+        Assert.That((int)tower["Y"], Is.EqualTo(MapHeight - 1));
+        Assert.That((string)anchor["Terrain"], Is.EqualTo("Tower"));
+        Assert.That((int)anchor["Y"], Is.EqualTo(MapHeight - 1));
+        Assert.That((string)tiles[MapWidth * (MapHeight - 1)]["TerrainShortName"], Is.EqualTo("Water"));
+        Assert.That(tiles.Count(t => (string)t["TerrainShortName"] == "Tower"), Is.EqualTo(1));
+        var sites = JArray.Parse(File.ReadAllText(Path.Combine(world, "Location.json")));
+        Assert.That(sites.Any(s => (string)s["Terrain"] == "Tower"), Is.False);
+    }
+
+    private static WarlordsImportResult Import(string source, string output, WarlordsBuild build,
+        WarlordsClassicAdapter adapter = null)
     {
         var result = WarlordsModImporter.Import(new WarlordsImportOptions
         {
             SourceFolder = source,
             OutputFolder = output,
             Builds = new[] { build },
-            Adapter = TestAdapter()
+            Adapter = adapter ?? TestAdapter()
         });
         Assert.That(result.Errors, Is.Empty, string.Join("; ", result.Errors));
         return result;

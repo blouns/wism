@@ -173,13 +173,14 @@ namespace Assets.Scripts.UnityGame.ModKit
                 ((raw & 255) == 0x27 && index >= 86 && index <= 121)) index = 9;
             else if (raw == 0x8117)
             {
-                // These structural markers inherit their surrounding terrain in Map.json.
+                // Ownership and razing are drawn separately. Older packs used inferred ground.
                 switch (terrain)
                 {
+                    case "Tower":
+                    case "Grass": index = 9; break;
                     case "Forest": index = 50; break;
                     case "Hill": index = 64; break;
                     case "Water": index = 36; break;
-                    case "Grass": index = 9; break;
                     case "Road" when roadVariant >= 0: index = roadVariant; break;
                     default: return null;
                 }

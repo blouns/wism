@@ -334,6 +334,14 @@ namespace Assets.Scripts.Managers
                 }
 
                 var towerTile = map[coords.x, coords.y];
+                // Scene markers can coincide with ordinary searchable sites in a loaded pack.
+                // Keep the component discoverable so a later construction or load can reuse it.
+                if (!towerVisual.RuntimeCreated && UnityGame.ModKit.ClassicArtwork.Active)
+                {
+                    bool visible = towerTile.IsTower() || towerTile.IsTowerRazed;
+                    towerVisual.GetComponent<SpriteRenderer>().enabled = visible;
+                    if (!visible) continue;
+                }
                 if (towerVisual.RuntimeCreated && !towerTile.IsTower() && !towerTile.IsTowerRazed)
                 {
                     towerVisual.gameObject.SetActive(false);

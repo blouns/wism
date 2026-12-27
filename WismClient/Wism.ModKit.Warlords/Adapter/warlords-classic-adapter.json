@@ -5,6 +5,7 @@
   "terrainByMapWord": {
     "0x0000": "Grass",
     "0x8007": "Grass",
+    "0x8117": "Tower",
     "0x8A07": "Grass",
     "0x8B07": "Grass",
     "0x8C07": "Grass",
@@ -122,16 +123,7 @@
     "0xFD07": "Bridge"
   },
   "siteAnchorWord": "0x8117",
-  "siteAnchorTerrainPolicy": "majority-of-8-neighbours",
-  "siteAnchorTerrainOverrides": {
-    "97,40": "Hill",
-    "88,43": "Hill",
-    "70,58": "Forest",
-    "40,81": "Hill",
-    "93,99": "Grass",
-    "73,126": "Water",
-    "60,141": "Grass"
-  },
+  "siteAnchorTerrainPolicy": "terrain-by-map-word",
   "neutralClan": {
     "id": "Neutral",
     "manual": {
