@@ -164,7 +164,9 @@ namespace Wism.Client.AI.Framework
             var winningBidSet = new HashSet<IBid>(winningBids);
             var commandBids = OrderCommandBidsForRecovery(winningBids, bids, winningBidSet).ToList();
             var reservedArmyIds = new HashSet<int>();
+            var departingArmyIds = new HashSet<int>();
             var armyIdsWaitingForSearch = new HashSet<int>();
+            Dictionary<int, Tile> waitingForCapture = null;
 
             foreach (var bid in commandBids)
             {
@@ -208,6 +210,21 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                // Bids describe the board before this batch executes. An immediate
+                // merge must not be undone by a receiver's already-stale departure.
+                var rallyReceivers = GetImmediateRallyReceivers(bid, generated, world);
+                if (rallyReceivers.Any(army => departingArmyIds.Contains(army.Id)))
+                {
+                    continue;
+                }
+
+                if (!isWinningBid && bid.Module is ExterminationModule &&
+                    waitingForCapture != null && TurnsAwayFromCapture(generated, waitingForCapture))
+                {
+                    logger?.LogInformation("[Adapta] Waiting for movement to continue the city approach.");
+                    continue;
+                }
+
                 var generatedBeforeSuppression = generated.Count;
                 generated = SuppressRepeatedCommandBatch(bid, generated);
                 LogBidCommands(bid, generated);
@@ -222,18 +239,60 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                if (isWinningBid && bid.Module is CaptureModule capture &&
+                    trace.BlockingReason == BlockedReasonCategories.InsufficientMoves &&
+                    capture.PendingTravelStep != null)
+                {
+                    // Reconsider this route with fresh movement. A blocked-bid penalty
+                    // would put pursuit first on the next decision of this same turn.
+                    if (waitingForCapture == null) waitingForCapture = new Dictionary<int, Tile>();
+                    foreach (var army in bid.Armies) waitingForCapture[army.Id] = capture.PendingTravelStep;
+                    continue;
+                }
+
                 UpdateBlockedBidMemory(bid, trace);
                 if (generated.Count > 0)
                 {
                     RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
                     ReserveArmies(bid, reservedArmyIds);
+                    foreach (var action in generated.OfType<ArmyCommand>())
+                        if (action is MoveOnceCommand || action is AttackOnceCommand)
+                            foreach (var army in action.Armies)
+                                departingArmyIds.Add(army.Id);
+                    foreach (var receiver in rallyReceivers)
+                        reservedArmyIds.Add(receiver.Id);
                 }
             }
 
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
             return commands;
+        }
+
+        private List<Army> GetImmediateRallyReceivers(IBid bid, List<ICommandAction> commands, World world)
+        {
+            var receivers = new List<Army>();
+            if (!(bid.Module is RallyModule) || world?.Map == null)
+                return receivers;
+
+            foreach (var move in commands.OfType<MoveOnceCommand>())
+            {
+                if (move.Armies == null || move.Armies.Count == 0 || move.Armies[0].Tile == null ||
+                    move.X < 0 || move.Y < 0 || move.X >= world.Map.GetLength(0) || move.Y >= world.Map.GetLength(1))
+                    continue;
+                var target = world.Map[move.X, move.Y];
+                if (AiUtilities.GetManhattanDistance(move.Armies[0].Tile, target) != 1)
+                    continue;
+
+                var residents = target.GetAllArmies()
+                    .Where(army => !army.IsDead && army.Player == move.Armies[0].Player).ToList();
+                receivers.AddRange(this.garrisonPolicy?.GetMobileArmies(residents) ?? residents);
+            }
+
+            // This reservation lasts only for this command batch. The next decision
+            // sees the actual arrival (or failure), without retaining stale missions.
+            return receivers.GroupBy(army => army.Id).Select(group => group.First()).ToList();
         }
 
         private IEnumerable<IBid> OrderCommandBidsForRecovery(
@@ -645,6 +704,29 @@ namespace Wism.Client.AI.Framework
             captureDepartures.Clear();
             commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;
+        }
+
+        private static bool TurnsAwayFromCapture(List<ICommandAction> commands, Dictionary<int, Tile> targets)
+        {
+            // Keep attacks and other actions. Only reconsider a pure travel fallback.
+            if (commands.Any(c => !(c is MoveOnceCommand || c is SelectArmyCommand || c is DeselectArmyCommand)))
+                return false;
+
+            foreach (var move in commands.OfType<MoveOnceCommand>())
+            {
+                if (move.Path == null || move.Path.Count < 2) continue;
+                var next = move.Path[1];
+                foreach (var army in move.Armies)
+                {
+                    if (!targets.TryGetValue(army.Id, out var target)) continue;
+                    var from = army.Tile;
+                    // Compare actual first steps. A city route may initially lead away from the city.
+                    var alignment = (next.X - from.X) * (target.X - from.X) +
+                                    (next.Y - from.Y) * (target.Y - from.Y);
+                    if (alignment < 0) return true;
+                }
+            }
+            return false;
         }
 
         private int GetBlockedBidCount(IBid bid)

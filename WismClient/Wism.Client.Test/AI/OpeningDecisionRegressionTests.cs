@@ -92,6 +92,56 @@ public class OpeningDecisionRegressionTests
         Assert.That(mobile.Count, Is.EqualTo(waterBarrier ? 1 : 0));
     }
 
+    [Test]
+    public void ExhaustedHillApproach_PreservesCaptureUntilNextTurn()
+    {
+        var map = CreateCorridor();
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players[0] = player;
+        player.Turn = 5;
+        var enemy = Game.Current.Players[1];
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        map[6, 3].Terrain = map[5, 3].Terrain = MapBuilder.TerrainKinds["Hill"];
+        var city = MapBuilder.FindCity("Marthos");
+        World.Current.AddCity(city, map[1, 3]);
+        enemy.ClaimCity(city);
+        enemy.ConscriptArmy(infantry, map[12, 3]);
+        var group = new[] { 4, 1, 1 }.Select(moves =>
+        {
+            var unit = player.ConscriptArmy(infantry, map[6, 3]);
+            unit.MovesRemaining = moves;
+            return unit;
+        }).ToList();
+        var provider = TestUtilities.CreateControllerProvider();
+        var logger = TestUtilities.CreateLogFactory().CreateLogger();
+        var pathing = Game.Current.PathingStrategy;
+        var capture = new CaptureModule(provider.ArmyController, provider.CityController, logger);
+        var pursuit = new ExterminationModule(new PathfindingService(pathing), pathing, provider.ArmyController, logger);
+        var controller = new AiController(new SimpleStrategicModule(), new List<ITacticalModule> { capture, pursuit });
+        Assert.That(pursuit.GenerateCommands(group, World.Current).OfType<MoveOnceCommand>(), Is.Not.Empty);
+        for (var decision = 0; decision < 2; decision++)
+        {
+            var commands = controller.ExecuteTurnAndReturnCommands(World.Current).ToList();
+            Assert.That(controller.LastDecisionTraces.Single(t => t.ModuleName == nameof(CaptureModule)).BlockingReason,
+                Is.EqualTo(BlockedReasonCategories.InsufficientMoves));
+            Assert.That(commands.OfType<MoveOnceCommand>(), Is.Empty, "Do not undo the hill approach for distant pursuit.");
+        }
+
+        player.EndTurn();
+        Assert.That(player.Turn, Is.EqualTo(6));
+        var orders = controller.ExecuteTurnAndReturnCommands(World.Current).ToList();
+        var advance = orders.OfType<MoveOnceCommand>().Single();
+        Assert.That(advance.X, Is.LessThan(6));
+        Assert.That(advance.Armies, Is.EquivalentTo(group));
+        foreach (var command in orders)
+        {
+            var attempts = 0;
+            while (command.Execute() == ActionState.InProgress)
+                Assert.That(++attempts, Is.LessThan(12));
+        }
+        Assert.That(group.All(a => a.Tile.X < 6 && a.Tile == group[0].Tile), Is.True);
+    }
+
     private static Tile[,] CreateCorridor()
     {
         Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;

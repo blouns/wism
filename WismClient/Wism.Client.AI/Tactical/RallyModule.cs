@@ -129,7 +129,14 @@ namespace Wism.Client.AI.Tactical
             }
 
             var origin = armies[0].Tile;
-            var residentCount = stacks.FirstOrDefault(stack => stack[0].Tile == origin)?.Count ?? armies.Count;
+            var residents = stacks.FirstOrDefault(stack => stack[0].Tile == origin);
+            var residentCount = residents?.Count ?? armies.Count;
+            // Do not undo an assembly by sending only its fresh members toward
+            // another rendezvous while the rest of the mobile group is exhausted.
+            // Combat, capture and defense specialists still decide their own work;
+            // reserved city defenders have already been removed from these stacks.
+            if (residents != null && residents.Any(army => army.MovesRemaining <= 0))
+                return null;
             // Strictly increasing size, then stable tile order, prevents reciprocal rendezvous.
             var candidates = stacks
                 // A fixed city garrison cannot reinforce an assault. Counting it
@@ -145,7 +152,11 @@ namespace Wism.Client.AI.Tactical
                     stack[0].Tile,
                     stack.Count,
                     AiUtilities.GetManhattanDistance(origin, stack[0].Tile)))
-                .OrderByDescending(target => target.StackSize)
+                // Complete an available cardinal-neighbor merge before choosing a remote
+                // receiver only for its larger size. Travel choices retain their
+                // existing ordering and every candidate still passes route checks.
+                .OrderBy(target => target.Distance <= 1 ? 0 : 1)
+                .ThenByDescending(target => target.StackSize)
                 .ThenBy(target => target.Distance)
                 .ThenBy(target => target.Tile.X)
                 .ThenBy(target => target.Tile.Y);

@@ -48,6 +48,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             ? this.decisionPaths : Game.Current.PathingStrategy;
 
     public string LastBlockingReason { get; private set; }
+    internal Tile PendingTravelStep { get; private set; }
 
     public CaptureModule(ArmyController armyController, IWismLogger logger)
         : this(armyController, null, GarrisonPolicy.None, logger)
@@ -164,6 +165,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
     public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world)
     {
         LastBlockingReason = null;
+        PendingTravelStep = null;
         var commands = new List<ICommandAction>();
         if (armies == null || armies.Count == 0)
         {
@@ -323,6 +325,8 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             if (commands.Count == 0)
             {
                 LastBlockingReason = ClassifyRouteFailure(armies, routeToAttackPosition);
+                if (LastBlockingReason == BlockedReasonCategories.InsufficientMoves)
+                    PendingTravelStep = routeToAttackPosition[1];
             }
         }
         else
