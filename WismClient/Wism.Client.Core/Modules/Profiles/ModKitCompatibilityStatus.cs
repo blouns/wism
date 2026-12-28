@@ -8,6 +8,7 @@ namespace Wism.Client.Modules.Profiles
         MissingDependency,
         Conflict,
         UnsupportedVersion,
-        FingerprintMismatch
+        FingerprintMismatch,
+        ModRootMismatch
     }
 }

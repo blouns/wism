@@ -86,7 +86,7 @@ public sealed class TerminalGameSession
         ConfigureModRoot(selection.ModRoot, selection.PackIds);
 
         WismGame.CreateDefaultGame(worldName);
-        ReplacePlayers(options.ClanCount ?? selection.Launch.Clans ?? 8, selection.ModRoot);
+        ReplacePlayers(options.ClanCount ?? selection.Launch.Clans, selection.ModRoot);
         CreateWorldFromMod(selection.ModRoot, worldName);
 
         var compatibility = ModKitSelectionService.VerifySelection(selection.ModRoot, selection.Profile.Id, selection.PackIds, worldName);
@@ -367,11 +367,14 @@ public sealed class TerminalGameSession
         ModFactory.ResetCache();
     }
 
-    private static void ReplacePlayers(int clanCount, string modRoot)
+    private static void ReplacePlayers(int? requestedClanCount, string modRoot)
     {
-        var clans = ModFactory.LoadClans(modRoot)
-            .Where(clan => !string.Equals(clan.ShortName, "Neutral", StringComparison.OrdinalIgnoreCase))
-            .Take(Math.Clamp(clanCount, 2, 8))
+        var playable = ModFactory.LoadClans(modRoot)
+            .Where(clan => clan.Info.Playable &&
+                !string.Equals(clan.ShortName, LaunchClanCount.NeutralClanShortName, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var clans = playable
+            .Take(LaunchClanCount.Resolve(requestedClanCount, playable.Length))
             .ToArray();
 
         WismGame.Current.Players.Clear();

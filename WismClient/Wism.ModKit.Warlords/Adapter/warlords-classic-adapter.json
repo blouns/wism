@@ -1,0 +1,803 @@
+{
+  "schemaVersion": 1,
+  "description": "Public adapter policy for the Warlords Mod Kit importer. Maps decoded Warlords codes and slots to WISM stable ids, and carries WISM manual-derived defaults for values the install has no decoded table for. Contains no game text, art or map data.",
+  "derivedFrom": "WISM base mod data on Staging e7ae5f0 (manual-derived values) and the WISM Illuria map adapter (terrain by map word).",
+  "terrainByMapWord": {
+    "0x0000": "Grass",
+    "0x8007": "Grass",
+    "0x8A07": "Grass",
+    "0x8B07": "Grass",
+    "0x8C07": "Grass",
+    "0x8D07": "Marsh",
+    "0x8E07": "Road",
+    "0x8F07": "Road",
+    "0x9007": "Road",
+    "0x9107": "Road",
+    "0x9207": "Road",
+    "0x9307": "Road",
+    "0x9407": "Road",
+    "0x9507": "Road",
+    "0x9607": "Road",
+    "0x9707": "Road",
+    "0x9807": "Road",
+    "0x9907": "Road",
+    "0x9A07": "Road",
+    "0x9B07": "Road",
+    "0x9C07": "Road",
+    "0x9D07": "Water",
+    "0x9E07": "Water",
+    "0x9F07": "Water",
+    "0xA007": "Water",
+    "0xA107": "Water",
+    "0xA207": "Water",
+    "0xA307": "Water",
+    "0xA407": "Water",
+    "0xA507": "Water",
+    "0xA607": "Water",
+    "0xA707": "Water",
+    "0xA807": "Water",
+    "0xA907": "Water",
+    "0xAB07": "Forest",
+    "0xAC07": "Forest",
+    "0xAD07": "Forest",
+    "0xAE07": "Forest",
+    "0xAF07": "Forest",
+    "0xB007": "Forest",
+    "0xB107": "Forest",
+    "0xB207": "Forest",
+    "0xB307": "Forest",
+    "0xB407": "Forest",
+    "0xB507": "Forest",
+    "0xB607": "Forest",
+    "0xB707": "Forest",
+    "0xB807": "Forest",
+    "0xB907": "Hill",
+    "0xBA07": "Hill",
+    "0xBB07": "Hill",
+    "0xBC07": "Hill",
+    "0xBD07": "Hill",
+    "0xBE07": "Hill",
+    "0xBF07": "Hill",
+    "0xC007": "Hill",
+    "0xC107": "Hill",
+    "0xC207": "Hill",
+    "0xC307": "Hill",
+    "0xC407": "Hill",
+    "0xC507": "Hill",
+    "0xC607": "Hill",
+    "0xC707": "Mountain",
+    "0xC807": "Mountain",
+    "0xC907": "Mountain",
+    "0xCA07": "Mountain",
+    "0xCB07": "Mountain",
+    "0xCC07": "Mountain",
+    "0xCD07": "Mountain",
+    "0xCE07": "Mountain",
+    "0xCF07": "Mountain",
+    "0xD007": "Mountain",
+    "0xD107": "Mountain",
+    "0xD207": "Mountain",
+    "0xD307": "Mountain",
+    "0xD407": "Mountain",
+    "0xD507": "Mountain",
+    "0xD627": "Grass",
+    "0xD727": "Grass",
+    "0xD827": "Grass",
+    "0xD927": "Grass",
+    "0xDA27": "Grass",
+    "0xDB27": "Grass",
+    "0xDC27": "Grass",
+    "0xDD27": "Grass",
+    "0xDE27": "Grass",
+    "0xDF27": "Grass",
+    "0xE027": "Grass",
+    "0xE127": "Grass",
+    "0xE227": "Grass",
+    "0xE327": "Grass",
+    "0xE427": "Grass",
+    "0xE527": "Grass",
+    "0xE627": "Grass",
+    "0xE727": "Grass",
+    "0xE827": "Grass",
+    "0xE927": "Grass",
+    "0xEA27": "Grass",
+    "0xEB27": "Grass",
+    "0xEC27": "Grass",
+    "0xED27": "Grass",
+    "0xEE27": "Grass",
+    "0xEF27": "Grass",
+    "0xF027": "Grass",
+    "0xF127": "Grass",
+    "0xF227": "Grass",
+    "0xF327": "Grass",
+    "0xF427": "Grass",
+    "0xF527": "Grass",
+    "0xF627": "Grass",
+    "0xF727": "Grass",
+    "0xF827": "Grass",
+    "0xF927": "Grass",
+    "0xFA07": "Bridge",
+    "0xFB07": "Bridge",
+    "0xFC07": "Bridge",
+    "0xFD07": "Bridge"
+  },
+  "siteAnchorWord": "0x8117",
+  "siteAnchorTerrainPolicy": "majority-of-8-neighbours",
+  "siteAnchorTerrainOverrides": {
+    "97,40": "Hill",
+    "88,43": "Hill",
+    "70,58": "Forest",
+    "40,81": "Hill",
+    "93,99": "Grass",
+    "73,126": "Water",
+    "60,141": "Grass"
+  },
+  "neutralClan": {
+    "id": "Neutral",
+    "manual": {
+      "PrimaryColor": "(100, 100, 100)",
+      "SecondaryColor": "(0, 0, 0)",
+      "StartingGold": 0
+    }
+  },
+  "clans": [
+    {
+      "slot": 0,
+      "id": "Sirians",
+      "manual": {
+        "PrimaryColor": "(199, 199, 199)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 1,
+      "id": "StormGiants",
+      "manual": {
+        "PrimaryColor": "(199, 199, 0)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 2,
+      "id": "GreyDwarves",
+      "manual": {
+        "PrimaryColor": "(199, 134, 0)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 3,
+      "id": "OrcsOfKor",
+      "manual": {
+        "PrimaryColor": "(199, 0, 0)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 4,
+      "id": "Elvallie",
+      "manual": {
+        "PrimaryColor": "(85, 150, 85)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 5,
+      "id": "Selentines",
+      "manual": {
+        "PrimaryColor": "(199, 199, 0)",
+        "SecondaryColor": "(0, 85, 199)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 6,
+      "id": "HorseLords",
+      "manual": {
+        "PrimaryColor": "(0, 134, 199)",
+        "SecondaryColor": "(0, 0, 0)",
+        "StartingGold": 1000
+      }
+    },
+    {
+      "slot": 7,
+      "id": "LordBane",
+      "manual": {
+        "PrimaryColor": "(0, 0, 0)",
+        "SecondaryColor": "(199, 0, 0)",
+        "StartingGold": 1000
+      }
+    }
+  ],
+  "armies": [
+    {
+      "type": 0,
+      "id": "GiantWarriors",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 5,
+          "Hill": 4,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": 0,
+          "Marsh": 0
+        },
+        "Strength": 6,
+        "Moves": 12,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 1,
+      "id": "HeavyInfantry",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 6,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": -1,
+          "Marsh": -1
+        },
+        "Strength": 5,
+        "Moves": 8,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 2,
+      "id": "LightInfantry",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 6,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": -1,
+          "Marsh": -1
+        },
+        "Strength": 3,
+        "Moves": 12,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 3,
+      "id": "DwarvenLegion",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 6,
+          "Hill": 3,
+          "Marsh": 6
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": 1,
+          "Marsh": 0
+        },
+        "Strength": 5,
+        "Moves": 9,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 4,
+      "id": "Cavalry",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 5,
+          "Hill": 6,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": -1,
+          "Marsh": -1
+        },
+        "Strength": 5,
+        "Moves": 16,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 5,
+      "id": "Navy",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Water": 1,
+          "Bridge": 2,
+          "Shore": 2
+        },
+        "Strength": 5,
+        "Moves": 18,
+        "CanWalk": false,
+        "CanFloat": true,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 6,
+      "id": "ElvenArchers",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 2,
+          "Hill": 5,
+          "Marsh": 6
+        },
+        "TerrainCombatModifiers": {
+          "Forest": 1,
+          "Hill": -1,
+          "Marsh": -1
+        },
+        "Strength": 4,
+        "Moves": 14,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 7,
+      "id": "WolfRiders",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 6,
+          "Marsh": 4
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": -1,
+          "Marsh": 0
+        },
+        "Strength": 5,
+        "Moves": 14,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    },
+    {
+      "type": 8,
+      "id": "Pegasus",
+      "manual": {
+        "TerrainCombatModifiers": {
+          "Forest": 1,
+          "Hill": 0,
+          "Marsh": 0
+        },
+        "Strength": 4,
+        "Moves": 16,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": true
+      }
+    },
+    {
+      "type": 9,
+      "id": "Griffins",
+      "manual": {
+        "TerrainCombatModifiers": {
+          "Forest": 0,
+          "Hill": 1,
+          "Marsh": 0
+        },
+        "Strength": 5,
+        "Moves": 16,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": true
+      }
+    },
+    {
+      "type": 10,
+      "id": "Wizards",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 6,
+          "Marsh": 5
+        },
+        "Strength": 6,
+        "Moves": 50,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false,
+        "IsSpecial": true
+      }
+    },
+    {
+      "type": 11,
+      "id": "Undead",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 5,
+          "Marsh": 4
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": 0,
+          "Marsh": 1
+        },
+        "Strength": 7,
+        "Moves": 12,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false,
+        "IsSpecial": true
+      }
+    },
+    {
+      "type": 12,
+      "id": "Dragons",
+      "manual": {
+        "Strength": 8,
+        "Moves": 16,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": true,
+        "IsSpecial": true
+      }
+    },
+    {
+      "type": 13,
+      "id": "Demons",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 5,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": 0,
+          "Marsh": 0
+        },
+        "Strength": 8,
+        "Moves": 14,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false,
+        "IsSpecial": true
+      }
+    },
+    {
+      "type": 14,
+      "id": "Devils",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 5,
+          "Marsh": 5
+        },
+        "TerrainCombatModifiers": {
+          "Forest": -1,
+          "Hill": 0,
+          "Marsh": 0
+        },
+        "Strength": 9,
+        "Moves": 14,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false,
+        "IsSpecial": true
+      }
+    },
+    {
+      "type": 15,
+      "id": "Hero",
+      "manual": {
+        "TerrainMovementCosts": {
+          "Forest": 4,
+          "Hill": 6,
+          "Marsh": 5
+        },
+        "Strength": 5,
+        "Moves": 15,
+        "CanWalk": true,
+        "CanFloat": false,
+        "CanFly": false
+      }
+    }
+  ],
+  "productionSlotArmyTypes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "locationKinds": {
+    "1": {
+      "kind": "Library",
+      "terrain": "Temple"
+    },
+    "2": {
+      "kind": "Sage",
+      "terrain": "Temple"
+    },
+    "3": {
+      "kind": "Temple",
+      "terrain": "Temple"
+    },
+    "4": {
+      "kind": "Ruins",
+      "terrain": "Ruins"
+    }
+  },
+  "itemBonusTypes": {
+    "1": "CombatBonus",
+    "2": "CommandBonus"
+  },
+  "manualFiles": {
+    "terrain": [
+      {
+        "ShortName": "Forest",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 4,
+        "DisplayName": "Forest"
+      },
+      {
+        "ShortName": "Mountain",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": false,
+        "Movement": 5,
+        "DisplayName": "Mountain"
+      },
+      {
+        "ShortName": "Grass",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Grass"
+      },
+      {
+        "ShortName": "Water",
+        "AllowFlight": true,
+        "AllowFloat": true,
+        "AllowWalk": false,
+        "Movement": 1,
+        "DisplayName": "Water"
+      },
+      {
+        "ShortName": "Hill",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 4,
+        "DisplayName": "Hill"
+      },
+      {
+        "ShortName": "Marsh",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 4,
+        "DisplayName": "Marsh"
+      },
+      {
+        "ShortName": "Road",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 1,
+        "DisplayName": "Road"
+      },
+      {
+        "ShortName": "Bridge",
+        "AllowFlight": true,
+        "AllowFloat": true,
+        "AllowWalk": true,
+        "Movement": 1,
+        "DisplayName": "Bridge"
+      },
+      {
+        "ShortName": "Castle",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 1,
+        "DisplayName": "Castle"
+      },
+      {
+        "ShortName": "Library",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Library"
+      },
+      {
+        "ShortName": "Ruins",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Ruins"
+      },
+      {
+        "ShortName": "Sage",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Sage"
+      },
+      {
+        "ShortName": "Temple",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Temple"
+      },
+      {
+        "ShortName": "Tomb",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Tomb"
+      },
+      {
+        "ShortName": "Tower",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": true,
+        "Movement": 2,
+        "DisplayName": "Tower"
+      },
+      {
+        "ShortName": "SnowPeak",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": false,
+        "Movement": 5,
+        "DisplayName": "Snow Peak"
+      },
+      {
+        "ShortName": "Volcano",
+        "AllowFlight": true,
+        "AllowFloat": false,
+        "AllowWalk": false,
+        "Movement": 5,
+        "DisplayName": "Volcano"
+      },
+      {
+        "ShortName": "Void",
+        "AllowFlight": false,
+        "AllowFloat": false,
+        "AllowWalk": false,
+        "Movement": 999,
+        "DisplayName": "Void"
+      }
+    ],
+    "clanTerrainModifiers": [
+      {
+        "ClanName": "StormGiants",
+        "TerrainName": "Hill",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "StormGiants",
+        "TerrainName": "Marsh",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "GreyDwarves",
+        "TerrainName": "Forest",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "GreyDwarves",
+        "TerrainName": "Hill",
+        "Modifier": 2
+      },
+      {
+        "ClanName": "GreyDwarves",
+        "TerrainName": "Marsh",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "OrcsOfKor",
+        "TerrainName": "Marsh",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "OrcsOfKor",
+        "TerrainName": "Forest",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "Elvallie",
+        "TerrainName": "Marsh",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "Elvallie",
+        "TerrainName": "Hill",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "Elvallie",
+        "TerrainName": "Forest",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "Selentines",
+        "TerrainName": "Water",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "Selentines",
+        "TerrainName": "Shore",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "HorseLords",
+        "TerrainName": "Road",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "HorseLords",
+        "TerrainName": "Grass",
+        "Modifier": 1
+      },
+      {
+        "ClanName": "HorseLords",
+        "TerrainName": "Hill",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "HorseLords",
+        "TerrainName": "Forest",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "LordBane",
+        "TerrainName": "Forest",
+        "Modifier": -1
+      },
+      {
+        "ClanName": "LordBane",
+        "TerrainName": "Marsh",
+        "Modifier": 1
+      }
+    ],
+    "heroRecruitingStrategy": {
+      "AssemblyName": "Wism.Client.Core, Version=0.2.0.0, Culture=neutral, PublicKeyToken=null",
+      "TypeName": "Wism.Client.Core.Heros.DefaultRecruitHeroStrategy"
+    }
+  }
+}
