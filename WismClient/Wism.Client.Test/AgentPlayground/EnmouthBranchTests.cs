@@ -14,6 +14,45 @@ public class EnmouthBranchTests
     private static string Output() =>
         Path.Combine(TestContext.CurrentContext.WorkDirectory, "opening", Guid.NewGuid().ToString("N"));
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void UndrawnRecruitmentMatchesOnlyAnUnversionedOmission(bool explicitNullHeader)
+    {
+        var document = JObject.Parse(@"{'WismGameEntity':{'Timestamp':1,'Random':{'Inext':7},'Players':[]}}");
+        if (explicitNullHeader) document["SaveFormat"] = JValue.CreateNull();
+        var state = JObject.Parse(@"{'Timestamp':2,'Random':{'Inext':7},'HeroRecruitment':null,'Players':[]}");
+        var original = document.ToString();
+        var captured = state.ToString();
+
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.Null);
+        Assert.That(document.ToString(), Is.EqualTo(original));
+        Assert.That(state.ToString(), Is.EqualTo(captured));
+        state["Random"]!["Inext"] = 8;
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.EqualTo("Random.Inext"));
+        state["Random"]!["Inext"] = 7;
+        state.Remove("Players");
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.EqualTo(".Players"));
+        state["Players"] = new JArray();
+        document["SaveFormat"] = new JObject { ["SchemaVersion"] = 3 };
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.EqualTo(".HeroRecruitment"));
+    }
+
+    [Test]
+    public void DrawnRecruitmentMustMatchInBothDirections()
+    {
+        var state = JObject.Parse(@"{'Timestamp':2,'HeroRecruitment':{'Order':[1,0],'NextIndex':1}}");
+        var document = JObject.Parse(@"{'WismGameEntity':{'Timestamp':1}}");
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.Not.Null);
+        document["WismGameEntity"] = state.DeepClone();
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.Null);
+        state["HeroRecruitment"]!["NextIndex"] = 0;
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.EqualTo("HeroRecruitment.NextIndex"));
+        state["HeroRecruitment"] = JObject.Parse(@"{'Order':[0,1],'NextIndex':1}");
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.Not.Null);
+        state["HeroRecruitment"] = JValue.CreateNull();
+        Assert.That(PlaygroundScenarioRunner.OpeningDifference(document, state), Is.Not.Null);
+    }
+
     [TestCase(-1)]
     [TestCase(int.MaxValue)]
     public void RejectsInvalidCursorAndUnpinnedInputBeforeWriting(int cursor)

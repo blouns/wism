@@ -134,7 +134,11 @@ if ($LASTEXITCODE -ne 0) { throw "Incomplete opening comparison" }
 ```
 
 The serial tactical simulation reloads the original save for every arm. Each
-load must match the saved game including RNG, excluding only Timestamp. The
+load must match the saved game including RNG, excluding Timestamp. For an
+unversioned diagnostic checkpoint that predates the hero pool, an omitted
+`HeroRecruitment` matches only a restored null pool. The replay cannot
+recover a historical shuffle that was never saved. Any recorded order and
+cursor must match exactly. This comparison never edits the input file. The
 natural run and unchanged replay must agree on the ordered trace and every
 activation's state digest. Each alternative must match through the decision.
 Only the first local order at idle, hero-only Enmouth may change. Both one-turn
