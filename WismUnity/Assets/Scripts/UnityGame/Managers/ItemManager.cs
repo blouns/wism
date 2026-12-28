@@ -20,8 +20,11 @@ namespace Assets.Scripts.Managers
         private bool missingCompanionPrefabWarned;
         private bool missingItemPrefabWarned;
 
+        private UnityManager unityManager;
+
         public void Start()
         {
+            this.unityManager = GetComponentInParent<UnityManager>();
             Initialize();
         }
 
@@ -142,7 +145,8 @@ namespace Assets.Scripts.Managers
 
         private bool IsInitalized()
         {
-            return this.isInitialized && Game.IsInitialized();
+            return this.isInitialized && Game.IsInitialized() &&
+                (this.unityManager == null || !this.unityManager.AwaitingInitialLoad);
         }
 
         private List<Artifact> GetItemsOnTiles()

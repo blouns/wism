@@ -50,6 +50,28 @@ public sealed partial class ArmyUiInputTests
     }
 
     [UnityTest]
+    public IEnumerator CampaignSave_NewSceneDefersArmyDrawingUntilLoadCompletes()
+    {
+        var armies = unity.GetComponent<ArmyManager>();
+        var loading = typeof(UnityManager).GetProperty(nameof(UnityManager.AwaitingInitialLoad));
+        Assert.That(Game.Current.GetCurrentPlayer().GetArmies(), Is.Not.Empty);
+        armies.Reset();
+        loading.SetValue(unity, true);
+        try
+        {
+            armies.FixedUpdate();
+            Assert.That(armies.ArmyDictionary, Is.Empty);
+        }
+        finally
+        {
+            loading.SetValue(unity, false);
+        }
+        armies.FixedUpdate();
+        Assert.That(armies.ArmyDictionary, Is.Not.Empty);
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator TurnAnnouncement_OnlyUnobservedAiUsesShorterPlayback()
     {
         unity.enabled = false;

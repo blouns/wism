@@ -20,8 +20,11 @@ namespace Assets.Scripts.Managers
         private WorldTilemap worldTilemap;
         private bool isInitialized;
 
+        private UnityManager unityManager;
+
         public void Start()
         {
+            this.unityManager = GetComponentInParent<UnityManager>();
             Initialize();
         }
 
@@ -79,7 +82,8 @@ namespace Assets.Scripts.Managers
 
         private bool IsInitialized()
         {
-            return this.isInitialized && Game.IsInitialized();
+            return this.isInitialized && Game.IsInitialized() &&
+                (this.unityManager == null || !this.unityManager.AwaitingInitialLoad);
         }
 
         public void DrawCities()

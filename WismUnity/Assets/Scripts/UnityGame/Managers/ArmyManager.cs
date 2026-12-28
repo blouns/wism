@@ -55,7 +55,8 @@ namespace Assets.Scripts.Managers
 
         public void FixedUpdate()
         {
-            if (!IsInitialized())
+            // The previous campaign may still be live while the scene loads its snapshot.
+            if (!IsInitialized() || this.unityManager.AwaitingInitialLoad)
             {
                 return;
             }
