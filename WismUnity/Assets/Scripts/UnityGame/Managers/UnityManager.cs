@@ -317,7 +317,7 @@ namespace Assets.Scripts.Managers
                 {
                     Debug.LogWarning("Initial load failed: " + error);
                     this.InputManager.HandleSaveLoadPicker(false);
-                    NotifyUser(error is Wism.Client.Data.SaveCompatibilityException ? error.Message :
+                    NotifyUser("{0}", error is Wism.Client.Data.SaveCompatibilityException ? error.Message :
                         "Could not load the game. Choose another save or cancel to return to setup.");
                 }
                 catch (Exception error)
@@ -1582,6 +1582,7 @@ namespace Assets.Scripts.Managers
         public void NotifyUser(string message, params object[] args)
         {
             var formatted = String.Format(message, args);
+            if (this.AwaitingInitialLoad) this.GameMenu?.ShowInitialLoadNotice(formatted);
             if (!this.InteractiveUI)
             {
                 LogInformation(formatted);

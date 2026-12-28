@@ -19,6 +19,8 @@ namespace Assets.Scripts.UI
         private static readonly Color Stone = new Color32(128, 128, 128, 255);
         private UnityManager manager;
         private GameObject canvasRoot;
+        private GameObject initialLoadBackdrop;
+        private Text initialLoadNotice;
         private GameObject shield;
         private GameObject menu;
         private GameObject confirmation;
@@ -201,6 +203,37 @@ namespace Assets.Scripts.UI
             shield.SetActive(false);
             confirmation.SetActive(false);
             SetNavigation(false);
+            if (owner.AwaitingInitialLoad && owner.InteractiveUI && owner.SaveLoadPicker != null)
+                ShowInitialLoadBackdrop(owner.SaveLoadPicker.transform);
+        }
+
+        private void ShowInitialLoadBackdrop(Transform picker)
+        {
+            // The provisional world, minimap and treasury are on a different canvas.
+            // Stay behind the real picker, including while it is cleared for a retry.
+            initialLoadBackdrop = Panel(picker.parent, "InitialLoadBackdrop", new Color32(34, 35, 37, 255));
+            var rect = (RectTransform)initialLoadBackdrop.transform;
+            Stretch(rect);
+            rect.SetSiblingIndex(picker.GetSiblingIndex());
+            var label = new GameObject("InitialLoadNotice", typeof(RectTransform), typeof(Text));
+            label.transform.SetParent(rect, false);
+            initialLoadNotice = label.GetComponent<Text>();
+            initialLoadNotice.font = font;
+            initialLoadNotice.fontSize = 22;
+            initialLoadNotice.alignment = TextAnchor.MiddleCenter;
+            initialLoadNotice.supportRichText = false;
+            initialLoadNotice.raycastTarget = false;
+            initialLoadNotice.text = "Loading the game...";
+            var area = initialLoadNotice.rectTransform;
+            area.anchorMin = new Vector2(.05f, .02f);
+            area.anchorMax = new Vector2(.95f, .2f);
+            area.offsetMin = area.offsetMax = Vector2.zero;
+            canvasRoot.SetActive(false);
+        }
+
+        internal void ShowInitialLoadNotice(string message)
+        {
+            if (initialLoadNotice != null) initialLoadNotice.text = message;
         }
 
         private bool CanOpen => manager != null && manager.ExecutionMode == ExecutionMode.Running &&
@@ -217,7 +250,7 @@ namespace Assets.Scripts.UI
 
         private void Update()
         {
-            if (openButton == null) return;
+            if (openButton == null || initialLoadBackdrop != null) return;
             if (savePending) ServicePendingSave();
             openButton.interactable = IsOpen || CanOpen;
             reportsButton.interactable = IsOpen || CanOpen;
@@ -332,6 +365,14 @@ namespace Assets.Scripts.UI
 
         public void ResetForGame()
         {
+            if (initialLoadBackdrop != null)
+            {
+                initialLoadBackdrop.SetActive(false);
+                Destroy(initialLoadBackdrop);
+                initialLoadBackdrop = null;
+                initialLoadNotice = null;
+                canvasRoot.SetActive(true);
+            }
             if (PlayerControls != null) PlayerControls.gameObject.SetActive(false);
             savePending = false;
             exitRequested = false;
@@ -695,6 +736,7 @@ namespace Assets.Scripts.UI
 
         private void OnDestroy()
         {
+            if (initialLoadBackdrop != null) Destroy(initialLoadBackdrop);
             if (canvasRoot != null) Destroy(canvasRoot);
         }
 

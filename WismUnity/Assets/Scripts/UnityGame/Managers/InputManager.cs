@@ -631,7 +631,9 @@ namespace Assets.Scripts.Managers
                 // Launch the SaveLoad picker
                 if (saveLoadPicker.OkCancelResult == OkCancel.None)
                 {
-                    this.unityManager.NotifyUser("Loading the game...");
+                    this.unityManager.NotifyUser(this.unityManager.AwaitingInitialLoad
+                        ? "Choose a saved game to load or cancel to return to setup."
+                        : "Loading the game...");
                     saveLoadPicker.Initialize(this.unityManager, false);
                     SetInputMode(InputMode.LoadGamePicker);
                 }

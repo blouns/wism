@@ -1222,6 +1222,13 @@ public sealed partial class GameSetupPointerMatrixTests
             unity = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
             Assert.That(File.ReadAllBytes(badPath), Is.EqualTo(bytes));
             var picker = unity.SaveLoadPicker;
+            var backdrop = picker.transform.parent.Find("InitialLoadBackdrop") as RectTransform;
+            Assert.That(backdrop, Is.Not.Null);
+            Assert.That(backdrop.GetSiblingIndex(), Is.LessThan(picker.transform.GetSiblingIndex()));
+            Assert.That(backdrop.anchorMin, Is.EqualTo(Vector2.zero));
+            Assert.That(backdrop.anchorMax, Is.EqualTo(Vector2.one));
+            Assert.That(backdrop.GetComponent<Image>().color.a, Is.EqualTo(1f));
+            Assert.That(GameObject.Find("GameMenuCanvas"), Is.Null);
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button2").GetComponent<RectTransform>());
             Assert.That(picker.SelectedIndex, Is.EqualTo(1));
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 2").GetComponent<RectTransform>());
@@ -1231,6 +1238,11 @@ public sealed partial class GameSetupPointerMatrixTests
             yield return null;
             Assert.That(GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>().text,
                 Does.Contain("missing its campaign data").IgnoreCase);
+            var notice = backdrop.Find("InitialLoadNotice").GetComponent<Text>();
+            Assert.That(notice.raycastTarget, Is.False);
+            GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<NotificationBox>().ClearNotification();
+            yield return null;
+            Assert.That(notice.text, Does.Contain("missing its campaign data").IgnoreCase);
             Assert.That(File.ReadAllBytes(brokenSlot), Is.EqualTo(brokenBytes));
             if (cancel)
             {
@@ -1245,6 +1257,8 @@ public sealed partial class GameSetupPointerMatrixTests
                 yield return WaitFor(() => !unity.AwaitingInitialLoad && unity.InputManager.InputMode == InputMode.Game &&
                     unity.InputManager.CanAcceptGameplayInput, "Valid retry after startup rejection");
                 Assert.That(PersistanceManager.GetLastSnapshot().DisplayName, Is.EqualTo("Startup retry"));
+                Assert.That(GameObject.Find("InitialLoadBackdrop"), Is.Null);
+                Assert.That(GameObject.Find("GameMenuCanvas"), Is.Not.Null);
             }
             Assert.That(File.ReadAllBytes(badPath), Is.EqualTo(bytes));
         }
@@ -1319,6 +1333,7 @@ public sealed partial class GameSetupPointerMatrixTests
             Assert.That(Find<Button>("LoadGame").interactable, Is.True, "Load is enabled after bootstrap drains");
             yield return Click(Find<Button>("LoadGame").GetComponent<RectTransform>());
             yield return WaitFor(() => unity.SaveLoadPicker.IsInitialized(), "Cross-world load picker");
+            Assert.That(GameObject.Find("InitialLoadBackdrop"), Is.Null, "Live Load keeps the existing map visible");
             var picker = unity.SaveLoadPicker;
             yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button1").GetComponent<RectTransform>());
             // Mod globals were touched before ValidateLoad refused the snapshot, so the live game is
