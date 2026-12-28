@@ -17,18 +17,11 @@ namespace Assets.Scripts.Editors
             public GameObject[] row;
         }
 
-        public ClanArmy[] rows;
+        public ClanArmy[] rows = Array.Empty<ClanArmy>();
         public int count;
 
-        public ArmyPrefabArrayLayout()
-        {
-            // Player prefabs supply the serialized rows. Loading editor templates here
-            // would read the bundled mod before the campaign has selected a root.
-#if UNITY_EDITOR
-            Initialize();
-#endif
-        }
-
+        // Unity constructs serialized layouts before applying scene data.
+        // Only an explicit authoring action may seed a new layout from disk.
         public void Initialize()
         {
             var modPath = GameManager.DefaultModPath;

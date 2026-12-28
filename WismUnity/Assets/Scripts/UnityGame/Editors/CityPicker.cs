@@ -19,7 +19,17 @@ namespace Assets.Scripts.Editors
 
         public override void OnInspectorGUI()
         {
-            // Draw the default inspector 
+            var entry = (CityEntry)target;
+            var group = entry.GetComponentInParent<CityContainer>();
+            if (group != null && group.BoundNames != null && group.BoundNames.Length > 0)
+            {
+                var used = new HashSet<string>();
+                foreach (var sibling in group.GetComponentsInChildren<CityEntry>(true))
+                    if (sibling != entry) used.Add(sibling.cityShortName);
+                WorldMarkerPicker.Draw(serializedObject, nameof(entry.cityShortName), group.BoundNames, used);
+                return;
+            }
+
             DrawDefaultInspector();
             DrawCityDropDownInspector();
         }

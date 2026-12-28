@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "WismUnity.EditorBridge",
+        "WismUnity.Playground.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

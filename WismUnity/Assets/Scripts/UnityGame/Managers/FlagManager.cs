@@ -9,6 +9,19 @@ namespace Assets.Scripts.Managers
     public class FlagManager : MonoBehaviour
     {
 
+#if UNITY_EDITOR
+        [ContextMenu("Initialize empty Flag layout from bundled data")]
+        private void InitializeEmptyLayout()
+        {
+            if (Application.isPlaying || (flagsByClan != null && flagsByClan.rows?.Length > 0)) return;
+            var layout = new FlagPrefabArrayLayout();
+            layout.Initialize();
+            UnityEditor.Undo.RecordObject(this, "Initialize Flag layout");
+            flagsByClan = layout;
+            UnityEditor.PrefabUtility.RecordPrefabInstancePropertyModifications(this);
+        }
+#endif
+
         [SerializeField]
         private FlagPrefabArrayLayout flagsByClan;
 

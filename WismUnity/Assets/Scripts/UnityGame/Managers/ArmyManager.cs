@@ -14,9 +14,24 @@ namespace Assets.Scripts.Managers
     public class ArmyManager : MonoBehaviour
     {
         internal const int ArmySortingOrder = TowerOwnershipVisual.MapSortingOrder + 1;
+#if UNITY_EDITOR
+        [ContextMenu("Initialize empty Army layout from bundled data")]
+        private void InitializeEmptyLayout()
+        {
+            if (Application.isPlaying || (armiesByClan != null && armiesByClan.rows?.Length > 0)) return;
+            var layout = new ArmyPrefabArrayLayout();
+            layout.Initialize();
+            UnityEditor.Undo.RecordObject(this, "Initialize Army layout");
+            armiesByClan = layout;
+            UnityEditor.PrefabUtility.RecordPrefabInstancePropertyModifications(this);
+        }
+#endif
 
         [SerializeField]
         private ArmyPrefabArrayLayout armiesByClan;
+
+        [SerializeField]
+        private GameObject towerPrefab;
 
         private Dictionary<string, GameObject> armiesByClanMap;
         private FlagManager flagManager;
@@ -315,7 +330,7 @@ namespace Assets.Scripts.Managers
                 foreach (var tile in map)
                 {
                     if ((!tile.IsTower() && !tile.IsTowerRazed) || occupied.Contains(new Vector2Int(tile.X, tile.Y))) continue;
-                    var prefab = Resources.Load<GameObject>("RuntimeTower");
+                    var prefab = this.towerPrefab != null ? this.towerPrefab : Resources.Load<GameObject>("RuntimeTower");
                     if (prefab == null) throw new InvalidOperationException("Runtime tower prefab is missing.");
                     var instance = Instantiate(prefab, this.worldTilemap.ConvertGameToUnityVector(tile.X, tile.Y),
                         Quaternion.identity, this.worldTilemap.transform);

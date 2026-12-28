@@ -19,18 +19,11 @@ namespace Assets.Scripts.Editors
 
         private const int MaxFlagSize = 8;
 
-        public ClanFlag[] rows;
+        public ClanFlag[] rows = Array.Empty<ClanFlag>();
         public int count;
 
-        public FlagPrefabArrayLayout()
-        {
-            // Player prefabs supply the serialized rows. Loading editor templates here
-            // would read the bundled mod before the campaign has selected a root.
-#if UNITY_EDITOR
-            Initialize();
-#endif
-        }
-
+        // Unity constructs serialized layouts before applying scene data.
+        // Only an explicit authoring action may seed a new layout from disk.
         public void Initialize()
         {
             var modPath = GameManager.DefaultModPath;

@@ -2,6 +2,8 @@
 
 public class CityContainer : MonoBehaviour
 {
+    [HideInInspector] public string[] BoundNames;
+
     [SerializeField]
     public bool ImportCitesFromTilemap;
 

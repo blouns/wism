@@ -469,10 +469,10 @@ namespace WismUnity.Playground
             return tilemap;
         }
 
-        static void PaintTerrain(Tilemap tilemap, IReadOnlyList<JObject> tiles, int mapHeight)
+        static void PaintTerrain(Tilemap tilemap, IReadOnlyList<JObject> tiles, int mapHeight, SceneBindings bindings = null)
         {
             tilemap.ClearAllTiles();
-            var tileAssets = LoadTileAssets();
+            var tileAssets = bindings?.Tiles ?? LoadTileAssets();
             foreach (var tile in tiles)
             {
                 var terrain = tile.Value<string>("TerrainShortName") ?? "Grass";
@@ -481,7 +481,7 @@ namespace WismUnity.Playground
                     tileAsset = tileAssets["Grass"];
                 }
 
-                tilemap.SetTile(new Vector3Int(tile.Value<int>("X"), ToUnityY(tile.Value<int>("Y"), mapHeight), 0), tileAsset);
+                tilemap.SetTile(new Vector3Int(tile.Value<int>("X"), bindings == null ? ToUnityY(tile.Value<int>("Y"), mapHeight) : tile.Value<int>("Y"), 0), tileAsset);
             }
 
             tilemap.CompressBounds();
@@ -595,20 +595,20 @@ namespace WismUnity.Playground
 
             return count;
         }
-        static void RebuildCityObjects(Scene scene, Tilemap tilemap, IReadOnlyList<JObject> cities, int mapHeight)
+        static void RebuildCityObjects(Scene scene, Tilemap tilemap, IReadOnlyList<JObject> cities, int mapHeight, SceneBindings bindings = null)
         {
             var container = EnsureSceneContainer<CityContainer>(scene, "Cities");
             ClearChildren(container);
-            var tileAssets = LoadTileAssets();
-            var markerPrefab = GetCityMarkerPrefab(container);
+            var tileAssets = bindings?.Tiles ?? LoadTileAssets();
+            var markerPrefab = bindings == null ? GetCityMarkerPrefab(container) : bindings.Markers["City"];
 
             foreach (var city in cities)
             {
                 var x = city.Value<int>("X");
-                var y = ToUnityY(city.Value<int>("Y"), mapHeight);
+                var y = bindings == null ? ToUnityY(city.Value<int>("Y"), mapHeight) : city.Value<int>("Y");
                 var clan = city.Value<string>("ClanName") ?? "Neutral";
                 var shortName = city.Value<string>("ShortName") ?? "City";
-                var cityTile = FindCityTile(tileAssets, clan);
+                var cityTile = bindings == null ? FindCityTile(tileAssets, clan) : bindings.Cities[clan];
                 tilemap.SetTile(new Vector3Int(x, y, 0), cityTile);
                 tilemap.SetTile(new Vector3Int(x, y - 1, 0), cityTile);
                 tilemap.SetTile(new Vector3Int(x + 1, y, 0), cityTile);
@@ -623,15 +623,15 @@ namespace WismUnity.Playground
             }
         }
 
-        static void RebuildLocationObjects(Scene scene, Tilemap tilemap, IReadOnlyList<JObject> locations, int mapHeight)
+        static void RebuildLocationObjects(Scene scene, Tilemap tilemap, IReadOnlyList<JObject> locations, int mapHeight, SceneBindings bindings = null)
         {
             var container = EnsureSceneContainer<LocationContainer>(scene, "Locations");
             ClearChildren(container);
-            var tileAssets = LoadTileAssets();
+            var tileAssets = bindings?.Tiles ?? LoadTileAssets();
             foreach (var location in locations)
             {
                 var x = location.Value<int>("X");
-                var y = ToUnityY(location.Value<int>("Y"), mapHeight);
+                var y = bindings == null ? ToUnityY(location.Value<int>("Y"), mapHeight) : location.Value<int>("Y");
                 var shortName = location.Value<string>("ShortName") ?? "Location";
                 var visualTerrain = ResolveLocationVisualTerrain(location);
                 if (tileAssets.TryGetValue(visualTerrain, out var tileAsset))
@@ -639,7 +639,7 @@ namespace WismUnity.Playground
                     tilemap.SetTile(new Vector3Int(x, y, 0), tileAsset);
                 }
 
-                var go = InstantiateMarker(GetLocationMarkerPrefab(visualTerrain), scene, container.transform, shortName);
+                var go = InstantiateMarker(bindings == null ? GetLocationMarkerPrefab(visualTerrain) : bindings.Markers[visualTerrain], scene, container.transform, shortName);
                 go.tag = "Location";
                 go.transform.position = GetCellCenter(tilemap, new Vector3Int(x, y, 0));
                 go.transform.localScale = Vector3.one;

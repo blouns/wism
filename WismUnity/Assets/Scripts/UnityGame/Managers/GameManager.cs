@@ -472,7 +472,9 @@ namespace Assets.Scripts.Managers
             var explicitScene = savedSelection == null ? null : UnityModKitSelection.Inspect(
                 savedSelection.ProfileId, savedSelection.PackIds, savedSelection.World, savedRoot).unityScene;
             var savedScene = UnityWorldSceneCatalog.Resolve(savedWorld, explicitScene);
-            if (savedScene == null) throw new System.IO.InvalidDataException("The saved world's scene is not included in this build.");
+            if (savedScene == null)
+                throw new Wism.Client.Data.SaveCompatibilityException(
+                    $"This build lacks the scene for {savedWorld}. Use a build with that world or choose another save.");
             return savedScene;
         }
 

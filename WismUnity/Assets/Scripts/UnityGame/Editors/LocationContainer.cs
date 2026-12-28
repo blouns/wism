@@ -4,6 +4,8 @@ namespace Assets.Scripts.Editors
 {
     public class LocationContainer : MonoBehaviour
     {
+        [HideInInspector] public string[] BoundNames;
+
         [SerializeField]
         public bool ImportLocationsFromTilemap;
 
