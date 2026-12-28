@@ -148,6 +148,7 @@ public sealed partial class ArmyUiInputTests
                 var messagePrefix = failure == "tampered" ? "Save integrity or format check failed." :
                     failure == "deep-random" ? "Invalid campaign state" :
                     failure == "deep-city" ? "Invalid city position" :
+                    failure == "world" ? "This build lacks the scene for UnavailableSaveWorld. Use a build with that world or choose another save." :
                     failure == "future-format" ? "This save requires a newer WISM save reader." :
                     failure == "invalid-format" ? "This save has an invalid compatibility version." :
                     failure == "missing-core" ? "This save is missing its campaign data." : "Could not load the game.";
