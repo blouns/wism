@@ -47,16 +47,23 @@ namespace Assets.Scripts.Telemetry
         private int snapshotRequested;
 
         // Consumed on the game thread before building, so a concurrent join stays pending.
-        public bool ConsumeSnapshotRequest() => Interlocked.Exchange(ref this.snapshotRequested, 0) != 0;
+        public bool ConsumeSnapshotRequest()
+        {
+            if (!listening && fallbackPublisher is NamedPipeSnapshotPublisher pipe)
+                return !disposed && pipe.Poll(consumeJoin: true);
+            return Interlocked.Exchange(ref this.snapshotRequested, 0) != 0;
+        }
 
-        // Keep fallback transports fully populated; their consumers are not visible here.
+        // Legacy fallback transports have no way to report their consumers.
         public bool NeedsInfluenceSnapshot
         {
             get
             {
                 lock (this.clientsLock)
                 {
-                    return !this.disposed && (!this.listening || this.clients.Count > 0);
+                    if (disposed) return false;
+                    if (listening) return clients.Count > 0;
+                    return !(fallbackPublisher is NamedPipeSnapshotPublisher pipe) || pipe.Poll();
                 }
             }
         }
@@ -183,6 +190,7 @@ namespace Assets.Scripts.Telemetry
                 client.Dispose();
             }
 
+            (this.fallbackPublisher as NamedPipeSnapshotPublisher)?.Dispose();
             this.cancellationTokenSource.Dispose();
         }
 

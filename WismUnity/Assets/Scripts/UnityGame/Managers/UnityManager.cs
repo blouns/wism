@@ -360,7 +360,7 @@ namespace Assets.Scripts.Managers
             this.socketTelemetryPublisher = new UnitySocketTelemetryPublisher(
                 this.GameManager.LoggerFactory,
                 telemetryContext,
-                new NamedPipeTelemetryPublisher(this.GameManager.LoggerFactory, telemetryContext));
+                new NamedPipeSnapshotPublisher(this.GameManager.LoggerFactory, telemetryContext));
             var emitter = new MapSnapshotEmitter(
                 this.GameManager.LoggerFactory,
                 telemetryContext,
