@@ -20,6 +20,52 @@ using Wism.Client.MapObjects;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator CampaignSave_TurnStartsCancelAndRestorePreviousWithoutRotating()
+    {
+        using (var saves = new SaveDirectoryScope("normal-turn-starts"))
+        {
+            yield return SavePermitTestWait.Until(unity, "Turn start");
+            var first = Game.Current.GetCurrentPlayer();
+            var gold = first.Gold;
+            Assert.That(PersistanceManager.SaveHumanTurnStart(unity), Is.True);
+            PersistanceManager.Save("WISM8.SAV", "Manual save", unity);
+            var manual = Path.Combine(saves.Directory, "WISM8.SAV");
+            var original = File.ReadAllBytes(manual);
+            manager.EndTurn();
+            yield return WaitFor(() => Game.Current.GetCurrentPlayer() != first);
+            var second = Game.Current.GetCurrentPlayer();
+            yield return DriveStartupUntil(() => unity.HasCurrentSavePermit(), null);
+            var path = AutosavePath(saves.Directory);
+            var pair = File.ReadAllBytes(path);
+            unity.InteractiveUI = true;
+            yield return null;
+            yield return Click(MenuPoint("OpenGameMenu"));
+            yield return Click(MenuPoint("LoadGame"));
+            var picker = unity.SaveLoadPicker;
+            yield return WaitFor(() => input.InputMode == InputMode.LoadGamePicker && picker.IsInitialized());
+            Button ButtonNamed(string name) => picker.transform.Find(name).GetComponent<Button>();
+            yield return PressJourneyButton(ButtonNamed("Autosaves"));
+            Assert.That(ButtonNamed("LatestTurn").GetComponentInChildren<Text>().text, Does.Contain(second.Clan.ShortName));
+            Assert.That(ButtonNamed("PreviousTurn").GetComponentInChildren<Text>().text, Does.Contain(first.Clan.ShortName));
+            Assert.That(ButtonNamed("LoadButton").interactable, Is.False);
+            yield return PressJourneyButton(ButtonNamed("LatestTurn"));
+            yield return PressJourneyButton(ButtonNamed("CancelButton"));
+            Assert.That(ButtonNamed("Button8").gameObject.activeInHierarchy, Is.True);
+            Assert.That(ButtonNamed("LoadButton").interactable, Is.False);
+            Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(second));
+            yield return PressJourneyKey(Key.A);
+            yield return PressJourneyKey(Key.Digit2);
+            Assert.That(ButtonNamed("LoadButton").interactable, Is.True);
+            yield return PressJourneyKey(Key.R);
+            yield return WaitFor(() => Game.Current.GetCurrentPlayer().Clan.ShortName == first.Clan.ShortName &&
+                input.InputMode == InputMode.Game && unity.HasCurrentSavePermit());
+            Assert.That(Game.Current.GetCurrentPlayer().Gold, Is.EqualTo(gold));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(pair));
+            Assert.That(File.ReadAllBytes(manual), Is.EqualTo(original));
+        }
+    }
+
+    [UnityTest]
     public IEnumerator CampaignSave_EditingLastFieldCannotOverwriteThePreviouslySelectedSlot()
     {
         var directory = Path.Combine(Application.temporaryCachePath, "SlotTarget-" + Guid.NewGuid().ToString("N"));

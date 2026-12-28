@@ -251,6 +251,7 @@ namespace Assets.Scripts.Managers
                     HandleSaveLoadPicker(true);
                     break;
                 case InputMode.LoadGamePicker:
+                    this.unityManager.SaveLoadPicker.HandleTurnStartKeys();
                     HandleSaveLoadPicker(false);
                     break;
                 case InputMode.WaitForKey:
@@ -652,11 +653,15 @@ namespace Assets.Scripts.Managers
                 else if (saveLoadPicker.OkCancelResult == OkCancel.Ok)
                 {
                     var filename = saveLoadPicker.GetCurrentFilename();
+                    var turnStart = saveLoadPicker.HasChosenTurnStart;
                     var failed = false;
                     var rejectedBeforeMutation = false;
                     try
                     {
-                        this.GameManager.LoadGame(filename);
+                        if (turnStart)
+                            this.GameManager.LoadPreparedGame(saveLoadPicker.ReadChosenTurnStart(this.unityManager));
+                        else
+                            this.GameManager.LoadGame(filename);
                     }
                     catch (GameManager.LoadMutationFailedException error)
                     {
@@ -688,11 +693,12 @@ namespace Assets.Scripts.Managers
                     finally
                     {
                         saveLoadPicker.Clear();
-                        if (rejectedBeforeMutation && this.unityManager.AwaitingInitialLoad && !this.unityManager.IsExecutionHalted)
+                        if (rejectedBeforeMutation && (this.unityManager.AwaitingInitialLoad || turnStart) && !this.unityManager.IsExecutionHalted)
                         {
                             // Keep the refusal visible. Opening through the normal command would replace it
                             // with the loading notice, and cancelling would unload the scene.
                             saveLoadPicker.Initialize(this.unityManager, false);
+                            if (turnStart) saveLoadPicker.ShowTurnStarts();
                             SetInputMode(InputMode.LoadGamePicker);
                         }
                         else if (failed && this.unityManager.AwaitingInitialLoad)

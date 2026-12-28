@@ -9,7 +9,7 @@ using UnityEngine.UI;
 
 namespace Assets.Scripts.UI
 {
-    public class SaveLoadPicker : MonoBehaviour
+    public partial class SaveLoadPicker : MonoBehaviour
     {
         public readonly string DefaultFilenameFormat = "WISM{0}.SAV";
         public const int MaxSaveNameLength = 32;
@@ -44,6 +44,8 @@ namespace Assets.Scripts.UI
             this.SelectedIndex = -1;
             this.OkCancelResult = OkCancel.Picking;
             this.isSaving = isSaving;
+            this.owner = unityGame;
+            ResetTurnStarts();
             ShowNameNeeded(false);
 
             if (this.isSaving)
@@ -143,6 +145,13 @@ namespace Assets.Scripts.UI
 
         public void Ok()
         {
+            if (this.showingTurnStarts)
+            {
+                if (this.chosenTurn == null) return;
+                this.OkCancelResult = OkCancel.Ok;
+                Close();
+                return;
+            }
             if (this.SelectedIndex < 0)
             {
                 // Nothing to select
@@ -162,6 +171,12 @@ namespace Assets.Scripts.UI
 
         public void Cancel()
         {
+            if (this.showingTurnStarts)
+            {
+                ResetTurnStarts();
+                this.turnStartsButton.Select();
+                return;
+            }
             this.SelectedIndex = -1;
             this.OkCancelResult = OkCancel.Cancel;
             Close();
@@ -323,6 +338,12 @@ namespace Assets.Scripts.UI
 
         public void Clear()
         {
+            this.chosenTurn = null;
+            if (this.latestTurn != null)
+            {
+                this.latestTurn.onClick.RemoveAllListeners();
+                this.previousTurn.onClick.RemoveAllListeners();
+            }
             this.SelectedIndex = -1;
             this.OkCancelResult = OkCancel.None;
         }

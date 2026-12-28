@@ -79,7 +79,23 @@ namespace Assets.Scripts.Managers
 
         public static UnityGameEntity ReadAutosaveEntities(bool previous, UnityManager unityGame)
         {
-            return DeserializeEntities(GetAutosave().ReadGeneration(previous).SnapshotJson, unityGame);
+            return ReadTurnStart(GetAutosave().ReadGeneration(previous), unityGame);
+        }
+
+        internal static HumanTurnAutosave.Generation TurnStart(bool previous) =>
+            GetAutosave().ReadGeneration(previous);
+
+        internal static UnityGameEntity ReadTurnStart(HumanTurnAutosave.Generation entry, UnityManager unityGame)
+        {
+            var saved = DeserializeEntities(entry.SnapshotJson, unityGame);
+            var game = saved.WismGameEntity;
+            if (game?.Players == null || game.CurrentPlayerIndex < 0 || game.CurrentPlayerIndex >= game.Players.Length)
+                throw new InvalidDataException("Missing turn-start player.");
+            var player = game.Players[game.CurrentPlayerIndex];
+            if (player == null || !player.IsHuman || player.IsDead || player.Turn != entry.Turn ||
+                !string.Equals(player.ClanShortName, entry.HumanId, StringComparison.Ordinal))
+                throw new InvalidDataException("The autosave does not match its turn-start record.");
+            return saved;
         }
 
         private static HumanTurnAutosave GetAutosave()
