@@ -167,29 +167,47 @@ namespace Wism.Client.AI.Tactical
                 .ThenBy(target => target.Tile.X)
                 .ThenBy(target => target.Tile.Y);
 
-            foreach (var target in candidates)
+            // The built-in routers share the same weighted search. Each candidate
+            // changes only its destination. Keep the search local to this stack
+            // and this decision so later moves and terrain changes are visible.
+            var router = this.pathingStrategy?.GetType();
+            var routes = router == typeof(AStarPathingStrategy) || router == typeof(DijkstraPathingStrategy)
+                ? new DijkstraPathingStrategy().CreateSourceTree(World.Current.Map, armies, ignoreClan: false)
+                : null;
+            try
             {
-                this.pathingStrategy.FindShortestRoute(World.Current.Map, armies, target.Tile,
-                    out var path, out _, ignoreClan: false);
-                if (path == null || path.Count <= 1 || path[1] == null || !path[1].CanTraverseHere(armies) ||
-                    !path[1].HasRoom(armies.Count) ||
-                    path[1].GetAllArmies().Any(army => army.Clan != armies[0].Clan))
-                    continue;
+                foreach (var target in candidates)
+                {
+                    IList<Tile> path;
+                    if (routes == null || !routes.TryFindRoute(target.Tile, out path, out _))
+                    {
+                        this.pathingStrategy.FindShortestRoute(World.Current.Map, armies, target.Tile,
+                            out path, out _, ignoreClan: false);
+                    }
+                    if (path == null || path.Count <= 1 || path[1] == null || !path[1].CanTraverseHere(armies) ||
+                        !path[1].HasRoom(armies.Count) ||
+                        path[1].GetAllArmies().Any(army => army.Clan != armies[0].Clan))
+                        continue;
 
-                // Do not spend movement approaching a known downstream capacity blockage.
-                // Recheck on each decision so a cleared route becomes eligible again.
-                if (path.Skip(1).Any(tile => tile == null || !tile.HasRoom(armies.Count)))
-                    continue;
+                    // Do not spend movement approaching a known downstream capacity blockage.
+                    // Recheck on each decision so a cleared route becomes eligible again.
+                    if (path.Skip(1).Any(tile => tile == null || !tile.HasRoom(armies.Count)))
+                        continue;
 
-                var movable = Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armies, path[1]);
-                if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(movable, path[1]))
-                    continue;
+                    var movable = Game.Current.MovementCoordinator.GetArmiesWithApplicableMoves(armies, path[1]);
+                    if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(movable, path[1]))
+                        continue;
 
-                target.Path = path;
-                return target;
+                    target.Path = path;
+                    return target;
+                }
+
+                return null;
             }
-
-            return null;
+            finally
+            {
+                routes?.Release();
+            }
         }
 
         private static bool BesideDefendedCity(Tile origin, Player player)

@@ -7,6 +7,7 @@ using Wism.Client.AI.Tactical;
 using Wism.Client.Commands.Armies;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
+using Wism.Client.Diagnostics;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -112,6 +113,44 @@ public class RallyDecisionRegressionTests
         Assert.That(module.GenerateBids(World.Current), Is.Empty);
         Assert.That(module.GenerateCommands(new List<Army> { mover }, World.Current), Is.Empty);
     }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void RallySearchVisitsEachTileAtMostOnceAndRechecksAnOpenedCrossing(bool useAStar)
+    {
+        // Two larger stacks lie across a barrier. The final choice on this
+        // bank must remain reachable after the other two searches fail.
+        var mover = AddArmy(player, 8, 5);
+        for (var i = 0; i < 4; i++) AddArmy(player, 3, 5);
+        for (var i = 0; i < 3; i++) AddArmy(player, 4, 7);
+        for (var i = 0; i < 2; i++) AddArmy(player, 13, 5);
+        var map = World.Current.Map;
+        for (var y = 0; y < map.GetLength(1); y++)
+            map[6, y].Terrain = MapBuilder.TerrainKinds["Water"];
+
+        IPathingStrategy strategy = useAStar ? new AStarPathingStrategy() : new DijkstraPathingStrategy();
+        var module = CreateRally(strategy);
+        var group = new List<Army> { mover };
+        MoveOnceCommand Choose() => module.GenerateCommands(group, World.Current).OfType<MoveOnceCommand>().Single();
+        var probe = new PerformanceProbe(_ => { });
+        var previous = PerformanceProbe.Current;
+        try
+        {
+            PerformanceProbe.Current = probe;
+            var east = Choose();
+            Assert.That(east.X, Is.GreaterThan(mover.X));
+            Assert.That(probe.PathQueries, Is.GreaterThanOrEqualTo(3));
+            Assert.That(probe.ExpandedNodes, Is.InRange(1L, (long)map.Length));
+        }
+        finally
+        {
+            PerformanceProbe.Current = previous;
+        }
+
+        map[6, 5].Terrain = MapBuilder.TerrainKinds["Grass"];
+        Assert.That(Choose().X, Is.LessThan(mover.X));
+    }
+
 
     private RallyModule CreateRally(IPathingStrategy pathing = null) => new RallyModule(
         TestUtilities.CreateArmyController(), pathing ?? Game.Current.PathingStrategy,
