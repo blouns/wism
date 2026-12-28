@@ -63,7 +63,8 @@ namespace Assets.Scripts.CommandProcessors
                 var name = TextUtilities.CleanupName(player.Clan.DisplayName);
                 this.waitForAcknowledgment = player.IsHuman && !isEliminated;
                 this.acknowledged = false;
-                this.dismissAt = Time.realtimeSinceStartup + NotificationBox.DefaultInterval;
+                var brief = !player.IsHuman && !isEliminated && this.unityGame.SkipAiPresentation;
+                this.dismissAt = Time.realtimeSinceStartup + (brief ? 0.75f : NotificationBox.DefaultInterval);
 
                 if (this.waitForAcknowledgment)
                 {

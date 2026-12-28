@@ -49,6 +49,29 @@ public sealed partial class ArmyUiInputTests
         yield return VerifyTimedTurnAnnouncement(true);
     }
 
+    [UnityTest]
+    public IEnumerator TurnAnnouncement_OnlyUnobservedAiUsesShorterPlayback()
+    {
+        unity.enabled = false;
+        unity.InteractiveUI = true;
+        var player = Game.Current.GetCurrentPlayer();
+        manager.StandardTime = 0.25f;
+        foreach (var human in new[] { false, true })
+        foreach (var movement in new[] { false, true })
+        foreach (var combat in new[] { false, true })
+        {
+            player.IsHuman = human;
+            unity.ObserveAiMovement = movement;
+            unity.ShowAiCombat = combat;
+            unity.SetTime(manager.WarTime);
+            Assert.That(Time.fixedDeltaTime, Is.EqualTo(manager.WarTime).Within(0.001f));
+            unity.SetTime(manager.StandardTime);
+            var expected = human || movement || combat ? manager.StandardTime : 0.15f;
+            Assert.That(Time.fixedDeltaTime, Is.EqualTo(expected).Within(0.001f));
+        }
+        yield return null;
+    }
+
     private IEnumerator VerifyTimedTurnAnnouncement(bool eliminated)
     {
         unity.enabled = false;

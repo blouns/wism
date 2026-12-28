@@ -653,6 +653,8 @@ namespace Assets.Scripts.Managers
             try
             {
                 FixedUpdateCore();
+                if (this.isInitialized && this.usingStandardTime)
+                    ApplyStandardTime();
             }
             catch (Exception ex)
             {
@@ -1535,9 +1537,26 @@ namespace Assets.Scripts.Managers
             return this.worldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
         }
 
+        private bool usingStandardTime;
+
+        internal bool SkipAiPresentation =>
+            this.InteractiveUI && !this.ObserveAiMovement && !this.ShowAiCombat;
+
+        private void ApplyStandardTime()
+        {
+            // Pace one command per tick. Battle playback has its own explicit interval.
+            var interval = this.GameManager.StandardTime;
+            if (SkipAiPresentation && !this.AwaitingInitialLoad && Game.IsInitialized() &&
+                Game.Current.GameState != GameState.GameOver && Game.Current.GetCurrentPlayer()?.IsHuman == false)
+                interval = Mathf.Min(interval, 0.15f);
+            if (Time.fixedDeltaTime != interval) Time.fixedDeltaTime = interval;
+        }
+
         public void SetTime(float time)
         {
-            Time.fixedDeltaTime = time;
+            this.usingStandardTime = this.GameManager != null && time == this.GameManager.StandardTime;
+            if (this.usingStandardTime) ApplyStandardTime();
+            else Time.fixedDeltaTime = time;
         }
 
         public void SetProductionMode(ProductionMode mode)
