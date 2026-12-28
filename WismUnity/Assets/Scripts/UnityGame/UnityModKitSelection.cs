@@ -13,7 +13,7 @@ namespace Assets.Scripts.UnityGame.ModKit
 {
     public static class UnityModKitSelection
     {
-        public const string PluginModRoot = @"Assets\Plugins\WismClient\Mods";
+        public const string PluginModRoot = "Assets/Plugins/WismClient/Mods";
 
         /// <summary>Command-line switch that picks a named mod root for new games: -wismModRoot &lt;id&gt;.</summary>
         public const string ClassicId = "warlords-classic";

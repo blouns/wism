@@ -35,7 +35,7 @@ namespace Assets.Scripts.Managers
         public const int MaxArmies = Army.MaxArmies;
         public readonly static string DefaultWorld = @"Illuria";
         public readonly static string DefaultModPath = UnityModKitSelection.PluginModRoot;
-        public readonly static string DefaultWorldModPath = @$"{DefaultModPath}\{ModFactory.WorldsPath}\{DefaultWorld}";
+        public readonly static string DefaultWorldModPath = System.IO.Path.Combine(DefaultModPath, ModFactory.WorldsPath, DefaultWorld);
 
         [SerializeField]
         private string worldName = DefaultWorld;

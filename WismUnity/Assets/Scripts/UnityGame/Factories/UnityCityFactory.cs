@@ -46,7 +46,7 @@ namespace Assets.Scripts.UnityGame.Factories
             this.debugManager.LogInformation("Initialized City GameObjects: " + cityCount);
 
             // Set the coordinates for the cities
-            var path = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{worldName}";
+            var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, worldName);
             var cityInfos = new List<CityInfo>(ModFactory.LoadCityInfos(path));
             this.debugManager.LogInformation("Loaded CityInfos: " + path);
 

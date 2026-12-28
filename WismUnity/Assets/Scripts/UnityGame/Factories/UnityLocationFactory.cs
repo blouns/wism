@@ -46,7 +46,7 @@ namespace Assets.Scripts.UnityGame.Factories
             this.debugManager.LogInformation("Initialized Location GameObjects: " + locationCount);
 
             // Set the coordinates for the locations
-            var path = $@"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{worldName}";
+            var path = System.IO.Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, worldName);
             var locationInfos = new List<LocationInfo>(
                 (IEnumerable<LocationInfo>)ModFactory.LoadLocationInfos(path));
             this.debugManager.LogInformation("Loaded LocationInfos: " + path);

@@ -318,7 +318,7 @@ public class GameSetup : MonoBehaviour
         try
         {
             cityInfos = ModFactory.LoadCityInfos(
-            @$"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{settings.WorldName}");
+                Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, settings.WorldName));
         }
         catch
         {
@@ -592,7 +592,7 @@ public class GameSetup : MonoBehaviour
     {
         try
         {
-            var cityInfos = ModFactory.LoadCityInfos(@$"{ModFactory.ModPath}\{ModFactory.WorldsPath}\{world}");
+            var cityInfos = ModFactory.LoadCityInfos(Path.Combine(ModFactory.ModPath, ModFactory.WorldsPath, world));
             return new HashSet<string>(
                 cityInfos
                     .Where(city => !string.IsNullOrWhiteSpace(city.ClanName) && !string.Equals(city.ClanName, "Neutral", StringComparison.OrdinalIgnoreCase))
