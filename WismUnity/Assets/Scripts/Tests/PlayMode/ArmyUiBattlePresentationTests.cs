@@ -56,6 +56,7 @@ public sealed partial class ArmyUiInputTests
         unity.InteractiveUI = true;
         var player = Game.Current.GetCurrentPlayer();
         manager.StandardTime = 0.25f;
+        manager.WarTime = 1f;
         foreach (var human in new[] { false, true })
         foreach (var movement in new[] { false, true })
         foreach (var combat in new[] { false, true })

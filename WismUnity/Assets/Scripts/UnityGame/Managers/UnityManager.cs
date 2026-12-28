@@ -653,8 +653,8 @@ namespace Assets.Scripts.Managers
             try
             {
                 FixedUpdateCore();
-                if (this.isInitialized && this.usingStandardTime)
-                    ApplyStandardTime();
+                if (this.isInitialized && this.standardPlaybackInterval > FastAiInterval)
+                    RefreshAiPlayback();
             }
             catch (Exception ex)
             {
@@ -1537,26 +1537,31 @@ namespace Assets.Scripts.Managers
             return this.worldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
         }
 
-        private bool usingStandardTime;
+        private const float FastAiInterval = 0.15f;
+        private float standardPlaybackInterval;
+        private bool fastAiPlayback;
 
         internal bool SkipAiPresentation =>
             this.InteractiveUI && !this.ObserveAiMovement && !this.ShowAiCombat;
 
-        private void ApplyStandardTime()
+        private void RefreshAiPlayback()
         {
-            // Pace one command per tick. Battle playback has its own explicit interval.
-            var interval = this.GameManager.StandardTime;
-            if (SkipAiPresentation && !this.AwaitingInitialLoad && Game.IsInitialized() &&
-                Game.Current.GameState != GameState.GameOver && Game.Current.GetCurrentPlayer()?.IsHuman == false)
-                interval = Mathf.Min(interval, 0.15f);
-            if (Time.fixedDeltaTime != interval) Time.fixedDeltaTime = interval;
+            // Keep one command per tick. Only update the clock on a presentation
+            // transition, and never override an explicit battle interval.
+            bool fast = SkipAiPresentation && !this.AwaitingInitialLoad && Game.IsInitialized() &&
+                Game.Current.GameState != GameState.GameOver && Game.Current.GetCurrentPlayer()?.IsHuman == false;
+            if (fast == this.fastAiPlayback) return;
+            this.fastAiPlayback = fast;
+            Time.fixedDeltaTime = fast ? FastAiInterval : this.standardPlaybackInterval;
         }
 
         public void SetTime(float time)
         {
-            this.usingStandardTime = this.GameManager != null && time == this.GameManager.StandardTime;
-            if (this.usingStandardTime) ApplyStandardTime();
-            else Time.fixedDeltaTime = time;
+            Time.fixedDeltaTime = time;
+            this.fastAiPlayback = false;
+            this.standardPlaybackInterval = this.GameManager != null && time == this.GameManager.StandardTime
+                ? time : 0f;
+            if (this.standardPlaybackInterval > FastAiInterval) RefreshAiPlayback();
         }
 
         public void SetProductionMode(ProductionMode mode)
