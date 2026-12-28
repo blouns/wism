@@ -102,6 +102,13 @@ namespace Assets.Scripts.Tilemaps
         /// Classic draws terrain and sites from the selected world before CityManager applies ownership.
         /// Other named roots without sheet art can reuse matching tiles from the scene.
         /// </summary>
+        internal void PaintSavedWorld(string modPath, string worldName)
+        {
+            // Repaint only. The load command restores occupants, boons and RNG.
+            if (ShouldBuildFromMapJson(modPath, worldName))
+                CreateGameMapFromMapJson(modPath, worldName, out _);
+        }
+
         private Tile[,] CreateGameMapFromMapJson(string modPath, string worldName, out int repainted)
         {
             var entity = WorldMapJson.Read(modPath, worldName);

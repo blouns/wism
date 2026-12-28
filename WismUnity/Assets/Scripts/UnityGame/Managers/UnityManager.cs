@@ -302,7 +302,7 @@ namespace Assets.Scripts.Managers
             {
                 try
                 {
-                    if (preparedSnapshot != null) this.GameManager.LoadPreparedGame(preparedSnapshot);
+                    if (preparedSnapshot != null) this.GameManager.LoadPreparedGame(preparedSnapshot, enteringScene: true);
                     else this.GameManager.LoadGame(filename);
                 }
                 catch (GameManager.LoadMutationFailedException error) when (!this.recoveringFromFault)
@@ -418,7 +418,10 @@ namespace Assets.Scripts.Managers
             else
             {
                 this.DebugManager.LogInformation("Loading a game...");
-                GetComponent<UnityGameFactory>().LoadNewGame();
+                // The picker needs a placeholder. A scene transfer already has a
+                // snapshot and must not paint this scene using the previous root.
+                if (gameSettings.PreparedLoadSnapshot == null)
+                    GetComponent<UnityGameFactory>().LoadNewGame();
             }
 
         }

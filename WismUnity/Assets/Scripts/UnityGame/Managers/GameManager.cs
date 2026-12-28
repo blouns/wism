@@ -353,7 +353,7 @@ namespace Assets.Scripts.Managers
             LoadPreparedGame(snapshot);
         }
 
-        internal void LoadPreparedGame(UnityGameEntity snapshot)
+        internal void LoadPreparedGame(UnityGameEntity snapshot, bool enteringScene = false)
         {
             if (HasPendingLoad) throw new System.IO.InvalidDataException("Another saved game is still loading.");
             var unityGame = UnityUtilities.GameObjectHardFind("UnityManager")
@@ -366,17 +366,24 @@ namespace Assets.Scripts.Managers
                 var preparation = new PendingLoad(this, snapshot);
                 try
                 {
-                    if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
-                    else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, null);
-                    Wism.Client.Factories.GameFactory.ValidateLoad(snapshot.WismGameEntity);
+                    try
+                    {
+                        if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
+                        else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, null);
+                        // Reconstruction uses the active terrain and clan catalogs.
+                        MapBuilder.Initialize();
+                        Wism.Client.Factories.GameFactory.ValidateLoad(snapshot.WismGameEntity);
+                    }
+                    finally
+                    {
+                        preparation.Restore(this);
+                        MapBuilder.Initialize();
+                    }
                 }
                 catch (Exception error)
                 {
-                    // Globals were already replaced; restoration is best effort, so the owner halts.
-                    preparation.Restore(this);
                     throw new LoadMutationFailedException("The saved campaign could not be reconstructed.", error);
                 }
-                preparation.Restore(this);
 
                 // Carry the checked snapshot, not a filename that may change during transition.
                 UnityManager.SetNewGameSettings(new Assets.Scripts.UnityGame.Persistance.Entities.UnityNewGameEntity
@@ -392,6 +399,11 @@ namespace Assets.Scripts.Managers
             {
                 if (savedSelection == null) ApplyLegacySaveModContext(unityGame, snapshot);
                 else UnityModKitSelection.ApplySavedSelection(unityGame, loadSelection, null);
+                if (enteringScene)
+                {
+                    MapBuilder.Initialize();
+                    unityGame.WorldTilemap.PaintSavedWorld(this.ModPath, this.WorldName);
+                }
                 this.pendingLoads.Add(command, pending);
                 this.commandController.AddCommand(command);
             }
