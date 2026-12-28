@@ -302,7 +302,7 @@ namespace Assets.Scripts.Managers
             {
                 try
                 {
-                    if (preparedSnapshot != null) this.GameManager.LoadPreparedGame(preparedSnapshot, enteringScene: true);
+                    if (preparedSnapshot != null) this.GameManager.LoadTransferredGame(preparedSnapshot);
                     else this.GameManager.LoadGame(filename);
                 }
                 catch (GameManager.LoadMutationFailedException error) when (!this.recoveringFromFault)

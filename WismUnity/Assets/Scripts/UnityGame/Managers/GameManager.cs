@@ -353,7 +353,13 @@ namespace Assets.Scripts.Managers
             LoadPreparedGame(snapshot);
         }
 
-        internal void LoadPreparedGame(UnityGameEntity snapshot, bool enteringScene = false)
+        internal void LoadPreparedGame(UnityGameEntity snapshot)
+            => QueueSnapshot(snapshot, enteringScene: false);
+
+        internal void LoadTransferredGame(UnityGameEntity snapshot)
+            => QueueSnapshot(snapshot, enteringScene: true);
+
+        private void QueueSnapshot(UnityGameEntity snapshot, bool enteringScene)
         {
             if (HasPendingLoad) throw new System.IO.InvalidDataException("Another saved game is still loading.");
             var unityGame = UnityUtilities.GameObjectHardFind("UnityManager")
