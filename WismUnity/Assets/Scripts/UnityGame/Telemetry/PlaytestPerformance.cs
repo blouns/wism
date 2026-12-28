@@ -27,6 +27,7 @@ namespace Assets.Scripts.Telemetry
         private PerformanceProbe probe;
         private string output;
         private long decision, lastFrame, decisionAllocated;
+        private long planningBytes, planningTicks;
         private int checkpoints, lastCheckpointTurn = -1, captures;
         private bool bookmarkPending, captureArmed, capturing;
         private double captureStarted;
@@ -156,13 +157,57 @@ namespace Assets.Scripts.Telemetry
             decisionAllocated = GC.GetAllocatedBytesForCurrentThread();
         }
 
+        // Do not leave the ambient probe or a Unity profiler marker open while the
+        // renderer, menu or other game systems run between parts of a decision.
+        public void BeginSteppedDecision(UnityManager manager)
+        {
+            var previous = PerformanceProbe.Current;
+            try { BeginDecision(manager); }
+            finally { PerformanceProbe.Current = previous; }
+            planningBytes = planningTicks = 0;
+        }
+
+        public bool AdvanceDecision(IEnumerator<bool> plan)
+        {
+            if (!Recording) return plan.MoveNext();
+            var previous = PerformanceProbe.Current;
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                PerformanceProbe.Current = probe;
+                using (PerformanceProbe.Measure("ai-decision-step")) return plan.MoveNext();
+            }
+            finally
+            {
+                PerformanceProbe.Current = previous;
+                planningTicks += Stopwatch.GetTimestamp() - start;
+                planningBytes += GC.GetAllocatedBytesForCurrentThread() - allocated;
+            }
+        }
+
+        public void EndSteppedDecision(IEnumerable<ICommandAction> queued)
+        {
+            if (!Recording) return;
+            if (queued == null)
+            {
+                recorder.Record(new PerformanceSample { Kind = "decision-cancelled", Decision = decision });
+                return;
+            }
+            recorder.Record(new PerformanceSample { Kind = "decision-active", Decision = decision,
+                DurationMs = planningTicks * 1000d / Stopwatch.Frequency, Bytes = planningBytes });
+            EndDecision(queued, planningBytes);
+        }
+
         public void Timing(string name, TimeSpan elapsed)
         {
             if (Recording) recorder.Record(new PerformanceSample { Kind = "timing-alias", Name = name,
                 Decision = decision, DurationMs = elapsed.TotalMilliseconds });
         }
 
-        public void EndDecision(IEnumerable<ICommandAction> queued)
+        public void EndDecision(IEnumerable<ICommandAction> queued) => EndDecision(queued, null);
+
+        private void EndDecision(IEnumerable<ICommandAction> queued, long? activeBytes)
         {
             if (PerformanceProbe.Current == probe) PerformanceProbe.Current = null;
             if (!Recording) return;
@@ -176,7 +221,7 @@ namespace Assets.Scripts.Telemetry
                 count++;
             }
             recorder.Record(new PerformanceSample { Kind = "decision-end", Decision = decision, Count = count,
-                Bytes = GC.GetAllocatedBytesForCurrentThread() - decisionAllocated });
+                Bytes = activeBytes ?? (GC.GetAllocatedBytesForCurrentThread() - decisionAllocated) });
             recorder.Record(new PerformanceSample { Kind = "paths", Decision = decision, PathQueries = probe.PathQueries,
                 ExpandedNodes = probe.ExpandedNodes, GraphCells = probe.GraphCells, Detail = "cache=absent; repeated-query metric unavailable" });
         }

@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Wism.Client.AI.CommandProviders;
+using Wism.Client.Commands;
+using Wism.Client.Commands.Players;
+using Wism.Client.Factories;
 using Wism.Client.AI.Framework;
 using Wism.Client.AI.InfluenceMaps;
 using Wism.Client.AI.Services;
@@ -102,6 +106,91 @@ namespace Wism.Client.Test.AI
             Assert.That(controller.ExecuteTurnAndReturnCommands(World.Current), Is.Empty);
             Assert.That(Field(policy, "decisionThreats"), Is.Null);
             Assert.That(PerformanceProbe.Current, Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PendingPlanPublishesOnlyAtCompletionAndReleasesItsCaches(bool cancel)
+        {
+            var policy = new GarrisonPolicy();
+            var controllers = TestUtilities.CreateControllerProvider();
+            var capture = new CaptureModule(controllers.ArmyController, controllers.CityController, policy, null);
+            var controller = new AiController(new CallbackStrategy(() => { }), new List<ITacticalModule> { capture },
+                new List<ITurnModule>(), null, new NoOpSpatialAdvisor(), garrisonPolicy: policy);
+            var provider = new AdaptaCommandProvider(TestUtilities.CreateLogFactory().CreateLogger(), controller, controllers);
+            var before = controllers.CommandController.GetCommands().Count();
+            using (var steps = provider.GenerateCommandSteps())
+            {
+                Assert.That(steps.MoveNext(), Is.True);
+                Assert.That(Field(capture, "decisionPaths"), Is.Not.Null);
+                Assert.That(provider.GetBufferedCommands(), Is.Empty);
+                Assert.That(controllers.CommandController.GetCommands().Count(), Is.EqualTo(before));
+                if (!cancel)
+                    while (steps.MoveNext()) Assert.That(provider.GetBufferedCommands(), Is.Empty);
+            }
+            Assert.That(Field(policy, "decisionThreats"), Is.Null);
+            Assert.That(Field(capture, "decisionPaths"), Is.Null);
+            if (cancel)
+            {
+                Assert.That(controllers.CommandController.GetCommands().Count(), Is.EqualTo(before));
+                provider.GenerateCommands();
+            }
+            Assert.That(provider.GetBufferedCommands().Single(), Is.TypeOf<EndTurnCommand>());
+            Assert.That(controllers.CommandController.GetCommands().Count(), Is.EqualTo(before + 1));
+        }
+
+        [TestCase("complete")]
+        [TestCase("load")]
+        [TestCase("fault")]
+        public void ProposedProductionDoesNotLeakAcrossPlanningBoundaries(string action)
+        {
+            var controllers = TestUtilities.CreateControllerProvider();
+            var policy = new GarrisonPolicy();
+            var production = new ReviewProductionCommand(controllers.CityController, Game.Current.GetCurrentPlayer());
+            var modules = new List<ITacticalModule>();
+            if (action == "fault") modules.Add(new FaultingModule());
+            var planner = new AiController(new CallbackStrategy(() => { }), modules,
+                new List<ITurnModule> { new ProposedOrder(production) }, null,
+                new NoOpSpatialAdvisor(), garrisonPolicy: policy);
+            var provider = new AdaptaCommandProvider(TestUtilities.CreateLogFactory().CreateLogger(), planner, controllers);
+            var before = controllers.CommandController.GetCommands().Count();
+            using (var steps = provider.GenerateCommandSteps())
+            {
+                Assert.That(steps.MoveNext(), Is.True);
+                Assert.That(controllers.CommandController.GetCommands().Count(), Is.EqualTo(before));
+                Assert.That(provider.GetBufferedCommands(), Is.Empty);
+                if (action == "load")
+                {
+                    var original = Game.Current;
+                    GameFactory.Load(original.Snapshot());
+                    Assert.That(Game.Current, Is.Not.SameAs(original));
+                }
+                if (action == "fault")
+                    Assert.Throws<InvalidOperationException>(() => steps.MoveNext());
+                else
+                    Assert.That(steps.MoveNext(), Is.False);
+            }
+            Assert.That(Field(policy, "decisionThreats"), Is.Null);
+            Assert.That(controllers.CommandController.GetCommands().Count(),
+                Is.EqualTo(before + (action == "complete" ? 1 : 0)));
+            if (action == "complete")
+                Assert.That(provider.GetBufferedCommands().Single(), Is.SameAs(production));
+            else
+                Assert.That(provider.GetBufferedCommands(), Is.Empty);
+        }
+
+        private sealed class ProposedOrder : ITurnModule
+        {
+            private readonly ICommandAction command;
+            public ProposedOrder(ICommandAction command) => this.command = command;
+            public IEnumerable<ICommandAction> GenerateCommands(World world) => new[] { command };
+        }
+
+        private sealed class FaultingModule : ITacticalModule
+        {
+            public IEnumerable<IBid> GenerateBids(World world) => throw new InvalidOperationException("bid failed");
+            public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world) =>
+                throw new AssertionException("A failed bid must not reach command generation.");
         }
 
         private static object Field(object value, string name)

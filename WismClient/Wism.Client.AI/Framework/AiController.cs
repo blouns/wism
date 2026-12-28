@@ -75,16 +75,19 @@ namespace Wism.Client.AI.Framework
         {
             foreach (var module in tacticalModules)
             {
-                List<IBid> generated = null;
-                Measure(
-                    "tactical-bid-generation:" + module.GetType().Name,
-                    () => generated = module.GenerateBids(world)?.ToList() ?? new List<IBid>());
-
-                foreach (var bid in generated)
+                foreach (var bid in ModuleBids(module, world))
                 {
                     yield return bid;
                 }
             }
+        }
+
+        private List<IBid> ModuleBids(ITacticalModule module, World world)
+        {
+            List<IBid> generated = null;
+            Measure("tactical-bid-generation:" + module.GetType().Name,
+                () => generated = module.GenerateBids(world)?.ToList() ?? new List<IBid>());
+            return generated;
         }
 
         public IReadOnlyList<AiDecisionTrace> LastDecisionTraces => lastDecisionTraces;
@@ -92,15 +95,27 @@ namespace Wism.Client.AI.Framework
         public List<ICommandAction> ExecuteTurnAndReturnCommands(World world)
         {
             using (Wism.Client.Diagnostics.PerformanceProbe.Measure("ai-plan-total"))
-            using (this.garrisonPolicy?.BeginDecision())
             using (Wism.Client.AI.Services.CombatEstimator.BeginDecision())
+            {
+                var commands = new List<ICommandAction>();
+                foreach (var _ in PlanSteps(world, commands, false)) { }
+                return commands;
+            }
+        }
+
+        // The board belongs to one decision until its iterator is disposed.
+        // Only instance-owned planning data can survive a suspension.
+        internal IEnumerable<bool> PlanSteps(World world, List<ICommandAction> commands, bool incremental)
+        {
+            using (this.garrisonPolicy?.BeginDecision())
             {
                 var captureScopes = new List<IDisposable>();
                 try
                 {
                     foreach (var capture in this.tacticalModules.OfType<CaptureModule>().Distinct())
                         captureScopes.Add(capture.BeginDecisionPaths());
-                    return this.PlanCommands(world);
+                    foreach (var step in PlanCommands(world, commands, incremental))
+                        yield return step;
                 }
                 finally
                 {
@@ -139,21 +154,20 @@ namespace Wism.Client.AI.Framework
             return pending && current != null && current.GetCities().Count > 0;
         }
 
-        private List<ICommandAction> PlanCommands(World world)
+        private IEnumerable<bool> PlanCommands(World world, List<ICommandAction> commands, bool incremental)
         {
-            var commands = new List<ICommandAction>();
             var traces = new List<AiDecisionTrace>();
             // Let the provider queue its normal EndTurn. Only the engine can
             // eliminate the remaining cityless players and resolve victory.
             if (Game.Current.GameState == GameState.GameOver || AllRivalsAwaitElimination(Game.Current))
             {
                 this.lastDecisionTraces = traces;
-                return commands;
+                yield break;
             }
             if (IslandAssault?.TryPlan(world, commands) == true)
             {
                 this.lastDecisionTraces = traces;
-                return commands;
+                yield break;
             }
             LogDecisionStart(world);
 
@@ -178,15 +192,25 @@ namespace Wism.Client.AI.Framework
             }
 
             List<IBid> bids = null;
-            Measure("tactical-bid-generation", () =>
+            if (incremental)
             {
-                bids = GetBids(world).ToList();
-            });
+                bids = new List<IBid>();
+                foreach (var module in tacticalModules)
+                {
+                    yield return true;
+                    bids.AddRange(ModuleBids(module, world));
+                }
+                yield return true;
+            }
+            else
+            {
+                Measure("tactical-bid-generation", () => bids = GetBids(world).ToList());
+            }
             LogBids("Candidate", bids);
             if (bids.Count == 0)
             {
                 LogDecisionComplete(commands);
-                return commands;
+                yield break;
             }
 
             Measure("strategic-asset-allocation", () => strategicModule.AllocateAssets(bids));
@@ -353,7 +377,6 @@ namespace Wism.Client.AI.Framework
             }
             lastDecisionTraces = traces;
             LogDecisionComplete(commands);
-            return commands;
         }
 
         // Re-evaluate from the board on every batch. The nearby siege can use a

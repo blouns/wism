@@ -34,17 +34,49 @@ namespace Wism.Client.AI.CommandProviders
 
         public void GenerateCommands()
         {
+            if (BeginPlan()) Publish(aiController.ExecuteTurnAndReturnCommands(World.Current));
+        }
+
+        /// <summary>
+        /// Advance on the game thread while the board is unchanged. Dispose before a load
+        /// or external command. No command becomes visible until the last step completes.
+        /// </summary>
+        public IEnumerator<bool> GenerateCommandSteps()
+        {
+            if (!BeginPlan()) yield break;
+            var game = Game.Current;
+            var player = game.GetCurrentPlayer();
+            var turn = player.Turn;
+            var commands = new List<ICommandAction>();
+            using (var plan = aiController.PlanSteps(World.Current, commands, true).GetEnumerator())
+            {
+                while (true)
+                {
+                    // Never keep thread-local combat caches installed across frames.
+                    using (Wism.Client.AI.Services.CombatEstimator.BeginDecision())
+                    {
+                        if (!plan.MoveNext()) break;
+                    }
+                    yield return true;
+                    if (Game.Current != game || game.GameState == GameState.GameOver ||
+                        game.GetCurrentPlayer() != player || player.Turn != turn)
+                        yield break;
+                }
+            }
+            Publish(commands);
+        }
+
+        private bool BeginPlan()
+        {
             bufferedCommands.Clear();
             if (Game.Current.GameState == GameState.GameOver)
-                return;
+                return false;
             logger.LogInformation("AdaptaCommandProvider: Generating AI commands.");
+            return true;
+        }
 
-            // live selection snapshot
-            var current = Game.Current.ArmiesSelected()
-                ? Game.Current.GetSelectedArmies()
-                : new List<Army>();
-
-            var commands = aiController.ExecuteTurnAndReturnCommands(World.Current);
+        private void Publish(List<ICommandAction> commands)
+        {
             if (commands != null && commands.Count > 0)
             {
                 foreach (var command in commands)

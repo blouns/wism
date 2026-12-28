@@ -97,6 +97,12 @@ namespace Assets.Scripts.Managers
 
         // AI
         private AdaptaCommandProvider adaptaProvider;
+        private IEnumerator<bool> activeAiPlan;
+        private PlaytestPerformance planRecorder;
+        private readonly System.Diagnostics.Stopwatch planTimer = new System.Diagnostics.Stopwatch();
+        private int lastPlanFrame = -1;
+        // A soft limit between modules. Never interrupt a module or expose a partial queue.
+        private const double PlanningSliceMs = 8d;
         private float nextAiGenerationTime;
         private const float AiGenerationRetryDelaySeconds = 0.05f;
         private const double SlowAiGenerationWarningMs = 250d;
@@ -332,6 +338,7 @@ namespace Assets.Scripts.Managers
 
         private void InitializeAI()
         {
+            CancelAiPlan();
             //var aiPlayer = Game.Current.Players.FirstOrDefault(p => !p.IsHuman);
             //if (aiPlayer == null)
             //{
@@ -364,6 +371,7 @@ namespace Assets.Scripts.Managers
 
         private void OnDestroy()
         {
+            CancelAiPlan();
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement(clearNotification: false);
             this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation(clearNotification: false);
             this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();
@@ -653,6 +661,10 @@ namespace Assets.Scripts.Managers
 
         private void FixedUpdateCore()
         {
+            if (this.activeAiPlan != null && (!Game.IsInitialized() || Game.Current.GameState == GameState.GameOver ||
+                Game.Current.GetCurrentPlayer()?.IsHuman != false || this.ExecutionMode != ExecutionMode.Running ||
+                this.AwaitingInitialLoad || this.provider.CommandController.CommandExists(this.LastCommandId + 1)))
+                CancelAiPlan();
             // A viewer can join while the human is idle, a menu is open, or play has ended.
             // Only the game thread may read the live world; socket threads merely request it.
             if (this.isInitialized && !this.AwaitingInitialLoad && this.ExecutionMode == ExecutionMode.Running
@@ -712,6 +724,7 @@ namespace Assets.Scripts.Managers
                             break;
                         }
                         GenerateAICommands();
+                        if (this.activeAiPlan != null) break;
                         RunTickCommands();
                         if (this.commandProcessors.OfType<EndTurnProcessor>().FirstOrDefault()?.HasPendingEliminationPresentation != true)
                             this.CampaignPresentation?.PresentPendingOffer();
@@ -747,26 +760,36 @@ namespace Assets.Scripts.Managers
                         return;
                     }
 
-                    var diagnostics = PlaytestPerformance.Instance;
-                    diagnostics?.BeginDecision(this);
-                    var start = System.Diagnostics.Stopwatch.StartNew();
-                    try
+                    if (this.InteractiveUI && this.isActiveAndEnabled)
                     {
-                        if (diagnostics == null) this.adaptaProvider.GenerateCommands();
-                        else diagnostics.Measure("ai-decision", this.adaptaProvider.GenerateCommands);
+                        // FixedUpdate can run several times before a frame is presented.
+                        if (this.lastPlanFrame == Time.frameCount) return;
+                        this.lastPlanFrame = Time.frameCount;
+                        if (!AdvanceAiPlan()) return;
                     }
-                    finally
+                    else
                     {
-                        diagnostics?.EndDecision(this.adaptaProvider.GetBufferedCommands());
+                        CancelAiPlan();
+                        var diagnostics = PlaytestPerformance.Instance;
+                        diagnostics?.BeginDecision(this);
+                        this.planTimer.Restart();
+                        try
+                        {
+                            if (diagnostics == null) this.adaptaProvider.GenerateCommands();
+                            else diagnostics.Measure("ai-decision", this.adaptaProvider.GenerateCommands);
+                        }
+                        finally
+                        {
+                            this.planTimer.Stop();
+                            diagnostics?.EndDecision(this.adaptaProvider.GetBufferedCommands());
+                        }
                     }
-                    start.Stop();
-
-                    if (start.Elapsed.TotalMilliseconds >= SlowAiGenerationWarningMs)
+                    if (this.planTimer.Elapsed.TotalMilliseconds >= SlowAiGenerationWarningMs)
                     {
                         LogInformation(
                             "AI command generation for {0} took {1:0}ms.",
                             currentPlayer.Clan.ShortName,
-                            start.Elapsed.TotalMilliseconds);
+                            this.planTimer.Elapsed.TotalMilliseconds);
                     }
 
                     if (!this.provider.CommandController.CommandExists(this.LastCommandId + 1))
@@ -779,6 +802,58 @@ namespace Assets.Scripts.Managers
                     }
                 }
             }
+        }
+
+        private bool AdvanceAiPlan()
+        {
+            if (this.activeAiPlan == null)
+            {
+                this.activeAiPlan = this.adaptaProvider.GenerateCommandSteps();
+                this.planTimer.Reset();
+                this.planRecorder = PlaytestPerformance.Instance;
+                if (this.planRecorder != null)
+                {
+                    this.planRecorder.BeginSteppedDecision(this);
+                    // The checkpoint can itself take a frame. Keep it separate from planning.
+                    if (this.planRecorder.Recording) return false;
+                }
+            }
+            var started = this.planTimer.Elapsed.TotalMilliseconds;
+            this.planTimer.Start();
+            try
+            {
+                do
+                {
+                    var more = this.planRecorder == null
+                        ? this.activeAiPlan.MoveNext()
+                        : this.planRecorder.AdvanceDecision(this.activeAiPlan);
+                    if (!more)
+                    {
+                        this.planTimer.Stop();
+                        FinishAiPlan(true);
+                        return true;
+                    }
+                }
+                while (this.planTimer.Elapsed.TotalMilliseconds - started < PlanningSliceMs);
+                return false;
+            }
+            finally
+            {
+                this.planTimer.Stop();
+            }
+        }
+
+        private void CancelAiPlan() => FinishAiPlan(false);
+
+        private void FinishAiPlan(bool completed)
+        {
+            var plan = this.activeAiPlan;
+            var recorder = this.planRecorder;
+            this.activeAiPlan = null;
+            this.planRecorder = null;
+            plan?.Dispose();
+            if (recorder != null)
+                recorder.EndSteppedDecision(completed ? this.adaptaProvider.GetBufferedCommands() : null);
         }
 
         // One shared allowance per tick for AI selection bookkeeping, wherever it runs.
@@ -1233,6 +1308,7 @@ namespace Assets.Scripts.Managers
                 $"{error?.GetType().Name}: {error?.Message}";
             Debug.LogError("WISM execution halted " + this.FaultSummary + Environment.NewLine + error);
             RecoveryStep(() => this.DebugManager?.LogInformation("Execution halted " + this.FaultSummary));
+            RecoveryStep(CancelAiPlan);
             RecoveryStep(() => this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement());
             RecoveryStep(() => this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation());
             RecoveryStep(() => this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation());
