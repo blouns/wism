@@ -211,13 +211,16 @@ public sealed partial class ArmyUiInputTests
                 typeof(PersistanceManager).GetMethod("ReadEntities",
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                     .Invoke(null, new object[] { Path.Combine(directory, "WISM1.SAV"), unity }));
-            // Passes the pure preflight (world, camera, selection, names) but cannot be reconstructed.
+            // A missing roster on disk must fail before any change to the live game.
+            var players = snapshot.WismGameEntity.Players;
             snapshot.WismGameEntity.Players = null;
-            Assert.DoesNotThrow(() => InvokeRecoveryFixture(() => typeof(GameManager)
+            Assert.Throws<Wism.Client.Data.SaveCompatibilityException>(() => InvokeRecoveryFixture(() => typeof(GameManager)
                 .GetMethod("PreflightLoadSnapshot",
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic, null,
                     new[] { typeof(Assets.Scripts.Persistance.Entities.UnityGameEntity) }, null)
                 .Invoke(null, new object[] { snapshot })));
+            Assert.That(unity.HasCurrentSavePermit(), Is.True);
+            snapshot.WismGameEntity.Players = players;
 
             bool ignored = LogAssert.ignoreFailingMessages;
             LogAssert.ignoreFailingMessages = true;
@@ -226,6 +229,11 @@ public sealed partial class ArmyUiInputTests
                 InvokeRecoveryFixture(() => typeof(GameManager)
                     .GetMethod("LoadPreparedGame", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                     .Invoke(manager, new object[] { snapshot }));
+                // Only inject the fault after the validated snapshot is queued for reconstruction.
+                var load = manager.ControllerProvider.CommandController.GetLastCommand() as LoadGameCommand;
+                Assert.That(load, Is.Not.Null);
+                Assert.That(load.Snapshot, Is.SameAs(snapshot.WismGameEntity));
+                load.Snapshot.Players = null;
                 yield return WaitFor(() => unity.IsExecutionHalted, () => "Post-mutation load failure did not halt.");
                 Assert.That(PersistanceManager.SaveAuthorization.IsFaulted, Is.True);
                 Assert.That(unity.HasCurrentSavePermit(), Is.False, "A failed partial load is never saveable.");

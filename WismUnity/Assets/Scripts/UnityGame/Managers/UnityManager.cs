@@ -541,6 +541,37 @@ namespace Assets.Scripts.Managers
             }
         }
 
+        // End Turn can advance to a defeated clan before a surrender is accepted.
+        // The result identifies the winner without changing the scheduled turn.
+        private static Player CompletedWinner()
+        {
+            var game = Game.Current;
+            var result = game.VictoryOutcome;
+            if (game.GameState != GameState.GameOver || result == null || result.IsInferred ||
+                (result.OutcomeKind != VictoryOutcomeKind.InspectionMode && result.OutcomeKind != VictoryOutcomeKind.Conquest) ||
+                string.IsNullOrWhiteSpace(result.WinnerClanShortName) || result.WinnerClanShortName == "Neutral")
+                return null;
+
+            Player winner = null;
+            foreach (var player in game.Players)
+            {
+                if (player?.Clan?.ShortName != result.WinnerClanShortName) continue;
+                if (winner != null || player.IsDead) return null;
+                winner = player;
+            }
+            return winner;
+        }
+
+        private static City NavigationCapital(Player requested)
+        {
+            if (requested == null || !Game.IsInitialized()) return null;
+            if (Game.Current.GameState == GameState.GameOver &&
+                Game.Current.VictoryOutcome?.OutcomeKind == VictoryOutcomeKind.InspectionMode)
+                requested = CompletedWinner();
+            var capital = requested?.Capitol;
+            return capital != null && capital.Player == requested && capital.Tile?.City == capital ? capital : null;
+        }
+
         public void GoToCapitol(Player player)
         {
             if (!this.InteractiveUI)
@@ -550,8 +581,8 @@ namespace Assets.Scripts.Managers
 
             var inputManager = GetComponent<InputManager>();
             var inputHandler = inputManager != null ? inputManager.InputHandler : null;
-            if (inputHandler == null || player == null || player.Capitol == null || player.Capitol.Tile == null ||
-                player.Capitol.Player != player || player.Capitol.Tile.City != player.Capitol)
+            var capital = NavigationCapital(player);
+            if (inputHandler == null || capital == null)
             {
                 Debug.LogWarning("Cannot center camera on capitol because the interactive camera target is unavailable.");
                 return;
@@ -560,12 +591,11 @@ namespace Assets.Scripts.Managers
             // Navigation must not repurpose the selected-army highlight or enqueue an order.
             this.cameraFollow.ResetCamera();
             this.cameraFollow.target = null;
-            this.cameraFollow.SetCameraTarget(this.WorldTilemap.ConvertGameToUnityVector(player.Capitol.X, player.Capitol.Y));
+            this.cameraFollow.SetCameraTarget(this.WorldTilemap.ConvertGameToUnityVector(capital.X, capital.Y));
         }
 
         public bool CanNavigateToCapital => this.InteractiveUI && this.ExecutionMode == ExecutionMode.Running &&
-            Game.IsInitialized() && Game.Current.GetCurrentPlayer()?.Capitol is City capital &&
-            capital.Player == Game.Current.GetCurrentPlayer() && capital.Tile?.City == capital;
+            Game.IsInitialized() && NavigationCapital(Game.Current.GetCurrentPlayer()) != null;
 
         public void NavigateToHero(Hero hero)
         {
@@ -1227,6 +1257,23 @@ namespace Assets.Scripts.Managers
             if (this.productionPanel != null && this.productionPanel.activeInHierarchy) return false;
             human = player;
             return true;
+        }
+
+        // Manual saves only. A finished realm has no new turn-start checkpoint.
+        internal RecoverySavePolicy.SavePermit AuthorizeInspectionSave()
+        {
+            var winner = CompletedWinner();
+            if (winner == null || !winner.IsHuman || !ReferenceEquals(this.presentedCompletedGame, Game.Current) ||
+                this.IsExecutionHalted || this.ExecutionMode != ExecutionMode.Running || this.AwaitingInitialLoad ||
+                this.pendingRebuild != null || this.GameManager.HasPendingLoad || this.executingCommand != null ||
+                (this.provider.CommandController.GetLastCommand()?.Id ?? 0) != this.LastCommandId ||
+                this.InputManager == null || this.InputManager.EndTurnPending ||
+                (this.InputManager.InputMode != InputMode.Game && this.InputManager.InputMode != InputMode.SaveGamePicker) ||
+                this.GameMenu?.IsOpen == true || this.CampaignPresentation?.IsOpen == true ||
+                (this.productionPanel != null && this.productionPanel.activeInHierarchy))
+                throw new InvalidOperationException("A completed human victory must be open for inspection before saving.");
+
+            return SaveAuthorization.AttestCommittedHumanIdle(this.currentEpoch, winner.Clan.ShortName);
         }
 
         private void TryCommitHumanTurnCheckpoint()

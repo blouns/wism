@@ -13,6 +13,50 @@ using Wism.Client.Core;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator CampaignPresentation_TreatyAfterHandoffInspectsWinnerAndSavesWithoutRotating()
+    {
+        using (var saves = new SaveDirectoryScope("treaty-inspection"))
+        {
+            yield return SavePermitTestWait.Until(unity, "Before handoff");
+            var winner = Game.Current.GetCurrentPlayer();
+            Assert.That(PersistanceManager.SaveHumanTurnStart(unity), Is.True);
+            var checkpoint = AutosavePath(saves.Directory);
+            var original = System.IO.File.ReadAllBytes(checkpoint);
+            SetPresentationOffer();
+            var offer = Game.Current.VictoryOutcome;
+            Game.Current.EndTurn();
+            var scheduled = Game.Current.GetCurrentPlayer();
+            Assert.That(scheduled, Is.Not.SameAs(winner));
+            scheduled.IsHuman = false;
+            Game.Current.SetVictoryOutcome(offer);
+            yield return OpenSurrenderChoice();
+            yield return PressJourneyButton(CampaignButton("AcceptSurrender"));
+            yield return WaitFor(() => unity.CampaignPresentation.Page == CampaignPage.Victory);
+            Assert.Throws<System.InvalidOperationException>(() => PersistanceManager.Save("WISM4.SAV", "Too soon", unity));
+            for (var i = 0; i < 3; ++i)
+                yield return PressJourneyButton(CampaignButton("CampaignContinue"));
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(Game.Current.GetCurrentPlayer(), Is.SameAs(scheduled));
+            Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
+            Assert.That(winner.Capitol.Player, Is.SameAs(winner));
+            Assert.That(unity.CanNavigateToCapital, Is.True);
+            winner.IsHuman = false;
+            Assert.Throws<System.InvalidOperationException>(() => PersistanceManager.Save("WISM4.SAV", "AI", unity));
+            winner.IsHuman = true;
+            var frozen = TerminalState();
+            yield return PressJourneyKey(Key.C);
+            PersistanceManager.Save("WISM4.SAV", "Peace", unity);
+            Assert.Throws<System.InvalidOperationException>(() => PersistanceManager.SaveHumanTurnStart(unity));
+            Assert.That(System.IO.File.ReadAllBytes(checkpoint), Is.EqualTo(original));
+            Assert.That(TerminalState(), Is.EqualTo(frozen));
+            var saved = PersistanceManager.LoadEntities(System.IO.Path.Combine(saves.Directory, "WISM4.SAV"), unity);
+            Assert.That(saved.WismGameEntity.VictoryOutcome.WinnerClanShortName, Is.EqualTo(winner.Clan.ShortName));
+            Assert.That(saved.WismGameEntity.GameState, Is.EqualTo(GameState.GameOver));
+        }
+    }
+
+    [UnityTest]
     public IEnumerator CampaignArtwork_AcceptSequenceRendersOriginalArtAndLiveMessages()
     {
         yield return new WaitForLastCommand(manager.ControllerProvider);

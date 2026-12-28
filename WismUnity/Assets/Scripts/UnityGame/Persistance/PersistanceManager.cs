@@ -35,7 +35,6 @@ namespace Assets.Scripts.Managers
 
         public static void Save(string filename, string saveGameName, UnityManager unityGame)
         {
-            var permit = SaveAuthorization.GetCurrentPermit();
             if (string.IsNullOrWhiteSpace(filename))
             {
                 throw new ArgumentException($"'{nameof(filename)}' cannot be null or whitespace", nameof(filename));
@@ -52,7 +51,9 @@ namespace Assets.Scripts.Managers
                 string.Equals(filename, HumanTurnAutosave.Filename, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Manual saves require a non-reserved filename in the save directory.", nameof(filename));
 
-            RequireLivingHuman(permit);
+            var inspection = Game.IsInitialized() && Game.Current.GameState == GameState.GameOver;
+            var permit = inspection ? unityGame.AuthorizeInspectionSave() : SaveAuthorization.GetCurrentPermit();
+            if (!inspection) RequireLivingHuman(permit);
             string path = Path.Combine(SaveDirectory, filename);
             new AuthorizedSaveStore(SaveAuthorization, store).Save(permit, path,
                 () => SerializeSnapshot(saveGameName, unityGame));
@@ -106,7 +107,8 @@ namespace Assets.Scripts.Managers
         private static Player RequireLivingHuman(RecoverySavePolicy.SavePermit permit)
         {
             SaveAuthorization.Require(permit);
-            if (!Game.IsInitialized()) throw new InvalidOperationException("No campaign is initialized.");
+            if (!Game.IsInitialized() || Game.Current.GameState == GameState.GameOver)
+                throw new InvalidOperationException("A live campaign is required for a human turn.");
             var player = Game.Current.GetCurrentPlayer();
             if (!player.IsHuman || player.IsDead || player.Clan == null ||
                 !string.Equals(player.Clan.ShortName, permit.HumanId, StringComparison.Ordinal))
