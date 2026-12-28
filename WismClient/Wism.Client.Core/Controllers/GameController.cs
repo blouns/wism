@@ -27,8 +27,9 @@ namespace Wism.Client.Controllers
 
         public void EndTurn(Game game)
         {
-            this.logger.LogInformation(
-                $"{game.GetCurrentPlayer()} ended their turn.");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation(
+                    $"{game.GetCurrentPlayer()} ended their turn.");
 
             game.EndTurn();
         }
@@ -78,8 +79,9 @@ namespace Wism.Client.Controllers
 
         public void StartTurn(Game game)
         {
-            this.logger.LogInformation(
-                $"{game.GetCurrentPlayer()} is starting their turn.");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation(
+                    $"{game.GetCurrentPlayer()} is starting their turn.");
 
             game.StartTurn();
         }

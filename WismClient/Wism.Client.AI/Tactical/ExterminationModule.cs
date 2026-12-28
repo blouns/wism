@@ -85,8 +85,9 @@ namespace Wism.Client.AI.Tactical
                         && AiUtilities.IsInAttackRange(stackList, target);
                     if (canAttackNow && estimate.WinProbability < AiDifficultyPolicy.ForCurrentPlayer().ExterminationAttackWinProbability)
                     {
-                        logger.LogInformation(
-                            $"[Extermination] Suppressing low-odds immediate bid at ({target.X},{target.Y}); win probability {estimate.WinProbability:0.000}.");
+                        if (Log.InformationEnabled)
+                            logger.LogInformation(
+                                $"[Extermination] Suppressing low-odds immediate bid at ({target.X},{target.Y}); win probability {estimate.WinProbability:0.000}.");
                         continue;
                     }
 
@@ -137,8 +138,9 @@ namespace Wism.Client.AI.Tactical
             if (target == null)
             {
                 LastBlockingReason = BlockedReasonCategories.TargetInvalidated;
-                logger.LogInformation(
-                    $"[Extermination] Army at ({army.Tile.X},{army.Tile.Y}) found no valid enemy targets this turn.");
+                if (Log.InformationEnabled)
+                    logger.LogInformation(
+                        $"[Extermination] Army at ({army.Tile.X},{army.Tile.Y}) found no valid enemy targets this turn.");
                 return commands;
             }
 
@@ -151,13 +153,15 @@ namespace Wism.Client.AI.Tactical
                     LastBlockingReason = target.City == null
                         ? BlockedReasonCategories.LowOddsBlocker
                         : BlockedReasonCategories.LowOddsCityAttack;
-                    logger.LogInformation(
-                        $"[Extermination] Skipping low-odds attack at ({target.X},{target.Y}); win probability {estimate.WinProbability:0.000}.");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation(
+                            $"[Extermination] Skipping low-odds attack at ({target.X},{target.Y}); win probability {estimate.WinProbability:0.000}.");
                     return commands;
                 }
 
-                logger.LogInformation(
-                    $"[Extermination] Army attacking tile at ({target.X},{target.Y}) with win probability {estimate.WinProbability:0.000}.");
+                if (Log.InformationEnabled)
+                    logger.LogInformation(
+                        $"[Extermination] Army attacking tile at ({target.X},{target.Y}) with win probability {estimate.WinProbability:0.000}.");
 
                 var raw = AiUtilities.GenerateAttackCommands(
                     armyController, armies, new List<ICommandAction>(), target);
@@ -194,8 +198,9 @@ namespace Wism.Client.AI.Tactical
 
                 if (path != null && path.Count > 1)
                 {
-                    logger.LogInformation(
-                        $"[Extermination] Army moving toward ({path[1].X},{path[1].Y}) to approach target.");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation(
+                            $"[Extermination] Army moving toward ({path[1].X},{path[1].Y}) to approach target.");
                     AiUtilities.GenerateMoveCommands(
                         armyController, armies, commands, attackPosition, path, logger);
                     if (commands.Count == 0)
@@ -215,8 +220,9 @@ namespace Wism.Client.AI.Tactical
                 logger.LogInformation("[Extermination] No attack position found for enemy.");
             }
 
-            logger.LogInformation(
-                $"[Extermination] Army at ({army.Tile.X},{army.Tile.Y}) found no valid moves this turn.");
+            if (Log.InformationEnabled)
+                logger.LogInformation(
+                    $"[Extermination] Army at ({army.Tile.X},{army.Tile.Y}) found no valid moves this turn.");
             return commands;
         }
 
@@ -297,12 +303,14 @@ namespace Wism.Client.AI.Tactical
 
         private void LogAttackPositionInfo(Tile enemyTile, Tile attackPosition)
         {
-            logger.LogInformation($"AttackPosition = ({attackPosition.X},{attackPosition.Y})");
-            logger.LogInformation($"EnemyPosition  = ({enemyTile.X},{enemyTile.Y})");
-
-            var dx = System.Math.Abs(attackPosition.X - enemyTile.X);
-            var dy = System.Math.Abs(attackPosition.Y - enemyTile.Y);
-            logger.LogInformation($"[Extermination] Distance to enemy: dx={dx}, dy={dy}, sum={dx + dy}");
+            if (Log.InformationEnabled)
+            {
+                logger.LogInformation($"AttackPosition = ({attackPosition.X},{attackPosition.Y})");
+                logger.LogInformation($"EnemyPosition  = ({enemyTile.X},{enemyTile.Y})");
+                var dx = System.Math.Abs(attackPosition.X - enemyTile.X);
+                var dy = System.Math.Abs(attackPosition.Y - enemyTile.Y);
+                logger.LogInformation($"[Extermination] Distance to enemy: dx={dx}, dy={dy}, sum={dx + dy}");
+            }
 
             if (attackPosition.X == enemyTile.X && attackPosition.Y == enemyTile.Y)
             {

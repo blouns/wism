@@ -155,7 +155,8 @@ namespace Wism.Client.AI.Tactical
                         c.GetTiles().Any(t => t.IsNeighbor(stack[0].Tile)) && c.MusterArmies().Count >= 3))) continue;
                 if (HasAdjacentAttackableEnemy(stack))
                 {
-                    logger.LogInformation($"[Search] Skipping travel search for stack at ({stack[0].Tile.X},{stack[0].Tile.Y}) because an adjacent enemy is attackable.");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation($"[Search] Skipping travel search for stack at ({stack[0].Tile.X},{stack[0].Tile.Y}) because an adjacent enemy is attackable.");
                     continue;
                 }
 
@@ -176,7 +177,8 @@ namespace Wism.Client.AI.Tactical
                     ? CurrentLocationSearchUtility
                     : GetTravelUtility(searchArmies, target) / (distance + 1);
 
-                logger.LogInformation($"[Search] Bidding {searchArmies.Count} army/armies at ({searchArmies[0].Tile.X},{searchArmies[0].Tile.Y}) to search {target.ShortName} with utility {utility:0.000}.");
+                if (Log.InformationEnabled)
+                    logger.LogInformation($"[Search] Bidding {searchArmies.Count} army/armies at ({searchArmies[0].Tile.X},{searchArmies[0].Tile.Y}) to search {target.ShortName} with utility {utility:0.000}.");
                 bids.Add(new StrategicBid(
                     searchArmies,
                     this,
@@ -211,7 +213,8 @@ namespace Wism.Client.AI.Tactical
             var pickupHero = FindItemPickupHero(armies);
             if (pickupHero != null)
             {
-                logger.LogInformation($"[Search] Hero {pickupHero.ShortName} picking up {pickupHero.Tile.Items.Count} item(s).");
+                if (Log.InformationEnabled)
+                    logger.LogInformation($"[Search] Hero {pickupHero.ShortName} picking up {pickupHero.Tile.Items.Count} item(s).");
                 commands.Add(new TakeItemsCommand(this.heroController, pickupHero));
                 return commands;
             }
@@ -222,7 +225,8 @@ namespace Wism.Client.AI.Tactical
                 var command = CreateSearchCommand(armies, currentTile.Location);
                 if (command != null)
                 {
-                    logger.LogInformation($"[Search] Searching {currentTile.Location.ShortName}.");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation($"[Search] Searching {currentTile.Location.ShortName}.");
                     commands.Add(command);
                     return commands;
                 }
@@ -244,11 +248,13 @@ namespace Wism.Client.AI.Tactical
             {
                 if (target.Tile.CanAttackHere(armies) && AiUtilities.IsInAttackRange(armies, target.Tile))
                 {
-                    logger.LogInformation($"[Search] Target {target.ShortName} is occupied by an enemy; attacking blocker at ({target.X},{target.Y}).");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation($"[Search] Target {target.ShortName} is occupied by an enemy; attacking blocker at ({target.X},{target.Y}).");
                     return AiUtilities.GenerateAttackCommands(armyController, armies, commands, target.Tile);
                 }
 
-                logger.LogInformation($"[Search] Target {target.ShortName} is occupied by an enemy; no search move queued.");
+                if (Log.InformationEnabled)
+                    logger.LogInformation($"[Search] Target {target.ShortName} is occupied by an enemy; no search move queued.");
                 LastBlockingReason = BlockedReasonCategories.EnemyBlocker;
                 return commands;
             }
@@ -270,7 +276,8 @@ namespace Wism.Client.AI.Tactical
 
             if (path != null && path.Count > 1)
             {
-                logger.LogInformation($"[Search] Moving toward {target.ShortName} via ({path[1].X},{path[1].Y}).");
+                if (Log.InformationEnabled)
+                    logger.LogInformation($"[Search] Moving toward {target.ShortName} via ({path[1].X},{path[1].Y}).");
                 AiUtilities.GenerateMoveCommands(armyController, armies, commands, target.Tile, path, logger);
             }
 

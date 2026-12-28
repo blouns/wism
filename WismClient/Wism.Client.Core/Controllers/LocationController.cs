@@ -55,7 +55,8 @@ namespace Wism.Client.Controllers
         public bool SearchTemple(List<Army> armies, Location location, out int armiesBlessed)
         {
             var success = this.SearchLocation(armies, location, out armiesBlessed);
-            this.logger.LogInformation($"Blessed {armiesBlessed} armies");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation($"Blessed {armiesBlessed} armies");
 
             return success;
         }
@@ -72,7 +73,8 @@ namespace Wism.Client.Controllers
             var success = this.SearchLocation(armies, location, out gold);
             if (gold > 0)
             {
-                this.logger.LogInformation($"Seer's gem worth {gold} gp");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation($"Seer's gem worth {gold} gp");
             }
 
             return success;
@@ -111,7 +113,8 @@ namespace Wism.Client.Controllers
             var success = location.Search(armies, out _);
             if (success && myBoon != null)
             {
-                this.logger.LogInformation($"Found {myBoon.Result}");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation($"Found {myBoon.Result}");
             }
 
             boon = myBoon;

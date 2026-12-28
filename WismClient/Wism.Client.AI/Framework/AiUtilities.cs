@@ -118,15 +118,17 @@ namespace Wism.Client.AI.Framework
             var nextTile = path[1];
             if (!nextTile.CanTraverseHere(armies))
             {
-                logger?.LogInformation(
-                    $"[AI] No movement command queued because next step ({nextTile.X},{nextTile.Y}) is blocked.");
+                if (Log.InformationEnabled)
+                    logger?.LogInformation(
+                        $"[AI] No movement command queued because next step ({nextTile.X},{nextTile.Y}) is blocked.");
                 return false;
             }
 
             if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armies, nextTile))
             {
-                logger?.LogInformation(
-                    $"[AI] No movement command queued because next step ({nextTile.X},{nextTile.Y}) costs more moves than the stack has remaining.");
+                if (Log.InformationEnabled)
+                    logger?.LogInformation(
+                        $"[AI] No movement command queued because next step ({nextTile.X},{nextTile.Y}) costs more moves than the stack has remaining.");
                 return false;
             }
 
@@ -171,12 +173,14 @@ namespace Wism.Client.AI.Framework
 
         internal static void LogAttackPositionInfo(Army enemy, Tile attackPosition, IWismLogger logger)
         {
-            logger.LogInformation($"AttackPosition = ({attackPosition.X},{attackPosition.Y})");
-            logger.LogInformation($"EnemyPosition  = ({enemy.Tile.X},{enemy.Tile.Y})");
-
-            int dx = Math.Abs(attackPosition.X - enemy.Tile.X);
-            int dy = Math.Abs(attackPosition.Y - enemy.Tile.Y);
-            logger.LogInformation($"[Extermination] Distance to enemy: dx={dx}, dy={dy}, sum={dx + dy}");
+            if (Log.InformationEnabled)
+            {
+                logger.LogInformation($"AttackPosition = ({attackPosition.X},{attackPosition.Y})");
+                logger.LogInformation($"EnemyPosition  = ({enemy.Tile.X},{enemy.Tile.Y})");
+                int dx = Math.Abs(attackPosition.X - enemy.Tile.X);
+                int dy = Math.Abs(attackPosition.Y - enemy.Tile.Y);
+                logger.LogInformation($"[Extermination] Distance to enemy: dx={dx}, dy={dy}, sum={dx + dy}");
+            }
 
             if (attackPosition.X == enemy.Tile.X && attackPosition.Y == enemy.Tile.Y)
             {

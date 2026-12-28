@@ -57,8 +57,9 @@ namespace Wism.Client.AI.Tactical
                     ? AdjacentRallyUtility
                     : TravelRallyUtility / (distance + 1);
 
-                logger.LogInformation(
-                    $"[Rally] Bidding stack at ({stack[0].Tile.X},{stack[0].Tile.Y}) to rally at ({target.Tile.X},{target.Tile.Y}) with utility {utility:0.000}.");
+                if (Log.InformationEnabled)
+                    logger.LogInformation(
+                        $"[Rally] Bidding stack at ({stack[0].Tile.X},{stack[0].Tile.Y}) to rally at ({target.Tile.X},{target.Tile.Y}) with utility {utility:0.000}.");
                 bids.Add(new StrategicBid(
                     stack,
                     this,
@@ -95,8 +96,9 @@ namespace Wism.Client.AI.Tactical
 
             var path = target.Path;
 
-            logger.LogInformation(
-                $"[Rally] Moving stack at ({armies[0].Tile.X},{armies[0].Tile.Y}) toward friendly stack at ({target.Tile.X},{target.Tile.Y}) via ({path[1].X},{path[1].Y}).");
+            if (Log.InformationEnabled)
+                logger.LogInformation(
+                    $"[Rally] Moving stack at ({armies[0].Tile.X},{armies[0].Tile.Y}) toward friendly stack at ({target.Tile.X},{target.Tile.Y}) via ({path[1].X},{path[1].Y}).");
             AiUtilities.GenerateMoveCommands(this.armyController, armies, commands, target.Tile, path, this.logger);
             return commands;
         }

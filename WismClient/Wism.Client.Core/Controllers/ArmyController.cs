@@ -94,7 +94,8 @@ namespace Wism.Client.Controllers
             // Can we traverse in that terrain?            
             if (!targetTile.CanTraverseHere(armiesToMove))
             {
-                this.logger.LogInformation($"{ArmiesToString(armiesToMove)} cannot traverse {targetTile}");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation($"{ArmiesToString(armiesToMove)} cannot traverse {targetTile}");
                 Game.Current.Transition(GameState.SelectedArmy);
                 return MoveResult.Blocked;
             }
@@ -103,8 +104,9 @@ namespace Wism.Client.Controllers
             // Note: The Movement Coordinator accounts for armies riding or in a boat or on a flying creature
             if (!Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armiesToMove, targetTile))
             {
-                this.logger.LogInformation(
-                    $"{ArmiesToString(armiesToMove)} has insuffient moves to reach {targetTile}");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation(
+                        $"{ArmiesToString(armiesToMove)} has insuffient moves to reach {targetTile}");
                 var selected = Game.Current.GetSelectedArmies();
                 if (selected != null && selected.Count == armiesToMove.Count &&
                     selected.All(armiesToMove.Contains))
@@ -127,9 +129,10 @@ namespace Wism.Client.Controllers
                 : new List<Army>();
             if (hostileCityArmies.Count > 0)
             {
-                this.logger.LogInformation(
-                    $"Army cannot move {ArmiesToString(armiesToMove)} to {targetTile} " +
-                    $"as {targetTile.City} is occupied by {hostileCityArmies[0].Clan}");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation(
+                        $"Army cannot move {ArmiesToString(armiesToMove)} to {targetTile} " +
+                        $"as {targetTile.City} is occupied by {hostileCityArmies[0].Clan}");
                 Game.Current.Transition(GameState.SelectedArmy);
                 return MoveResult.Blocked;
             }
@@ -140,7 +143,8 @@ namespace Wism.Client.Controllers
                 if (targetArmies[0].Clan == armiesToMove[0].Clan &&
                     !targetTile.HasRoom(armiesToMove.Count))
                 {
-                    this.logger.LogInformation($"{targetTile} has too many units to move there");
+                    if (Log.InformationEnabled)
+                        this.logger.LogInformation($"{targetTile} has too many units to move there");
                     Game.Current.Transition(GameState.SelectedArmy);
                     return MoveResult.Blocked;
                 }
@@ -148,16 +152,18 @@ namespace Wism.Client.Controllers
                 // Is it an enemy tile?
                 if (targetArmies.Any(army => army.Clan != armiesToMove[0].Clan))
                 {
-                    this.logger.LogInformation(
-                        $"Army cannot move {ArmiesToString(armiesToMove)} to {targetTile} " +
-                        $"as it occupied by {targetArmies[0].Clan}");
+                    if (Log.InformationEnabled)
+                        this.logger.LogInformation(
+                            $"Army cannot move {ArmiesToString(armiesToMove)} to {targetTile} " +
+                            $"as it occupied by {targetArmies[0].Clan}");
                     Game.Current.Transition(GameState.SelectedArmy);
                     return MoveResult.Blocked;
                 }
             }
 
             // We are clear to advance!
-            this.logger.LogInformation($"Moving {ArmiesToString(armiesToMove)} to {targetTile}");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation($"Moving {ArmiesToString(armiesToMove)} to {targetTile}");
             MoveSelectedArmies(armiesToMove, targetTile);
 
             return MoveResult.Moved;
@@ -223,7 +229,8 @@ namespace Wism.Client.Controllers
             var moveResult = this.TryMove(armiesToMove, myPath[1]);
             if (moveResult == MoveResult.Moved)
             {
-                this.logger.LogInformation($"Moved {ArmiesToString(armiesToMove)} to {targetTile}");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation($"Moved {ArmiesToString(armiesToMove)} to {targetTile}");
 
                 // Pop the starting location and return updated path and distance
                 myPath.RemoveAt(0);
@@ -260,8 +267,9 @@ namespace Wism.Client.Controllers
             if (path == null || path.Count == 0)
             {
                 // Impossible route
-                this.logger.LogInformation(
-                    $"Path between {ArmiesToString(armiesToMove)} and {targetTile} is impassable.");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation(
+                        $"Path between {ArmiesToString(armiesToMove)} and {targetTile} is impassable.");
 
                 distance = 0.0f;
                 path = null;
@@ -283,7 +291,8 @@ namespace Wism.Client.Controllers
 
         private void PrepareArmiesForArrival(List<Army> armiesToMove, IList<Tile> path, out float distance)
         {
-            this.logger.LogInformation($"{ArmiesToString(armiesToMove)} arrived at its destination.");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation($"{ArmiesToString(armiesToMove)} arrived at its destination.");
             path.Clear();
             distance = 0;
 
@@ -348,7 +357,8 @@ namespace Wism.Client.Controllers
                 throw new ArgumentException("Target tile must have armies of another clan.");
             }
 
-            this.logger.LogInformation($"{ArmiesToString(armiesToAttackWith)} attacking {targetTile} once");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation($"{ArmiesToString(armiesToAttackWith)} attacking {targetTile} once");
 
             // Attack!
             var attackingClan = armiesToAttackWith[0].Clan;

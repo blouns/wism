@@ -238,7 +238,7 @@ namespace Wism.Client.AI.Framework
                 List<ICommandAction> generated = null;
                 var bidModuleName = bid.Module?.GetType().Name ?? "Unknown";
                 var isWinningBid = winningBidSet.Contains(bid);
-                if (!isWinningBid)
+                if (Log.InformationEnabled && !isWinningBid)
                 {
                     logger?.LogInformation(
                         $"[Adapta] Trying fallback bid module={bidModuleName} utility={bid.Utility:0.000} armies={DescribeArmies(bid.Armies)}.");
@@ -790,7 +790,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogDecisionStart(World world)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }
@@ -805,7 +805,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogTurnModuleCommands(ITurnModule module, List<ICommandAction> commands)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }
@@ -816,7 +816,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogBids(string label, List<IBid> bids)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }
@@ -840,7 +840,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogAcceptedBids(List<IBid> acceptedBids, List<IBid> candidateBids)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }
@@ -855,7 +855,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogBidCommands(IBid bid, List<ICommandAction> commands)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }
@@ -874,7 +874,7 @@ namespace Wism.Client.AI.Framework
 
         private void LogDecisionComplete(List<ICommandAction> commands)
         {
-            if (logger == null)
+            if (!Log.InformationEnabled || logger == null)
             {
                 return;
             }

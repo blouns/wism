@@ -11,7 +11,6 @@ using Wism.Client.Common;
 
 namespace Wism.Client.Test.Unit;
 
-// Source-only draft: references only APIs present on the unmodified baseline.
 [TestFixture, NonParallelizable]
 public sealed class LogContractTests
 {
@@ -109,19 +108,61 @@ public sealed class LogContractTests
         Assert.That(sink.Lines, Is.Empty);
     }
 
-    [TestCase(Log.TraceLevel.Information)]
     [TestCase(Log.TraceLevel.Warning)]
     [TestCase(Log.TraceLevel.Error)]
     [TestCase(Log.TraceLevel.Critical)]
-    public void EveryLevelWritesAndFlushesSynchronously(Log.TraceLevel level)
+    public void WarningAndAboveDrainEarlierInformationSynchronously(Log.TraceLevel level)
     {
+        Log.WriteLine(Log.TraceLevel.Information, "prior");
+        var before = sink.Flushes;
         var thread = Environment.CurrentManagedThreadId;
         Log.WriteLine(level, "fixed message");
-        Assert.That(sink.Lines.Single(), Does.EndWith(", " + level + ", \"fixed message\""));
+        Assert.That(sink.Lines.Count, Is.EqualTo(2));
+        Assert.That(sink.Lines.Last(), Does.EndWith(", " + level + ", \"fixed message\""));
         Assert.That(sink.WriteThread, Is.EqualTo(thread));
         Assert.That(sink.FlushThread, Is.EqualTo(thread));
-        Assert.That(sink.Flushes, Is.EqualTo(1));
-        Assert.That(Trace.AutoFlush, Is.True);
+        Assert.That(sink.Flushes, Is.EqualTo(before + 1));
+        Assert.That(Trace.AutoFlush, Is.False);
+    }
+
+    [Test]
+    public void DisabledInformationSkipsFormattingAndConsoleButKeepsWarnings()
+    {
+        Log.MinimumLevel = Log.TraceLevel.Warning;
+        var value = new CountingValue();
+        var original = Console.Out;
+        using var console = new StringWriter();
+        try
+        {
+            Console.SetOut(console);
+            Log.WriteLine(Log.TraceLevel.Information, "ignored {0}", value);
+            Log.WriteLineIf(Log.TraceLevel.Information, "invalid {4}", 1);
+            new WismLogger().LogInformation("ignored");
+            new WismLogger().LogWarning("kept");
+        }
+        finally { Console.SetOut(original); }
+        Assert.That(value.Calls, Is.Zero);
+        Assert.That(console.ToString(), Is.EqualTo("[Warning] kept" + Environment.NewLine));
+        Assert.That(sink.Lines.Single(), Does.EndWith(", Warning, \"kept\""));
+    }
+
+    [Test]
+    public void HostCanOwnConsoleEchoWithoutDuplicatingItsMessages()
+    {
+        var original = Console.Out;
+        using var console = new StringWriter();
+        try
+        {
+            Console.SetOut(console);
+            new WismLogger().LogInformation("harness");
+            var host = new WismLogger { EchoToConsole = false };
+            host.LogInformation("info");
+            host.LogWarning("warning");
+            host.LogError("error");
+        }
+        finally { Console.SetOut(original); }
+        Assert.That(console.ToString(), Is.EqualTo("[Information] harness" + Environment.NewLine));
+        Assert.That(sink.Lines.Count, Is.EqualTo(4));
     }
 
     [Test]
@@ -144,28 +185,32 @@ public sealed class LogContractTests
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(4096)]
-    public void EmptyAndLargeBurstsPreserveOrderAndOneFlushPerRecord(int count)
+    public void EmptyAndLargeBurstsPreserveOrderAndDrainOnExplicitFlush(int count)
     {
         for (var i = 0; i < count; i++) Log.WriteLine(Log.TraceLevel.Information, "row-" + i.ToString("D4"));
         Assert.That(sink.Lines.Count, Is.EqualTo(count));
-        Assert.That(sink.Flushes, Is.EqualTo(count));
+        Log.Flush();
+        var drained = sink.Flushes;
+        Log.Flush();
+        Assert.That(sink.Flushes, Is.EqualTo(drained));
+        if (count == 0) Assert.That(drained, Is.Zero);
+        else Assert.That(drained, Is.InRange(1, Math.Max(1, count - 1)));
         for (var i = 0; i < count; i++)
             Assert.That(sink.Lines[i], Does.EndWith("\"row-" + i.ToString("D4") + "\""));
     }
 
     [Test]
-    public void ExplicitTraceFlushAndCloseDrainBufferedWriter()
+    public void ExplicitFlushAndHostCloseDrainBufferedWriter()
     {
-        Trace.AutoFlush = false; // Explicit host override, not a proposed production setting.
         using var bytes = new MemoryStream();
         var writer = new StreamWriter(bytes, new UTF8Encoding(false), 1024, leaveOpen: true);
         var buffered = new TextWriterTraceListener(writer);
         Trace.Listeners.Add(buffered);
-        Log.WriteLine(Log.TraceLevel.Error, "before-flush");
+        Log.WriteLine(Log.TraceLevel.Information, "before-flush");
         Assert.That(bytes.Length, Is.Zero);
-        Trace.Flush();
+        Log.Flush();
         Assert.That(Encoding.UTF8.GetString(bytes.ToArray()), Does.Contain("before-flush"));
-        Log.WriteLine(Log.TraceLevel.Critical, "before-close");
+        Log.WriteLine(Log.TraceLevel.Information, "before-close");
         Trace.Close(); // Only test-owned listeners are attached inside this fixture.
         var text = Encoding.UTF8.GetString(bytes.ToArray());
         Assert.That(text, Does.Contain("before-close"));
@@ -202,18 +247,23 @@ internal sealed class LogTraceScope : IDisposable
 {
     private readonly TraceListener[] saved;
     private readonly bool autoFlush;
+    private readonly Log.TraceLevel minimum;
     public LogTraceScope()
     {
         RuntimeHelpers.RunClassConstructor(typeof(Log).TypeHandle);
+        Log.Flush();
+        minimum = Log.MinimumLevel;
+        Log.MinimumLevel = Log.TraceLevel.Information;
         saved = Trace.Listeners.Cast<TraceListener>().ToArray();
         autoFlush = Trace.AutoFlush;
         Trace.Listeners.Clear();
-        Trace.AutoFlush = true;
+        Trace.AutoFlush = false;
     }
     public void Dispose()
     {
         try
         {
+            Log.Flush();
             foreach (TraceListener listener in Trace.Listeners) listener.Close();
         }
         finally
@@ -221,6 +271,7 @@ internal sealed class LogTraceScope : IDisposable
             Trace.Listeners.Clear();
             Trace.Listeners.AddRange(saved);
             Trace.AutoFlush = autoFlush;
+            Log.MinimumLevel = minimum;
         }
     }
 }

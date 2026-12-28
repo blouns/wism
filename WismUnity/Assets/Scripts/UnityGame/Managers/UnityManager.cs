@@ -28,6 +28,7 @@ using Wism.Client.Pathing;
 using Wism.Client.Persistence;
 using Wism.Companion.Shared.Events;
 using IWismLogger = Wism.Client.Common.IWismLogger;
+using GameLog = Wism.Client.Common.Log;
 
 namespace Assets.Scripts.Managers
 {
@@ -1049,7 +1050,8 @@ namespace Assets.Scripts.Managers
                 this.pendingRebuild = this.currentEpoch = SaveAuthorization.BeginContextRebuild();
                 this.attestedEpoch = null;
             }
-            this.DebugManager.LogInformation($"{command}");
+            var logCommand = GameLog.InformationEnabled;
+            if (logCommand) this.DebugManager.LogInformation($"{command}");
             //LogPlayerKind(command);
 
             // Execute next command
@@ -1057,14 +1059,20 @@ namespace Assets.Scripts.Managers
             {
                 if (processor.CanExecute(command))
                 {
-                    var commandTimer = System.Diagnostics.Stopwatch.StartNew();
+                    var recorder = PlaytestPerformance.Instance;
+                    var commandTimer = logCommand || recorder?.Recording == true
+                        ? System.Diagnostics.Stopwatch.StartNew() : null;
                     this.executingCommand = command;
                     if (PlaytestPerformance.Instance == null) result = processor.Execute(command);
                     else PlaytestPerformance.Instance.Measure(command.GetType().Name, () => result = processor.Execute(command));
                     this.executingCommand = null;
-                    commandTimer.Stop();
-                    PlaytestPerformance.Instance?.CommandResult(command, result, commandTimer.Elapsed.TotalMilliseconds);
-                    this.logger.LogInformation("Command duration: " + commandTimer.Elapsed.TotalMilliseconds + "ms");
+                    if (commandTimer != null)
+                    {
+                        commandTimer.Stop();
+                        recorder?.CommandResult(command, result, commandTimer.Elapsed.TotalMilliseconds);
+                        if (logCommand)
+                            this.logger.LogInformation("Command duration: " + commandTimer.Elapsed.TotalMilliseconds + "ms");
+                    }
 
                     // Emit snapshot if the command is a game state change
                     EmitSnapshot();
@@ -1416,6 +1424,7 @@ namespace Assets.Scripts.Managers
 
         internal void LogInformation(string message, params object[] args)
         {
+            if (!GameLog.InformationEnabled) return;
             if (this.DebugManager != null)
             {
                 this.DebugManager.LogInformation(message, args);

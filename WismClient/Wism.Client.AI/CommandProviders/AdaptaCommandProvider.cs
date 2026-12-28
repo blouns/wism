@@ -85,7 +85,8 @@ namespace Wism.Client.AI.CommandProviders
                     commandController.AddCommand((Command)command);
                 }
 
-                logger.LogInformation($"[Adapta] Queued {commands.Count} command(s).");
+                if (Log.InformationEnabled)
+                    logger.LogInformation($"[Adapta] Queued {commands.Count} command(s).");
             }
             else
             {

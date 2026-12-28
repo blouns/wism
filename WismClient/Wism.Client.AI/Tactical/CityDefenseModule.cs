@@ -82,8 +82,9 @@ namespace Wism.Client.AI.Tactical
                     }
 
                     defendersNeeded -= defenseArmies.Count;
-                    logger.LogInformation(
-                        $"[Defense] Bidding {defenseArmies.Count} army/armies at ({stack[0].Tile.X},{stack[0].Tile.Y}) to defend threatened city {city.ShortName}.");
+                    if (Log.InformationEnabled)
+                        logger.LogInformation(
+                            $"[Defense] Bidding {defenseArmies.Count} army/armies at ({stack[0].Tile.X},{stack[0].Tile.Y}) to defend threatened city {city.ShortName}.");
                     bids.Add(new StrategicBid(
                         defenseArmies,
                         this,
@@ -135,8 +136,9 @@ namespace Wism.Client.AI.Tactical
                 return commands;
             }
 
-            logger.LogInformation(
-                $"[Defense] Defending threatened city {city.ShortName} with {armies.Count} army/armies at ({armies[0].Tile.X},{armies[0].Tile.Y}).");
+            if (Log.InformationEnabled)
+                logger.LogInformation(
+                    $"[Defense] Defending threatened city {city.ShortName} with {armies.Count} army/armies at ({armies[0].Tile.X},{armies[0].Tile.Y}).");
             AiUtilities.GenerateDefendCommands(this.armyController, armies, commands);
             return commands;
         }

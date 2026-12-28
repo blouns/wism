@@ -124,7 +124,8 @@ namespace Wism.Client.AI.Strategic
                 commands.Add(new StartProductionCommand(cityController, city, armyInfo, destination));
 
                 var destinationText = destination == null ? city.ShortName : destination.ShortName;
-                logger.LogInformation(string.Format("[Production] {0} starting {1} in {2} for {3}.", player.Clan.ShortName, armyInfo.ShortName, city.ShortName, destinationText));
+                if (Log.InformationEnabled)
+                    logger.LogInformation(string.Format("[Production] {0} starting {1} in {2} for {3}.", player.Clan.ShortName, armyInfo.ShortName, city.ShortName, destinationText));
             }
 
             return commands;

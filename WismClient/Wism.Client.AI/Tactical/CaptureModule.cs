@@ -103,7 +103,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return bids;
         }
 
-        if (shouldLog)
+        if (shouldLog && Log.InformationEnabled)
         {
             foreach (var city in cities)
             {
@@ -132,7 +132,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             var targetCity = FindBestCapturableCity(stack, candidates);
             if (targetCity == null)
             {
-                if (shouldLog)
+                if (shouldLog && Log.InformationEnabled)
                 {
                     logger.LogInformation($"[Capture] No reachable cities found for stack at ({leader.Tile.X},{leader.Tile.Y}).");
                 }
@@ -155,7 +155,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 ? ImmediateCaptureUtility + targetScore
                 : targetScore;
 
-            if (shouldLog)
+            if (shouldLog && Log.InformationEnabled)
             {
                 logger.LogInformation($"[Capture] Bidding {bidArmies.Count} army/armies at ({leader.Tile.X},{leader.Tile.Y}) to target city at ({targetCity.Tile.X},{targetCity.Tile.Y}) with utility {utility:0.000}.");
             }
@@ -266,7 +266,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         var captureArmies = SelectDirectCaptureArmies(armies, target);
         if (captureArmies.Count > 0)
         {
-            if (shouldLog)
+            if (shouldLog && Log.InformationEnabled)
             {
                 logger.LogInformation($"[Capture] Army capturing city at ({target.Tile.X},{target.Tile.Y})");
             }
@@ -285,7 +285,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             if (estimate.DefenderCount > 0 && estimate.WinProbability < minimumWinProbability)
             {
                 LastBlockingReason = BlockedReasonCategories.LowOddsCityAttack;
-                if (shouldLog)
+                if (shouldLog && Log.InformationEnabled)
                 {
                     logger.LogInformation(
                         $"[Capture] Holding before low-odds city attack at ({attackTile.X},{attackTile.Y}); win probability {estimate.WinProbability:0.000}, required {minimumWinProbability:0.000}.");
@@ -294,7 +294,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 return commands;
             }
 
-            if (shouldLog)
+            if (shouldLog && Log.InformationEnabled)
             {
                 logger.LogInformation($"[Capture] Army attacking city tile at ({attackTile.X},{attackTile.Y})");
             }
@@ -330,7 +330,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             if (attackPosition == army.Tile)
             {
                 LastBlockingReason = BlockedReasonCategories.AlreadyAtAttackPosition;
-                if (shouldLog)
+                if (shouldLog && Log.InformationEnabled)
                 {
                     logger.LogInformation($"[Capture] Stack is already at the best attack position for city at ({target.Tile.X},{target.Tile.Y}).");
                 }
@@ -350,7 +350,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 var estimate = this.combatEstimator.EstimateAttack(armies, blocker);
                 if (estimate.WinProbability >= AiDifficultyPolicy.ForCurrentPlayer().BlockerAttackWinProbability)
                 {
-                    if (shouldLog)
+                    if (shouldLog && Log.InformationEnabled)
                     {
                         logger.LogInformation(
                             $"[Capture] Attacking enemy blocker at ({blocker.X},{blocker.Y}) on route to city with win probability {estimate.WinProbability:0.000}.");
@@ -365,7 +365,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 }
 
                 LastBlockingReason = BlockedReasonCategories.LowOddsBlocker;
-                if (shouldLog)
+                if (shouldLog && Log.InformationEnabled)
                 {
                     logger.LogInformation(
                         $"[Capture] Holding before low-odds blocker at ({blocker.X},{blocker.Y}); win probability {estimate.WinProbability:0.000}.");
@@ -374,7 +374,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 return commands;
             }
 
-            if (shouldLog)
+            if (shouldLog && Log.InformationEnabled)
             {
                 logger.LogInformation($"[Capture] Army moving toward city at ({attackPosition.X},{attackPosition.Y})");
             }
@@ -548,7 +548,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 continue;
             }
 
-            if (shouldLog)
+            if (shouldLog && Log.InformationEnabled)
             {
                 logger.LogInformation($"[Capture] Considering city at ({candidate.City.Tile.X},{candidate.City.Tile.Y}) owned by {candidate.City.Clan?.ShortName ?? "Neutral"} with pressure {candidate.Score:0.000}.");
             }
@@ -666,7 +666,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             }
         }
 
-        if (shouldLog)
+        if (shouldLog && Log.InformationEnabled)
         {
             logger.LogInformation(
                 $"[Capture] Skipping defended city at ({city.Tile.X},{city.Tile.Y}); best win probability {bestWinProbability:0.000}.");
@@ -949,7 +949,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
     private void LogInformation(string message)
     {
-        if (shouldLog)
+        if (shouldLog && Log.InformationEnabled)
         {
             logger.LogInformation(message);
         }

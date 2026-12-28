@@ -58,7 +58,8 @@ namespace Wism.Client.Controllers
                 city = player.RecruitHeroStrategy.GetTargetCity(player);
                 price = player.RecruitHeroStrategy.GetHeroPrice(player);
                 allyKinds = player.RecruitHeroStrategy.GetAllies(player);
-                this.logger.LogInformation($"{name} of {city} is available for {price}!");
+                if (Log.InformationEnabled)
+                    this.logger.LogInformation($"{name} of {city} is available for {price}!");
             }
 
             return success;
@@ -149,7 +150,8 @@ namespace Wism.Client.Controllers
             var actual = Math.Min(amount, payer.Gold);
             payer.Gold -= actual;
             recipient.Gold += actual;
-            this.logger.LogInformation($"{payer} paid tribute of {actual}g to {recipient}");
+            if (Log.InformationEnabled)
+                this.logger.LogInformation($"{payer} paid tribute of {actual}g to {recipient}");
             return actual;
         }
 

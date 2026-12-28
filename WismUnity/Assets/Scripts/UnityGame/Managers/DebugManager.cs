@@ -18,8 +18,21 @@ namespace Assets.Scripts.Managers
         private readonly List<string> logLines = new List<string>();
         private readonly StringBuilder logBuilder = new StringBuilder();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ConfigureLogging()
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            var detailed = Debug.isDebugBuild || Application.isEditor ||
+                System.Array.IndexOf(args, "-wism-profile") >= 0 ||
+                System.Array.IndexOf(args, "-wism-log-info") >= 0;
+            Log.MinimumLevel = detailed ? Log.TraceLevel.Information : Log.TraceLevel.Warning;
+            Application.quitting -= Log.Flush;
+            Application.quitting += Log.Flush;
+        }
+
         public void LateUpdate()
         {
+            Log.FlushIfDue();
             if (this.debugText != null)
             {
                 this.debugText.gameObject.SetActive(IsDebugOn());
@@ -50,6 +63,8 @@ namespace Assets.Scripts.Managers
             }
 
             this.logger = loggerFactory.CreateLogger();
+            // Unity already sends Debug.Log* to the player log.
+            if (this.logger is WismLogger builtIn) builtIn.EchoToConsole = false;
             this.debugText = UnityUtilities.GameObjectHardFind("DebugText")
                 .GetComponent<Text>();
             this.logDirty = true;
@@ -57,6 +72,7 @@ namespace Assets.Scripts.Managers
 
         public void LogInformation(string message, params object[] args)
         {
+            if (!Log.InformationEnabled) return;
             string logMessage = FormatMessage(message, args);
             Debug.Log(logMessage);
             this.logger.LogInformation(logMessage);
