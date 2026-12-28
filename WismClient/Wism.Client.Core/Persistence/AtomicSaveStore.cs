@@ -59,7 +59,7 @@ namespace Wism.Client.Persistence
             try
             {
                 files.WriteDurable(temporaryPath, contents);
-                if (files.Exists(path)) files.Replace(temporaryPath, path);
+                if (files.Exists(path)) PublishReplacement(temporaryPath, path);
                 else files.Move(temporaryPath, path);
             }
             finally
@@ -69,6 +69,34 @@ namespace Wism.Client.Persistence
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+        }
+
+        private void PublishReplacement(string temporaryPath, string path)
+        {
+            // Retry only the atomic operation. Keep the durable sibling and the
+            // published file intact, and never repeat capture or turn startup.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    files.Replace(temporaryPath, path);
+                    return;
+                }
+                catch (IOException error) when (attempt < 2 && IsTransientReplacement(error)
+                    && files.Exists(temporaryPath) && files.Exists(path))
+                {
+                    System.Threading.Thread.Sleep(attempt == 0 ? 10 : 30);
+                }
+            }
+        }
+
+        private static bool IsTransientReplacement(IOException error)
+        {
+            // Windows sharing / lock violations and ERROR_UNABLE_TO_REMOVE_REPLACED.
+            // Other replacement failures can leave an ambiguous commit state.
+            return error.HResult == unchecked((int)0x80070020) ||
+                   error.HResult == unchecked((int)0x80070021) ||
+                   error.HResult == unchecked((int)0x80070497);
         }
     }
 }

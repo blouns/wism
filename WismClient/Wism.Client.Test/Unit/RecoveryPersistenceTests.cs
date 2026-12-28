@@ -374,6 +374,83 @@ public sealed class RecoveryPersistenceTests
 
     private RecoverySavePolicy.SavePermit Permit() => policy.AttestCommittedHumanIdle(Rebuild(), "Sirians");
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Autosave_InvalidGenerationAllowsOtherReadButBlocksRotation(bool previous)
+    {
+        SeedAutosaves(out var permit);
+        var path = Path.Combine(directory, HumanTurnAutosave.Filename);
+        var catalog = JObject.Parse(File.ReadAllText(path));
+        catalog[previous ? "Prior" : "Latest"]["SnapshotJson"] = "";
+        File.WriteAllText(path, catalog.ToString());
+        var before = File.ReadAllBytes(path);
+        Assert.Throws<InvalidDataException>(() => autosave.ReadGeneration(previous));
+        Assert.That(autosave.ReadGeneration(!previous).SnapshotJson, Is.EqualTo(previous ? "two" : "one"));
+        Assert.Throws<InvalidDataException>(() => autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"));
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+    }
+
+    [TestCase(1175)]
+    [TestCase(32)]
+    [TestCase(33)]
+    public void Autosave_TransientReplacement_ReusesDurableSnapshot(int error)
+    {
+        SeedAutosaves(out var permit);
+        files.ReplaceError = error;
+        files.FailuresLeft = 2;
+        var serializations = 0;
+        var writes = files.WriteAttempts;
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, () => (++serializations).ToString()), Is.True);
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, () => "duplicate"), Is.False);
+        Assert.That(serializations, Is.EqualTo(1));
+        Assert.That(files.WriteAttempts, Is.EqualTo(writes + 1));
+        Assert.That(autosave.ReadGeneration(false).SnapshotJson, Is.EqualTo("1"));
+        Assert.That(autosave.ReadGeneration(true).SnapshotJson, Is.EqualTo("two"));
+        AssertNoTemporaryFiles();
+    }
+
+    [TestCase(1175, 3)]
+    [TestCase(32, 3)]
+    [TestCase(5, 1)]
+    [TestCase(1176, 1)]
+    public void Autosave_ReplacementFailure_IsBoundedAndPreservesBothTurns(int error, int attempts)
+    {
+        SeedAutosaves(out var permit);
+        var path = Path.Combine(directory, HumanTurnAutosave.Filename);
+        var bytes = File.ReadAllBytes(path);
+        files.ReplaceError = error;
+        files.FailuresLeft = 10;
+        var failure = Assert.Throws<IOException>(() => autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"));
+        Assert.That(failure.HResult & 0xffff, Is.EqualTo(error));
+        Assert.That(files.FailuresLeft, Is.EqualTo(10 - attempts));
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+        AssertNoTemporaryFiles();
+        files.FailuresLeft = 0;
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"), Is.True);
+        Assert.That(autosave.ReadGeneration(true).SnapshotJson, Is.EqualTo("two"));
+    }
+
+    [Test]
+    [Platform("Win")]
+    public void Autosave_WindowsReaderBlockingDelete_KeepsBothTurnsAndAllowsRetry()
+    {
+        SeedAutosaves(out var permit);
+        var path = Path.Combine(directory, HumanTurnAutosave.Filename);
+        var before = File.ReadAllBytes(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var error = Assert.Throws<IOException>(() => autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"));
+            TestContext.Out.WriteLine($"Windows replacement HRESULT 0x{error.HResult:X8}");
+            Assert.That(error.HResult & 0xffff, Is.AnyOf(32, 33, 1175));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+            AssertNoTemporaryFiles();
+        }
+        Assert.That(autosave.ReadGeneration(false).SnapshotJson, Is.EqualTo("two"));
+        Assert.That(autosave.ReadGeneration(true).SnapshotJson, Is.EqualTo("one"));
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"), Is.True);
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, () => "duplicate"), Is.False);
+    }
+
     private void SeedAutosaves(out RecoverySavePolicy.SavePermit permit)
     {
         permit = Permit();
@@ -388,6 +465,8 @@ public sealed class RecoveryPersistenceTests
         private readonly PhysicalSaveFileSystem physical = new PhysicalSaveFileSystem();
         internal string Failure;
         internal int WriteAttempts;
+        internal int ReplaceError;
+        internal int FailuresLeft;
 
         public bool Exists(string path) => physical.Exists(path);
         public string ReadAllText(string path) => physical.ReadAllText(path);
@@ -407,6 +486,11 @@ public sealed class RecoveryPersistenceTests
 
         public void Replace(string source, string destination)
         {
+            if (FailuresLeft > 0)
+            {
+                FailuresLeft--;
+                throw new IOException("Injected Windows replacement error", unchecked((int)0x80070000) | ReplaceError);
+            }
             if (Failure == "replace") throw new IOException("injected replacement failure before commit");
             physical.Replace(source, destination);
         }

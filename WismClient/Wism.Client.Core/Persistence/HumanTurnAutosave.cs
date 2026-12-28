@@ -85,9 +85,12 @@ namespace Wism.Client.Persistence
 
         public Generation ReadGeneration(bool previous)
         {
-            var catalog = ReadCatalog();
+            // A damaged latest record must not strand an intact earlier turn.
+            // Publication still requires a valid ledger and both records.
+            var catalog = previous ? ReadVersionedCatalog() : ReadCatalog(requireValidPrior: false);
             var result = previous ? catalog.Prior : catalog.Latest;
             if (result == null) throw new FileNotFoundException("No preceding autosave generation is available.", path);
+            if (!Valid(result)) throw new InvalidDataException("Invalid autosave checkpoint.");
             return result;
         }
 
@@ -98,13 +101,21 @@ namespace Wism.Client.Persistence
             session = permit.Epoch.SessionId;
         }
 
-        private Catalog ReadCatalog()
+        private Catalog ReadVersionedCatalog()
         {
             var catalog = JsonConvert.DeserializeObject<Catalog>(store.Read(path));
-            if (catalog == null || catalog.Version != 1 || !Valid(catalog.Latest) ||
+            if (catalog == null || catalog.Version != 1)
+                throw new InvalidDataException("The autosave catalog is invalid or unsupported.");
+            return catalog;
+        }
+
+        private Catalog ReadCatalog(bool requireValidPrior = true)
+        {
+            var catalog = ReadVersionedCatalog();
+            if (!Valid(catalog.Latest) ||
                 catalog.SessionId != catalog.Latest.SessionId || catalog.CompletedTurns == null ||
                 !catalog.CompletedTurns.TryGetValue(catalog.Latest.HumanId, out var turn) || turn != catalog.Latest.Turn ||
-                (catalog.Prior != null && !Valid(catalog.Prior)))
+                (requireValidPrior && catalog.Prior != null && !Valid(catalog.Prior)))
                 throw new InvalidDataException("The autosave catalog is invalid or unsupported.");
             foreach (var entry in catalog.CompletedTurns)
                 if (string.IsNullOrWhiteSpace(entry.Key) || entry.Value < 0)
