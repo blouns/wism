@@ -51,11 +51,11 @@ public sealed partial class ArmyUiInputTests
             PersistanceManager.SaveDirectory = directory;
             yield return WaitForRealSavePermit();
             PersistanceManager.Save("WISM1.SAV", "World identity fixture", unity);
-            var document = JObject.Parse(File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
+            var document = SaveEnvelope.Open(File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
             Assert.That((string)document["WismGameEntity"]["World"]["Name"], Is.EqualTo("TestWorld"));
             corrupt(document);
             var path = Path.Combine(directory, fileName);
-            File.WriteAllText(path, document.ToString(Formatting.None));
+            File.WriteAllText(path, SaveEnvelope.Seal(document.ToString(Formatting.None), "World identity fixture"));
             var original = File.ReadAllBytes(path);
 
             var game = Game.Current;
@@ -118,10 +118,10 @@ public sealed partial class ArmyUiInputTests
             PersistanceManager.SaveDirectory = directory;
             yield return WaitForRealSavePermit();
             PersistanceManager.Save("WISM1.SAV", "World identity fixture", unity);
-            var document = JObject.Parse(File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
-            document.Remove("WorldName");
+            var document = SaveEnvelope.Open(File.ReadAllText(Path.Combine(directory, "WISM1.SAV")));
+            Assert.That(document.Remove("WorldName"), Is.True);
             var path = Path.Combine(directory, "WISM3.SAV");
-            File.WriteAllText(path, document.ToString(Formatting.None));
+            File.WriteAllText(path, SaveEnvelope.Seal(document.ToString(Formatting.None), "World identity fixture"));
             var original = File.ReadAllBytes(path);
 
             var previousGame = Game.Current;
@@ -135,7 +135,7 @@ public sealed partial class ArmyUiInputTests
 
             yield return WaitForRealSavePermit();
             PersistanceManager.Save("WISM4.SAV", "World identity resave", unity);
-            var resaved = JObject.Parse(File.ReadAllText(Path.Combine(directory, "WISM4.SAV")));
+            var resaved = SaveEnvelope.Open(File.ReadAllText(Path.Combine(directory, "WISM4.SAV")));
             Assert.That((string)resaved["WorldName"], Is.EqualTo("TestWorld"));
             Assert.That((string)resaved["WismGameEntity"]["World"]["Name"], Is.EqualTo("TestWorld"));
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(original), "Loading a legacy save must not rewrite it.");
