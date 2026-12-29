@@ -1324,9 +1324,11 @@ public sealed partial class GameSetupPointerMatrixTests
             var camera = Camera.main.transform.position;
             var modPath = ModFactory.ModPath;
             var worldPath = ModFactory.WorldPath;
-            var broken = JObject.Parse(valid);
-            broken["WismGameEntity"]["Random"] = null;
-            File.WriteAllText(path, broken.ToString());
+            // Missing RNG is refused before mutation. An unknown terrain key instead exercises
+            // reconstruction against the selected world's catalog after changing mod globals.
+            var broken = Wism.Client.Data.SaveFileFormat.Read(valid);
+            broken["WismGameEntity"]["World"]["Tiles"][0]["TerrainShortName"] = "MissingCrossWorldTerrain";
+            File.WriteAllText(path, Wism.Client.Data.SaveEnvelope.Seal(broken.ToString(), "Cross-world snapshot"));
             var rejectedBytes = File.ReadAllBytes(path);
             yield return Click(Find<Button>("OpenGameMenu").GetComponent<RectTransform>());
             yield return WaitFor(() => unity.GameMenu.IsOpen, "Cross-world game menu");

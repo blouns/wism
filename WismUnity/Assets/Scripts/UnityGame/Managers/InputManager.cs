@@ -1,4 +1,6 @@
 ﻿using Assets.Scripts.UI;
+using Assets.Scripts.Persistance.Entities;
+using System.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,6 +51,7 @@ namespace Assets.Scripts.Managers
     public class InputManager : MonoBehaviour
     {
         private UnityManager unityManager;
+        private Task<UnityGameEntity> openingSlot;
         private GameManager gameManager;
         private InputHandler inputHandler;
 
@@ -654,12 +657,30 @@ namespace Assets.Scripts.Managers
                 {
                     var filename = saveLoadPicker.GetCurrentFilename();
                     var turnStart = saveLoadPicker.HasChosenTurnStart;
+                    // OK has closed the picker. During initial setup there is no live turn to advance.
+                    // Keep the picker mode until the detached read completes. Only Update can apply it.
+                    if (this.unityManager.AwaitingInitialLoad && !turnStart)
+                    {
+                        if (this.openingSlot == null)
+                        {
+                            this.unityManager.NotifyUser("Loading the game...");
+                            this.openingSlot = Task.Run(() => PersistanceManager.ReadSlot(filename));
+                            return;
+                        }
+                        if (!this.openingSlot.IsCompleted) return;
+                    }
                     var failed = false;
                     var rejectedBeforeMutation = false;
                     try
                     {
                         if (turnStart)
                             this.GameManager.LoadPreparedGame(saveLoadPicker.ReadChosenTurnStart(this.unityManager));
+                        else if (this.openingSlot != null)
+                        {
+                            var ready = this.openingSlot;
+                            this.openingSlot = null;
+                            this.GameManager.LoadPreparedGame(ready.GetAwaiter().GetResult());
+                        }
                         else
                             this.GameManager.LoadGame(filename);
                     }

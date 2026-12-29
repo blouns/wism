@@ -172,18 +172,25 @@ namespace Assets.Scripts.Managers
                 throw new ArgumentNullException(nameof(unityGame));
             }
 
-            if (!File.Exists(path))
-            {
-                throw new FileNotFoundException("The saved game could not be found.", path);
-            }
+            return ReadSlot(path);
+        }
 
-            var json = File.ReadAllText(path);
-            return DeserializeEntities(json, unityGame);
+        // Only managed file and entity data. Unity objects and campaign state stay on the caller thread.
+        internal static UnityGameEntity ReadSlot(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Choose a saved game.", nameof(path));
+            if (!File.Exists(path)) throw new FileNotFoundException("The saved game could not be found.", path);
+            return DecodeSlot(File.ReadAllText(path));
         }
 
         private static UnityGameEntity DeserializeEntities(string json, UnityManager unityGame)
         {
             if (unityGame is null) throw new ArgumentNullException(nameof(unityGame));
+            return DecodeSlot(json);
+        }
+
+        private static UnityGameEntity DecodeSlot(string json)
+        {
             var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver() };
             var document = SaveFileFormat.Read(json);
             var result = document.ToObject<UnityGameEntity>(JsonSerializer.Create(settings));
