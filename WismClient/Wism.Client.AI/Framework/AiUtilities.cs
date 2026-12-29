@@ -49,6 +49,33 @@ namespace Wism.Client.AI.Framework
             return commands;
         }
 
+        // A move through a full friendly tile will be rerouted at execution.
+        // Budget that same detour before queueing selection and movement. Reuse
+        // Capture's planned route when legal. Pursuit can search directly.
+        internal static bool TryApproach(IPathingStrategy strategy, List<Army> armies,
+            Tile destination, ref IList<Tile> route)
+        {
+            if (strategy.GetType() != typeof(DijkstraPathingStrategy) && strategy.GetType() != typeof(AStarPathingStrategy))
+            {
+                if (route == null)
+                    strategy.FindShortestRoute(World.Current.Map, armies, destination, out route, out _, ignoreClan: false);
+                return true;
+            }
+
+            var origin = armies[0].Tile;
+            int count = armies.Count;
+            if (route != null)
+            {
+                int step = 1;
+                while (step < route.Count && route[step].HasRoom(count)) step++;
+                if (step >= route.Count) return true;
+            }
+
+            ((IConstrainedPathingStrategy)strategy).FindShortestRoute(World.Current.Map, armies, destination,
+                out route, out _, false, CostNeutralTileAdmission.Wrap(tile => tile == origin || tile.HasRoom(count)));
+            return route != null && route.Count > 0;
+        }
+
         internal static IEnumerable<ICommandAction> GenerateMoveCommands(
             ArmyController armyController,
             List<Army> armies,

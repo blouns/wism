@@ -162,7 +162,7 @@ namespace Wism.Client.AI.Services
         // Built-in routing reads a stack only as a multiset (max cost; all/any/count traversal rules) plus the
         // first army's tile and clan, so a reordered stack has identical routes. The bid and command phases list
         // one stack in different orders. Custom strategies or army types may depend on order and keep exact keys.
-        private bool IsOrderFree(List<Army> armies)
+        internal bool IsOrderFree(List<Army> armies)
         {
             if (Inner.GetType() != typeof(DijkstraPathingStrategy) && Inner.GetType() != typeof(AStarPathingStrategy))
                 return false;

@@ -109,6 +109,10 @@ namespace Wism.Client.AI.Tactical
 
 
         public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world)
+            => GenerateFallback(armies, world, null);
+
+        internal IEnumerable<ICommandAction> GenerateFallback(List<Army> armies, World world,
+            CaptureModule.PendingApproach approach)
         {
             LastBlockingReason = null;
             var commands = new List<ICommandAction>();
@@ -184,6 +188,14 @@ namespace Wism.Client.AI.Tactical
                 return commands;
             }
 
+            // Preserve attacks and other targets. Skip only the same blocked
+            // city approach for the same mobile units on this unchanged board.
+            if (approach != null && approach.Blocks(target, armies, pathingStrategy))
+            {
+                LastBlockingReason = BlockedReasonCategories.InsufficientMoves;
+                return commands;
+            }
+
             // 3) Else move toward this enemy
             var attackPosition = AiUtilities.FindAttackPosition(
                 target, armies, this.pathingStrategy, this.logger);
@@ -192,9 +204,12 @@ namespace Wism.Client.AI.Tactical
             {
                 LogAttackPositionInfo(target, attackPosition);
 
-                pathingStrategy.FindShortestRoute(
-                    World.Current.Map, armies, attackPosition,
-                    out var path, out _, ignoreClan: false);
+                IList<Tile> path = null;
+                if (!AiUtilities.TryApproach(pathingStrategy, armies, attackPosition, ref path))
+                {
+                    LastBlockingReason = BlockedReasonCategories.NoRoute;
+                    return commands;
+                }
 
                 if (path != null && path.Count > 1)
                 {

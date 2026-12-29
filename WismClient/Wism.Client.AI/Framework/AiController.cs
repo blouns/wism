@@ -226,7 +226,7 @@ namespace Wism.Client.AI.Framework
             var rallies = new List<MoveOnceCommand>();
             var marches = new List<MoveOnceCommand>();
             var travelers = new List<(IBid Bid, List<ICommandAction> Orders, int Trace)>();
-            Dictionary<int, Tile> waitingForCapture = null;
+            Dictionary<int, CaptureModule.PendingApproach> waitingForCapture = null;
 
             foreach (var bid in commandBids)
             {
@@ -248,7 +248,11 @@ namespace Wism.Client.AI.Framework
                     "accepted-bid-command-generation",
                     () =>
                     {
-                        generated = bid.Module.GenerateCommands(bid.Armies, world)?.ToList() ?? new List<ICommandAction>();
+                        if (!isWinningBid && waitingForCapture != null && bid.Module is ExterminationModule pursuit &&
+                            bid.Armies.Count > 0 && waitingForCapture.TryGetValue(bid.Armies[0].Id, out var approach))
+                            generated = pursuit.GenerateFallback(bid.Armies, world, approach).ToList();
+                        else
+                            generated = bid.Module.GenerateCommands(bid.Armies, world)?.ToList() ?? new List<ICommandAction>();
                     },
                     "accepted-bid-command-generation:" + bidModuleName);
                 if (!isWinningBid && bid.Module is ExterminationModule &&
@@ -309,12 +313,12 @@ namespace Wism.Client.AI.Framework
 
                 if (isWinningBid && bid.Module is CaptureModule capture &&
                     trace.BlockingReason == BlockedReasonCategories.InsufficientMoves &&
-                    capture.PendingTravelStep != null)
+                    capture.PendingTravel != null)
                 {
                     // Reconsider this route with fresh movement. A blocked-bid penalty
                     // would put pursuit first on the next decision of this same turn.
-                    if (waitingForCapture == null) waitingForCapture = new Dictionary<int, Tile>();
-                    foreach (var army in bid.Armies) waitingForCapture[army.Id] = capture.PendingTravelStep;
+                    if (waitingForCapture == null) waitingForCapture = new Dictionary<int, CaptureModule.PendingApproach>();
+                    foreach (var army in bid.Armies) waitingForCapture[army.Id] = capture.PendingTravel;
                     continue;
                 }
 
@@ -923,7 +927,7 @@ namespace Wism.Client.AI.Framework
             commandSignatureTurnContext = turnContext;
         }
 
-        private static bool TurnsAwayFromCapture(List<ICommandAction> commands, Dictionary<int, Tile> targets)
+        private static bool TurnsAwayFromCapture(List<ICommandAction> commands, Dictionary<int, CaptureModule.PendingApproach> targets)
         {
             // Keep attacks and other actions. Only reconsider a pure travel fallback.
             if (commands.Any(c => !(c is MoveOnceCommand || c is SelectArmyCommand || c is DeselectArmyCommand)))
@@ -935,7 +939,8 @@ namespace Wism.Client.AI.Framework
                 var next = move.Path[1];
                 foreach (var army in move.Armies)
                 {
-                    if (!targets.TryGetValue(army.Id, out var target)) continue;
+                    if (!targets.TryGetValue(army.Id, out var pending)) continue;
+                    var target = pending.Step;
                     var from = army.Tile;
                     // Compare actual first steps. A city route may initially lead away from the city.
                     var alignment = (next.X - from.X) * (target.X - from.X) +

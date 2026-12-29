@@ -50,7 +50,33 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             ? this.decisionPaths : Game.Current.PathingStrategy;
 
     public string LastBlockingReason { get; private set; }
-    internal Tile PendingTravelStep { get; private set; }
+    internal PendingApproach PendingTravel { get; private set; }
+
+    // Valid only during this decision, before any command executes.
+    internal sealed class PendingApproach
+    {
+        internal Tile Step { get; }
+        private readonly Tile target;
+        private readonly List<Army> movers;
+        private readonly IPathingStrategy strategy;
+
+        internal PendingApproach(Tile step, Tile target, List<Army> movers, CaptureDecisionPaths paths)
+        {
+            Step = step;
+            this.target = target;
+            this.movers = movers;
+            strategy = paths != null && paths.IsOrderFree(movers) ? paths.Inner : null;
+        }
+
+        internal bool Blocks(Tile enemy, List<Army> armies, IPathingStrategy pathing)
+        {
+            if (strategy == null || strategy != pathing || target != enemy || armies.Count != movers.Count)
+                return false;
+            foreach (var army in movers)
+                if (!armies.Contains(army)) return false;
+            return !Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armies, Step);
+        }
+    }
 
     public CaptureModule(ArmyController armyController, IWismLogger logger)
         : this(armyController, null, GarrisonPolicy.None, logger)
@@ -209,7 +235,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
     public IEnumerable<ICommandAction> GenerateCommands(List<Army> armies, World world)
     {
         LastBlockingReason = null;
-        PendingTravelStep = null;
+        PendingTravel = null;
         var commands = new List<ICommandAction>();
         if (armies == null || armies.Count == 0)
         {
@@ -379,12 +405,18 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 logger.LogInformation($"[Capture] Army moving toward city at ({attackPosition.X},{attackPosition.Y})");
             }
 
+            if (!AiUtilities.TryApproach(Game.Current.PathingStrategy, armies, attackPosition, ref routeToAttackPosition))
+            {
+                LastBlockingReason = BlockedReasonCategories.NoRoute;
+                return commands;
+            }
+
             AiUtilities.GenerateMoveCommands(armyController, armies, commands, attackPosition, routeToAttackPosition, logger);
             if (commands.Count == 0)
             {
                 LastBlockingReason = ClassifyRouteFailure(armies, routeToAttackPosition);
                 if (LastBlockingReason == BlockedReasonCategories.InsufficientMoves)
-                    PendingTravelStep = routeToAttackPosition[1];
+                    PendingTravel = new PendingApproach(routeToAttackPosition[1], target.Tile, armies, decisionPaths);
             }
         }
         else
