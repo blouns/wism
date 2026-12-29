@@ -131,10 +131,7 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         if (shouldLog && Log.InformationEnabled)
         {
-            foreach (var city in cities)
-            {
-                LogInformation($"[Capture] Found city at ({city.Tile.X},{city.Tile.Y}) owned by {city.Clan?.ShortName ?? "Neutral"}.");
-            }
+            LogInformation($"[Capture] Assessing {cities.Count} rival or neutral cities.");
         }
 
         var stacks = player.GetArmies()
