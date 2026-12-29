@@ -24,6 +24,87 @@ using Wism.Client.Modules.Infos;
 // Baseline symptoms: UnobservedMoveSpendsTwoTicks and SharedAllowanceBoundsBookkeeping.
 public sealed partial class ArmyUiInputTests
 {
+    [UnityTest] public IEnumerator AiMarch_HiddenRouteKeepsArrivalTick() => CheckMarch(false, false, false);
+    [UnityTest] public IEnumerator AiMarch_ObserveEachStep() => CheckMarch(false, true, false);
+    [UnityTest] public IEnumerator AiMarch_CombatVisibleKeepsTicks() => CheckMarch(false, false, true);
+    [UnityTest] public IEnumerator AiMarch_HumanKeepsTicks() => CheckMarch(true, false, false);
+    [UnityTest] public IEnumerator AiMarch_HiddenStopsOnFailure() => CheckMarch(false, false, false, exhaust: true);
+    [UnityTest] public IEnumerator AiMarch_ObservationResumesMidRoute() => CheckMarch(false, false, false, follow: true);
+
+    private IEnumerator CheckMarch(bool human, bool observe, bool showCombat, bool exhaust = false, bool follow = false)
+    {
+        var run = new PacingRun();
+        yield return PreparePacing(run, observe, human, queue: false);
+        var combat = unity.ShowAiCombat;
+        try
+        {
+            unity.ShowAiCombat = showCombat;
+            var map = World.Current.Map;
+            var info = ArmyInfo.GetArmyInfo("LightInfantry");
+            var route = map.Cast<Tile>().Where(t => t.X + 6 < map.GetLength(0))
+                .Select(t => Enumerable.Range(0, 7).Select(i => map[t.X + i, t.Y]).ToList())
+                .First(path => path.All(t => !t.HasCity() && !t.HasArmies() && t.Location == null &&
+                    t.CanTraverseHere(run.Player.Clan, info)));
+            var army = run.Player.ConscriptArmy(info, route[0]);
+            var group = new List<Army> { army };
+            var costs = route.Skip(1).Select(t => Game.Current.MovementCoordinator.GetMovementCost(group, army, t)).ToArray();
+            Assert.That(costs, Is.All.GreaterThan(0));
+            int initial = exhaust ? costs[0] : costs.Sum() + 2;
+            army.MovesRemaining = initial;
+            var random = JObject.FromObject(Game.Current.Snapshot())["Random"];
+            var controller = manager.ControllerProvider.ArmyController;
+            var queue = manager.ControllerProvider.CommandController;
+            var select = new SelectArmyCommand(controller, group);
+            var move = new MoveOnceCommand(controller, group, route[6].X, route[6].Y) { Path = route.ToList() };
+            var deselect = new DeselectArmyCommand(controller, group);
+            queue.AddCommand(select);
+            queue.AddCommand(move);
+            queue.AddCommand(deselect);
+
+            if (human || observe)
+            {
+                unity.FixedUpdate();
+                Assert.That(army.Tile, Is.SameAs(route[0]));
+                Assert.That(move.Result, Is.EqualTo(ActionState.NotStarted));
+            }
+            unity.FixedUpdate();
+            Assert.That(select.Result, Is.EqualTo(ActionState.Succeeded));
+            if (exhaust)
+            {
+                Assert.That(army.Tile, Is.SameAs(route[1]));
+                Assert.That(move.Result, Is.EqualTo(ActionState.Failed));
+                Assert.That(army.MovesRemaining, Is.Zero);
+                Assert.That(unity.LastCommandId, Is.GreaterThanOrEqualTo(move.Id));
+                Assert.That(JToken.DeepEquals(JObject.FromObject(Game.Current.Snapshot())["Random"], random), Is.True);
+                yield break;
+            }
+
+            int index = human || observe || showCombat ? 1 : 4;
+            Assert.That(army.Tile, Is.SameAs(route[index]), "Unexpected steps per tick.");
+            Assert.That(army.MovesRemaining, Is.EqualTo(initial - costs.Take(index).Sum()));
+            Assert.That(move.Result, Is.EqualTo(ActionState.InProgress));
+            if (follow) unity.ObserveAiMovement = true;
+            while (index < 6)
+            {
+                unity.FixedUpdate();
+                index = human || observe || showCombat || follow ? index + 1 : 6;
+                Assert.That(army.Tile, Is.SameAs(route[index]));
+                Assert.That(move.Result, Is.EqualTo(ActionState.InProgress));
+                Assert.That(deselect.Result, Is.EqualTo(ActionState.NotStarted));
+                Assert.That(unity.LastCommandId, Is.EqualTo(select.Id));
+            }
+            Assert.That(army.MovesRemaining, Is.EqualTo(2));
+            unity.FixedUpdate();
+            Assert.That(move.Result, Is.EqualTo(ActionState.Succeeded));
+            if (human || observe || follow) unity.FixedUpdate();
+            Assert.That(deselect.Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(unity.LastCommandId, Is.EqualTo(deselect.Id));
+            Assert.That(army.MovesRemaining, Is.EqualTo(2));
+            Assert.That(JToken.DeepEquals(JObject.FromObject(Game.Current.Snapshot())["Random"], random), Is.True);
+        }
+        finally { unity.ShowAiCombat = combat; RestorePacing(run); }
+    }
+
     [UnityTest]
     public IEnumerator AiProduction_BoundsFailuresAndRechecksGold()
     {

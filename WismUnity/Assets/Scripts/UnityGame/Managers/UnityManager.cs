@@ -896,9 +896,10 @@ namespace Assets.Scripts.Managers
         // One shared allowance per tick for AI selection bookkeeping, wherever it runs.
         private const int MaxAiSelectionBookkeepingPerTick = 4;
         private const int MaxHiddenProductionAttemptsPerTick = 8;
+        private const int MaxHiddenMoveStepsPerTick = 4;
 
         /// <summary>
-        /// One ordinary order or a bounded run of hidden production starts. Selection
+        /// One order with bounded hidden movement or production work. Selection
         /// bookkeeping before and after it shares a single allowance. A bookkeeping
         /// command that does not succeed (failed, rejected or still in progress) ends the
         /// tick's command work: no ordinary DoTasks and no trailing drain. A bookkeeping
@@ -913,10 +914,25 @@ namespace Assets.Scripts.Managers
             if (ordinaryIsBookkeeping && allowance <= 0) return;
             if (SkipAiPresentation && command is StartProductionCommand start && start.Player == player)
                 RunHiddenProductionStarts(start, player);
+            else if (SkipAiPresentation && command is MoveOnceCommand move && move.Player == player)
+                RunHiddenMove(move, player);
             else
                 DoTasks();
             if (ordinaryIsBookkeeping) allowance--;
             DrainAiSelectionBookkeeping(ref allowance);
+        }
+
+        // Only advance the same hidden route. Each step still checks occupancy and
+        // spends movement normally. Leave arrival and deselection for the next tick.
+        private void RunHiddenMove(MoveOnceCommand move, Player player)
+        {
+            for (int remaining = MaxHiddenMoveStepsPerTick; remaining > 0; remaining--)
+            {
+                DoTasks();
+                if (remaining == 1 || move.Result != ActionState.InProgress ||
+                    move.Path == null || move.Path.Count <= 1 || this.IsExecutionHalted ||
+                    !SkipAiPresentation || NextAiCommand(out var current) != move || current != player) return;
+            }
         }
 
         // Failed starts have no animation. Execute every order normally so a free unit,
@@ -965,7 +981,8 @@ namespace Assets.Scripts.Managers
             player = null;
             if (!Game.IsInitialized()) return null;
             var state = Game.Current.GameState;
-            if (state != GameState.Ready && state != GameState.SelectedArmy) return null;
+            if (state != GameState.Ready && state != GameState.SelectedArmy && state != GameState.MovingArmy)
+                return null;
             player = Game.Current.GetCurrentPlayer();
             if (player == null || player.IsHuman) return null;
             if (this.InputManager == null || this.InputManager.InputMode != InputMode.AITurn) return null;
@@ -973,7 +990,9 @@ namespace Assets.Scripts.Managers
             if (this.CampaignPresentation != null && this.CampaignPresentation.IsOpen) return null;
             int next = this.LastCommandId + 1;
             if (!this.provider.CommandController.CommandExists(next)) return null;
-            return this.provider.CommandController.GetCommand(next);
+            var command = this.provider.CommandController.GetCommand(next);
+            if (state == GameState.MovingArmy && !(command is MoveOnceCommand)) return null;
+            return command;
         }
 
         /// <summary>
