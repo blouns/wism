@@ -561,13 +561,15 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return null;
         }
 
+        // Pressure is independent of the combat estimate. Only price the garrisons
+        // needed to find the first legal order in the original priority order.
         var rankedCities = cities
-            .Where(city => CanPursueCity(armies, city))
+            .Where(city => city?.Tile != null)
             .Select(city => new
             {
                 City = city,
-                Score = this.cityTargetEvaluator.Score(armies, city),
-                Distance = this.cityTargetEvaluator.GetDistanceToCity(armies[0].Tile, city)
+                Score = this.cityTargetEvaluator.Score(armies, city, out var distance),
+                Distance = distance
             })
             .OrderByDescending(candidate => candidate.Score)
             .ThenBy(candidate => candidate.Distance)
@@ -575,7 +577,8 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         foreach (var candidate in rankedCities)
         {
-            if (!CanQueueCityPressureCommand(armies, candidate.City))
+            if (!CanPursueCity(armies, candidate.City) ||
+                !CanQueueCityPressureCommand(armies, candidate.City))
             {
                 continue;
             }

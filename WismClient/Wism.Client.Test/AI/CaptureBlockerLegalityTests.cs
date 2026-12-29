@@ -259,6 +259,49 @@ public class CaptureBlockerLegalityTests
         return new Fixture(module, attackers, origin, blocker, target, required);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void RankedPressureSkipsOverwhelmingGarrisonAndBreaksEqualScoresByName(bool reverse)
+    {
+        var controllers = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.NewGame(controllers, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(controllers), Is.EqualTo(ActionState.Succeeded));
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("Sirians")));
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        Game.Current.Players.Add(enemy);
+        player.IsHuman = false;
+        player.AiDifficulty = AiDifficultyTier.Lord;
+        var map = new Tile[21, 21];
+        for (var x = 0; x < 21; x++)
+            for (var y = 0; y < 21; y++)
+                map[x, y] = new Tile { Terrain = MapBuilder.TerrainKinds["Grass"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        var attacker = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[2, 2]);
+        attacker.Strength = 1;
+        attacker.MovesRemaining = 30;
+        var armies = new List<Army> { attacker };
+        var strong = AddCity(enemy, "Citadel", map[4, 4]);
+        var alpha = AddCity(enemy, "Alpha", map[2, 18]);
+        var beta = AddCity(enemy, "Beta", map[17, 2]);
+        for (var i = 0; i < 4; i++)
+            enemy.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), strong.Tile).Strength = 8;
+
+        var scores = new CityTargetEvaluator();
+        Assert.That(scores.Score(armies, strong), Is.GreaterThan(scores.Score(armies, alpha)));
+        Assert.That(scores.Score(armies, alpha), Is.EqualTo(scores.Score(armies, beta)));
+        var module = new CaptureModule(controllers.ArmyController, controllers.CityController,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        var choose = typeof(CaptureModule).GetMethod("FindBestCapturableCity",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var cities = new List<City> { beta, strong, alpha };
+        if (reverse) cities.Reverse();
+        Assert.That(choose.Invoke(module, new object[] { armies, cities }), Is.SameAs(alpha));
+        Assert.That(choose.Invoke(module, new object[] { armies, new List<City> { strong } }), Is.Null);
+    }
+
     private static City AddCity(Player player, string name, Tile tile)
     {
         var city = City.Create(new CityInfo

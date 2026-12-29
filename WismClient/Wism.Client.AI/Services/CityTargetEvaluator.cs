@@ -33,14 +33,17 @@ namespace Wism.Client.AI.Services
                 .FirstOrDefault();
         }
 
-        public double Score(List<Army> armies, City city)
+        public double Score(List<Army> armies, City city) => Score(armies, city, out _);
+
+        internal double Score(List<Army> armies, City city, out int distance)
         {
+            distance = int.MaxValue;
             if (armies == null || armies.Count == 0 || city == null || city.Tile == null)
             {
                 return 0.0;
             }
 
-            var distance = GetDistanceToCity(armies[0].Tile, city);
+            distance = GetDistanceToCity(armies[0].Tile, city);
             var value = 1.0 + (city.Income / 20.0) + (city.Defense / 20.0);
             var owner = city.Clan?.Player;
 
