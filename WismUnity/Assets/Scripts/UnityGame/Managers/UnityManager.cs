@@ -505,6 +505,10 @@ namespace Assets.Scripts.Managers
         /// </summary>
         public void Reset()
         {
+            // LoadLastSnapshot has restored the camera. Discard the previous
+            // selection or scene target before LateUpdate can snap back to it.
+            this.cameraFollow.ResetCamera();
+            this.cameraFollow.target = null;
             this.commandProcessors?.OfType<StartTurnProcessor>().FirstOrDefault()?.CancelAnnouncement();
             this.commandProcessors?.OfType<EndTurnProcessor>().FirstOrDefault()?.CancelPresentation();
             this.commandProcessors?.OfType<HireHeroProcessor>().FirstOrDefault()?.CancelPresentation();

@@ -43,7 +43,9 @@ namespace Assets.Scripts.UI
         /// </summary>
         public void LateUpdate()
         {
-            if (!HasInitializedPlayers())
+            // A scene transfer may still expose the previous game's selection
+            // until the new scene has created its own selection box.
+            if (this.unityManager.AwaitingInitialLoad || !HasInitializedPlayers())
             {
                 return;
             }

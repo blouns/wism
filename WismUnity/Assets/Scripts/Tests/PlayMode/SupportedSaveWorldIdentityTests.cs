@@ -182,3 +182,25 @@ public sealed partial class ArmyUiInputTests
         return error.InnerException;
     }
 }
+
+public sealed class SavedMapContentTests
+{
+    [TestCase("base", "map", null, "base", "map", "", true)]
+    [TestCase(@"Assets\Mods", "map", null, "Assets/Mods", "map", null, true)]
+    [TestCase("pack", "map", "a,b", "pack", "map", "a,b", true)]
+    [TestCase("base", "map", null, "pack", "map", null, false)]
+    [TestCase("pack", "map", null, "base", "map", null, false)]
+    [TestCase("pack", "map", null, "other", "map", null, false)]
+    [TestCase("pack", "map", null, "pack", "other", null, false)]
+    [TestCase("pack", "map", "a,b", "pack", "map", "b,a", false)]
+    [TestCase("pack", "map", "a", "pack", "map", null, false)]
+    public void ReusePaintedMapOnlyForMatchingContent(string root, string world, string packs,
+        string savedRoot, string savedWorld, string savedPacks, bool reuse)
+    {
+        string[] Parse(string value) => value == null ? null : value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+        var method = typeof(GameManager).GetMethod("SameMapContent", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.That(method, Is.Not.Null);
+        var actual = method.Invoke(null, new object[] { root, world, Parse(packs), savedRoot, savedWorld, Parse(savedPacks) });
+        Assert.That(actual, Is.EqualTo(reuse));
+    }
+}

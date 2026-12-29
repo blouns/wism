@@ -359,15 +359,29 @@ namespace Assets.Scripts.Managers
         internal void LoadTransferredGame(UnityGameEntity snapshot)
             => QueueSnapshot(snapshot, enteringScene: true);
 
+        // The same scene can host different terrain sheets. Returning to a scene-authored
+        // map also needs its original tiles back, including cells painted by the last pack.
+        internal static bool SameMapContent(string currentRoot, string currentWorld, IEnumerable<string> currentPacks,
+            string savedRoot, string savedWorld, IEnumerable<string> savedPacks)
+        {
+            return string.Equals(currentRoot?.Replace('\\', '/'), savedRoot?.Replace('\\', '/'), StringComparison.Ordinal)
+                && string.Equals(currentWorld, savedWorld, StringComparison.Ordinal)
+                && (currentPacks ?? Array.Empty<string>()).SequenceEqual(savedPacks ?? Array.Empty<string>(), StringComparer.Ordinal);
+        }
+
         private void QueueSnapshot(UnityGameEntity snapshot, bool enteringScene)
         {
             if (HasPendingLoad) throw new System.IO.InvalidDataException("Another saved game is still loading.");
             var unityGame = UnityUtilities.GameObjectHardFind("UnityManager")
                 .GetComponent<UnityManager>();
             // Every refusal happens here, before any mod, world, game, settings or scene mutation.
-            var savedScene = PreflightLoadSnapshot(snapshot, out var savedWorld, out var savedSelection, out var loadSelection);
+            var savedScene = PreflightLoadSnapshot(snapshot, out var savedWorld, out var savedSelection, out var loadSelection, out var savedRoot);
             var sceneName = System.IO.Path.GetFileNameWithoutExtension(savedScene);
-            if (!string.Equals(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, sceneName, StringComparison.OrdinalIgnoreCase))
+            var sameScene = string.Equals(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name,
+                sceneName, StringComparison.OrdinalIgnoreCase);
+            // A transferred snapshot has a fresh scene and no prior map to compare.
+            if (!sameScene || (!enteringScene && !SameMapContent(this.ModPath, this.WorldName,
+                ModFactory.ActiveFeaturePackIds, savedRoot, savedWorld, loadSelection?.PackIds)))
             {
                 var preparation = new PendingLoad(this, snapshot);
                 try
@@ -408,6 +422,7 @@ namespace Assets.Scripts.Managers
                 if (enteringScene)
                 {
                     MapBuilder.Initialize();
+                    UnityPresentationSprites.EnsureLoaded();
                     unityGame.WorldTilemap.PaintSavedWorld(this.ModPath, this.WorldName);
                 }
                 this.pendingLoads.Add(command, pending);
@@ -439,11 +454,11 @@ namespace Assets.Scripts.Managers
         /// </summary>
         internal static string PreflightLoadSnapshot(UnityGameEntity snapshot)
         {
-            return PreflightLoadSnapshot(snapshot, out _, out _, out _);
+            return PreflightLoadSnapshot(snapshot, out _, out _, out _, out _);
         }
 
         private static string PreflightLoadSnapshot(UnityGameEntity snapshot, out string savedWorld,
-            out ModKitSelectionEntity savedSelection, out ModKitSelectionEntity loadSelection)
+            out ModKitSelectionEntity savedSelection, out ModKitSelectionEntity loadSelection, out string savedRoot)
         {
             if (snapshot?.WismGameEntity?.World == null || snapshot.CameraPosition == null ||
                 snapshot.CameraPosition.Length != 3 ||
@@ -459,7 +474,7 @@ namespace Assets.Scripts.Managers
             if (!SupportedSaveCompatibility.SelectionsAgree(snapshot.ModKitSelection, snapshot.WismGameEntity.ModKitSelection) ||
                 (savedSelection != null && !string.Equals(savedSelection.World, savedWorld, StringComparison.Ordinal)))
                 throw new Wism.Client.Data.SaveCompatibilityException("The saved game's content selections disagree.");
-            var savedRoot = UnityModKitSelection.ResolveSavedModRoot(savedSelection);
+            savedRoot = UnityModKitSelection.ResolveSavedModRoot(savedSelection);
             if (savedSelection != null)
             {
                 if (savedSelection.ModRootId == UnityModKitSelection.ClassicId)
