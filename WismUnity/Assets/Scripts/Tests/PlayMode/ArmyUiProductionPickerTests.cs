@@ -838,6 +838,38 @@ public sealed partial class ArmyUiInputTests
         var before = State();
         var summary = (RectTransform)picker.transform.Find("WismProductionPanelSummary");
         Assert.That(summary.rect.height, Is.EqualTo(116f).Within(0.1f));
+        Canvas.ForceUpdateCanvases();
+        // TestWorld uses a separate prefab. Verify the shipped layout as well.
+        var asset = (GameObject)EditorType("UnityEditor.AssetDatabase")
+            .GetMethod("LoadAssetAtPath", new[] { typeof(string), typeof(System.Type) })
+            .Invoke(null, new object[] { "Assets/Prefab/UI/Panels/CityProductionPanel.prefab", typeof(GameObject) });
+        var live = picker.transform.Find("ClassicProductionPicker");
+        Assert.That(live.Find("CurrentArmyKind").gameObject.activeInHierarchy, Is.True);
+        foreach (var strip in new[] { live, asset.transform })
+        {
+            var current = (RectTransform)strip.Find("CurrentArmyKind");
+            var loc = (RectTransform)strip.Find("LocButton");
+            Assert.That(ScreenRect(current).yMax, Is.LessThan(ScreenRect(loc).yMin));
+            foreach (int index in Enumerable.Range(1, 4))
+            {
+                var button = (RectTransform)strip.Find("ArmyButton" + index);
+                var image = button.Find("ArmyKind").GetComponent<Image>();
+                Assert.That(image.preserveAspect, Is.True);
+                Assert.That(ScreenRect(button).Contains(ScreenRect(image.rectTransform).min), Is.True);
+                Assert.That(ScreenRect(button).Contains(ScreenRect(image.rectTransform).max), Is.True);
+            }
+        }
+
+        var heading = summary.Find("ProductionRouteHeader/2+ turns").GetComponent<Text>();
+        var sign = heading.GetComponent<ReadablePlus>();
+        Assert.That(sign, Is.Not.Null);
+        int withSign = heading.canvasRenderer.GetMesh().vertexCount;
+        sign.enabled = false;
+        Canvas.ForceUpdateCanvases();
+        Assert.That(withSign, Is.EqualTo(heading.canvasRenderer.GetMesh().vertexCount + 4),
+            "The two-stroke plus must replace one ornamental glyph.");
+        sign.enabled = true;
+        Canvas.ForceUpdateCanvases();
         var to = summary.GetComponentsInChildren<Button>().Single(button => button.name == "DestinationProductionCityButton");
         Assert.That(to.GetComponentInChildren<Text>().text, Is.EqualTo("To " + destination.DisplayName));
         ClickProductionButton(picker, to.name);

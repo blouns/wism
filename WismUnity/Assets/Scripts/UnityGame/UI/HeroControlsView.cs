@@ -130,6 +130,7 @@ namespace Assets.Scripts.UI
                 string text = item == null ? "No artifacts" :
                     $"{item.DisplayName}\nCombat {item.CombatBonus:+0;-0;0}   Command {item.CommandBonus:+0;-0;0}";
                 var label = Label(itemContent, "InventoryItem" + i, text, 20);
+                if (text.Contains("+")) label.gameObject.AddComponent<ReadablePlus>();
                 Row(label.rectTransform, i, 76);
             }
             itemContent.sizeDelta = new Vector2(0, Math.Max(1, count) * 76);

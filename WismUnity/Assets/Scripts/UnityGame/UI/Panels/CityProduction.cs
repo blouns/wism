@@ -893,7 +893,10 @@ namespace Assets.Scripts.UI
             this.routeHeader.GetComponent<LayoutElement>().minHeight = 24;
             this.routeHeader.GetComponent<LayoutElement>().preferredHeight = 24;
             foreach (var heading in new[] { "City", "Training", "2+ turns", "1 turn", "Waiting" })
-                CreateRouteText(this.routeHeader, heading, heading);
+            {
+                var cell = CreateRouteText(this.routeHeader, heading, heading);
+                if (heading.Contains("+")) cell.gameObject.AddComponent<ReadablePlus>();
+            }
 
             this.routeViewport = new GameObject("ProductionRouteViewport", typeof(RectTransform), typeof(Image),
                 typeof(RectMask2D), typeof(ScrollRect), typeof(LayoutElement)).GetComponent<RectTransform>();
