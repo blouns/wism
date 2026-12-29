@@ -25,6 +25,104 @@ using Wism.Client.Modules.Infos;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator AiProduction_BoundsFailuresAndRechecksGold()
+    {
+        var run = new PacingRun();
+        yield return PreparePacing(run, observe: false, human: false, queue: false);
+        var combat = unity.ShowAiCombat;
+        try
+        {
+            unity.ShowAiCombat = false;
+            var city = CreateUiRoutingCity("PacingSource", "LightInfantry");
+            run.Player.Gold = 0;
+            var orders = Enumerable.Range(0, 10).Select(i => QueueProductionStart(city)).ToArray();
+            unity.FixedUpdate();
+            Assert.That(orders.Take(8).Select(x => x.Result), Is.All.EqualTo(ActionState.Failed));
+            Assert.That(unity.LastCommandId, Is.EqualTo(orders[7].Id));
+            Assert.That(orders.Skip(8).Select(x => x.Result), Is.All.EqualTo(ActionState.NotStarted));
+            Assert.That(city.Barracks.ArmyInTraining, Is.Null);
+            run.Player.Gold = 4;
+            unity.FixedUpdate();
+            Assert.That(orders[8].Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(city.Barracks.ArmyInTraining, Is.Not.Null);
+            Assert.That(run.Player.Gold, Is.Zero);
+            Assert.That(orders[9].Result, Is.EqualTo(ActionState.NotStarted));
+            unity.FixedUpdate();
+            Assert.That(orders[9].Result, Is.EqualTo(ActionState.Failed));
+            Assert.That(city.Barracks.GetProductionNumber("LightInfantry"), Is.EqualTo(1));
+        }
+        finally { unity.ShowAiCombat = combat; RestorePacing(run); }
+    }
+
+    [UnityTest] public IEnumerator AiProduction_NoGoldStillStartsFreeUnit() => CheckMixedStarts(0);
+    [UnityTest] public IEnumerator AiProduction_LaterAffordableDeliverySucceeds() => CheckMixedStarts(2);
+
+    private IEnumerator CheckMixedStarts(int price)
+    {
+        var run = new PacingRun();
+        yield return PreparePacing(run, observe: false, human: false, queue: false);
+        var combat = unity.ShowAiCombat;
+        try
+        {
+            unity.ShowAiCombat = false;
+            var costly = CreateUiRoutingCity("PacingCostly", "LightInfantry");
+            var cheap = CreateUiRoutingCity("PacingCheap", "LightInfantry");
+            cheap.Barracks.GetProductionKinds().Single().Upkeep = price;
+            run.Player.Gold = price;
+            var first = QueueProductionStart(costly);
+            var second = QueueProductionStart(cheap, costly);
+            var last = QueueProductionStart(costly);
+            var rng = JObject.FromObject(Game.Current.Snapshot())["Random"];
+            unity.FixedUpdate();
+            Assert.That(first.Result, Is.EqualTo(ActionState.Failed));
+            Assert.That(second.Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(last.Result, Is.EqualTo(ActionState.NotStarted));
+            Assert.That(unity.LastCommandId, Is.EqualTo(second.Id));
+            Assert.That(costly.Barracks.ArmyInTraining, Is.Null);
+            Assert.That(cheap.Barracks.ArmyInTraining.DestinationCity, Is.SameAs(costly));
+            Assert.That(run.Player.Gold, Is.Zero);
+            unity.FixedUpdate();
+            Assert.That(last.Result, Is.EqualTo(ActionState.Failed));
+            Assert.That(JToken.DeepEquals(JObject.FromObject(Game.Current.Snapshot())["Random"], rng), Is.True);
+        }
+        finally { unity.ShowAiCombat = combat; RestorePacing(run); }
+    }
+
+    [UnityTest] public IEnumerator AiProduction_WatchedStartsStaySeparate() => CheckIndividualStarts(false, true, false);
+    [UnityTest] public IEnumerator AiProduction_CombatVisibleKeepsTicks() => CheckIndividualStarts(false, false, true);
+    [UnityTest] public IEnumerator AiProduction_HumanKeepsTicks() => CheckIndividualStarts(true, false, false);
+
+    private IEnumerator CheckIndividualStarts(bool human, bool observe, bool showCombat)
+    {
+        var run = new PacingRun();
+        yield return PreparePacing(run, observe, human, queue: false);
+        var combat = unity.ShowAiCombat;
+        try
+        {
+            unity.ShowAiCombat = showCombat;
+            var city = CreateUiRoutingCity("PacingControl", "LightInfantry");
+            run.Player.Gold = 0;
+            var first = QueueProductionStart(city);
+            var second = QueueProductionStart(city);
+            unity.FixedUpdate();
+            Assert.That(first.Result, Is.EqualTo(ActionState.Failed));
+            Assert.That(second.Result, Is.EqualTo(ActionState.NotStarted));
+            unity.FixedUpdate();
+            Assert.That(second.Result, Is.EqualTo(ActionState.Failed));
+        }
+        finally { unity.ShowAiCombat = combat; RestorePacing(run); }
+    }
+
+    private Wism.Client.Commands.Cities.StartProductionCommand QueueProductionStart(
+        City source, City destination = null)
+    {
+        var order = new Wism.Client.Commands.Cities.StartProductionCommand(manager.ControllerProvider.CityController,
+            source, ArmyInfo.GetArmyInfo("LightInfantry"), destination);
+        manager.ControllerProvider.CommandController.AddCommand(order);
+        return order;
+    }
+
+    [UnityTest]
     public IEnumerator AiPacing_UnobservedMoveSpendsTwoTicks()
         => RunAiMovePacing(observe: false, human: false, expectedTicks: 2);
 

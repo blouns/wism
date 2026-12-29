@@ -18,6 +18,7 @@ using Wism.Client.Api.Telemetry;
 using Wism.Client.CommandProcessors; // Updated
 using Wism.Client.Commands;
 using Wism.Client.Commands.Armies;
+using Wism.Client.Commands.Cities;
 using Wism.Client.Commands.Games;
 using Wism.Client.Commands.Players;
 using Wism.Client.Controllers; // Updated
@@ -894,10 +895,11 @@ namespace Assets.Scripts.Managers
 
         // One shared allowance per tick for AI selection bookkeeping, wherever it runs.
         private const int MaxAiSelectionBookkeepingPerTick = 4;
+        private const int MaxHiddenProductionAttemptsPerTick = 8;
 
         /// <summary>
-        /// The tick's commands: the ordinary single DoTasks, plus unobserved AI selection
-        /// bookkeeping before and after it, all within one shared allowance. A bookkeeping
+        /// One ordinary order or a bounded run of hidden production starts. Selection
+        /// bookkeeping before and after it shares a single allowance. A bookkeeping
         /// command that does not succeed (failed, rejected or still in progress) ends the
         /// tick's command work: no ordinary DoTasks and no trailing drain. A bookkeeping
         /// command that would exceed the allowance waits for the next tick.
@@ -906,11 +908,31 @@ namespace Assets.Scripts.Managers
         {
             int allowance = MaxAiSelectionBookkeepingPerTick;
             if (!DrainAiSelectionBookkeeping(ref allowance)) return;
-            bool ordinaryIsBookkeeping = NextIsAiSelectionBookkeeping();
+            var command = NextAiCommand(out var player);
+            bool ordinaryIsBookkeeping = IsAiSelectionBookkeeping(command, player);
             if (ordinaryIsBookkeeping && allowance <= 0) return;
-            DoTasks();
+            if (SkipAiPresentation && command is StartProductionCommand start && start.Player == player)
+                RunHiddenProductionStarts(start, player);
+            else
+                DoTasks();
             if (ordinaryIsBookkeeping) allowance--;
             DrainAiSelectionBookkeeping(ref allowance);
+        }
+
+        // Failed starts have no animation. Execute every order normally so a free unit,
+        // delivery or cheaper purchase can still succeed. Yield on the first success.
+        private void RunHiddenProductionStarts(StartProductionCommand start, Player player)
+        {
+            for (int remaining = MaxHiddenProductionAttemptsPerTick; remaining > 0; remaining--)
+            {
+                DoTasks();
+                if (remaining == 1 || this.LastCommandId != start.Id || start.Result != ActionState.Failed ||
+                    this.IsExecutionHalted || !SkipAiPresentation) return;
+
+                var next = NextAiCommand(out var current) as StartProductionCommand;
+                if (current != player || next == null || next.Player != player) return;
+                start = next;
+            }
         }
 
         /// <summary>
@@ -934,17 +956,24 @@ namespace Assets.Scripts.Managers
 
         private bool NextIsAiSelectionBookkeeping()
         {
-            if (!Game.IsInitialized()) return false;
+            var command = NextAiCommand(out var player);
+            return IsAiSelectionBookkeeping(command, player);
+        }
+
+        private Command NextAiCommand(out Player player)
+        {
+            player = null;
+            if (!Game.IsInitialized()) return null;
             var state = Game.Current.GameState;
-            if (state != GameState.Ready && state != GameState.SelectedArmy) return false;
-            var player = Game.Current.GetCurrentPlayer();
-            if (player == null || player.IsHuman) return false;
-            if (this.InputManager == null || this.InputManager.InputMode != InputMode.AITurn) return false;
-            if (this.GameMenu != null && this.GameMenu.IsOpen) return false;
-            if (this.CampaignPresentation != null && this.CampaignPresentation.IsOpen) return false;
+            if (state != GameState.Ready && state != GameState.SelectedArmy) return null;
+            player = Game.Current.GetCurrentPlayer();
+            if (player == null || player.IsHuman) return null;
+            if (this.InputManager == null || this.InputManager.InputMode != InputMode.AITurn) return null;
+            if (this.GameMenu != null && this.GameMenu.IsOpen) return null;
+            if (this.CampaignPresentation != null && this.CampaignPresentation.IsOpen) return null;
             int next = this.LastCommandId + 1;
-            if (!this.provider.CommandController.CommandExists(next)) return false;
-            return IsAiSelectionBookkeeping(this.provider.CommandController.GetCommand(next), player);
+            if (!this.provider.CommandController.CommandExists(next)) return null;
+            return this.provider.CommandController.GetCommand(next);
         }
 
         /// <summary>
@@ -1596,7 +1625,7 @@ namespace Assets.Scripts.Managers
 
         private void RefreshAiPlayback()
         {
-            // Keep one command per tick. Only update the clock on a presentation
+            // Only update the clock on a presentation
             // transition, and never override an explicit battle interval.
             bool fast = SkipAiPresentation && !this.AwaitingInitialLoad && Game.IsInitialized() &&
                 Game.Current.GameState != GameState.GameOver && Game.Current.GetCurrentPlayer()?.IsHuman == false;
