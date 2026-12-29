@@ -25,6 +25,31 @@ namespace Assets.Scripts.UI
         private GameObject menu;
         private GameObject confirmation;
         private Button openButton;
+
+        // Only the non-destructive Menu opener responds on press. Leave submit
+        // and programmatic clicks on Button's normal activation path.
+        private sealed class MenuPress : MonoBehaviour, IPointerDownHandler
+        {
+            public WismGameMenu Owner;
+
+            public void OnPointerDown(PointerEventData data)
+            {
+                if (data.button != PointerEventData.InputButton.Left ||
+                    !Owner.openButton.IsActive() || !Owner.openButton.IsInteractable() ||
+                    Owner.IsOpen || !Owner.CanOpen)
+                {
+                    return;
+                }
+
+                Owner.Open();
+                if (Owner.IsOpen)
+                {
+                    // This press already opened the menu. Do not toggle it on release.
+                    data.eligibleForClick = false;
+                }
+            }
+        }
+
         private Button reportsButton;
         private Button viewButton;
         private Button capitalButton;
@@ -94,6 +119,7 @@ namespace Assets.Scripts.UI
             scaler.referenceResolution = new Vector2(1024, 768);
             scaler.matchWidthOrHeight = 1;
             openButton = Button(canvasRoot.transform, "OpenGameMenu", "Menu", "game.menu", () => { if (IsOpen) Cancel(); else Open(); });
+            openButton.gameObject.AddComponent<MenuPress>().Owner = this;
             Place((RectTransform)openButton.transform, new Vector2(0, 1), new Vector2(8, -8), new Vector2(100, 44));
             reportsButton = Button(canvasRoot.transform, "OpenReports", "Reports", "game.reports", () => OpenReports());
             Place((RectTransform)reportsButton.transform, new Vector2(0, 1), new Vector2(116, -8), new Vector2(128, 44));

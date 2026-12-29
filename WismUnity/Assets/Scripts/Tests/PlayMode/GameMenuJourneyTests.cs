@@ -15,6 +15,38 @@ using Wism.Client.Core;
 public sealed partial class ArmyUiInputTests
 {
     [UnityTest]
+    public IEnumerator GameMenu_OpensOnPrimaryPressOnceAndKeepsSubmitWorking()
+    {
+        yield return new WaitForLastCommand(manager.ControllerProvider);
+        var command = unity.LastCommandId;
+        var button = MenuButton("OpenGameMenu");
+        var pointer = new PointerEventData(EventSystem.current)
+        {
+            button = PointerEventData.InputButton.Right,
+            eligibleForClick = true
+        };
+        ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+        Assert.That(unity.GameMenu.IsOpen, Is.False);
+        pointer.button = PointerEventData.InputButton.Left;
+        button.interactable = false;
+        ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+        Assert.That(unity.GameMenu.IsOpen, Is.False);
+        Assert.That(pointer.eligibleForClick, Is.True);
+        button.interactable = true;
+        ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+        Assert.That(unity.GameMenu.IsOpen, Is.True, "Open without waiting for release");
+        Assert.That(pointer.eligibleForClick, Is.False);
+        ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+        yield return null;
+        Assert.That(unity.GameMenu.IsOpen, Is.True);
+        unity.GameMenu.Cancel();
+        ExecuteEvents.Execute(button.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+        Assert.That(unity.GameMenu.IsOpen, Is.True);
+        unity.GameMenu.Cancel();
+        Assert.That(unity.LastCommandId, Is.EqualTo(command));
+    }
+
+    [UnityTest]
     public IEnumerator WindowsDisplay_CancelDiscardsDraftWithoutIssuingOrders()
     {
         yield return new WaitForLastCommand(manager.ControllerProvider);
