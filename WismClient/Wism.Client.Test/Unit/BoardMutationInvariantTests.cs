@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using Wism.Agent.Playground;
 using Wism.Client.Commands.Armies;
 using Wism.Client.Commands.Cities;
 using Wism.Client.Controllers;
@@ -140,6 +141,11 @@ public class BoardMutationInvariantTests
 
         Assert.That(attack.Execute(), Is.EqualTo(ActionState.Failed));
         Assert.That(attack.LastAttackResult, Is.Null, "Rejected input is not a resolved battle.");
+        var rejected = attack;
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(rejected, null), Is.False);
+        var invalidCompletion = new CompleteBattleCommand(controllers.ArmyController, rejected);
+        Assert.That(invalidCompletion.Execute(), Is.EqualTo(ActionState.Failed));
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(invalidCompletion, rejected), Is.False);
         Assert.That(attacker.IsDead, Is.False);
         Assert.That(defenders.All(army => !army.IsDead), Is.True);
 
@@ -147,8 +153,14 @@ public class BoardMutationInvariantTests
         Assert.That(new PrepareForBattleCommand(controllers.ArmyController, attackers, target.X, target.Y).Execute(),
             Is.EqualTo(ActionState.Succeeded));
         attack = new AttackOnceCommand(controllers.ArmyController, attackers, target.X, target.Y);
+        var completion = new CompleteBattleCommand(controllers.ArmyController, attack);
         Assert.That(TestUtilities.ExecuteCommandUntilDone(controllers.CommandController, attack), Is.EqualTo(ActionState.Failed));
         Assert.That(attack.LastAttackResult, Is.EqualTo(AttackResult.DefenderWinBattle));
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(attack, null), Is.True);
+        Assert.That(completion.Execute(), Is.EqualTo(ActionState.Failed));
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(completion, attack), Is.True);
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(completion, rejected), Is.False);
+        Assert.That(PlaygroundScenarioRunner.IsResolvedDefeat(completion, null), Is.False);
         Assert.That(attacker.IsDead, Is.True);
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.Ready));
         Assert.That(target.GetAllArmies().All(army => army.Player == Game.Current.Players[1]), Is.True);

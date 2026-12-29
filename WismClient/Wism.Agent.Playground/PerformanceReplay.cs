@@ -14,6 +14,22 @@ namespace Wism.Agent.Playground;
 
 public sealed partial class PlaygroundScenarioRunner
 {
+    // A lost battle returns Failed and leaves the game ready. Its immediately
+    // following capture command cannot run. Rejected attacks have no battle result.
+    internal static bool IsResolvedDefeat(Command command, Command? previous)
+    {
+        if (command.Result != ActionState.Failed || Game.Current.GameState != GameState.Ready)
+            return false;
+
+        if (command is AttackOnceCommand attack)
+            return attack.LastAttackResult == AttackResult.DefenderWinBattle;
+
+        return command is CompleteBattleCommand completion &&
+               ReferenceEquals(previous, completion.AttackCommand) &&
+               completion.AttackCommand.Result == ActionState.Failed &&
+               completion.AttackCommand.LastAttackResult == AttackResult.DefenderWinBattle;
+    }
+
     public bool ProfileCheckpoint(string checkpoint, string output, string aiProfile = "tactical", int repetitions = 3)
     {
         if (repetitions < 2 || repetitions > 5) throw new ArgumentOutOfRangeException(nameof(repetitions));
@@ -50,6 +66,9 @@ public sealed partial class PlaygroundScenarioRunner
             var failedMoves = new List<object>();
             int emptyProductionReviews = 0;
             int movementExhaustions = 0;
+            var defenderWins = new List<int>();
+            var skippedCaptures = new List<int>();
+            Command? previous = null;
             var executionMsByType = new SortedDictionary<string, double>(StringComparer.Ordinal);
             var executionTimer = new Stopwatch();
             foreach (var command in provider.GetBufferedCommands().OfType<Command>())
@@ -75,7 +94,14 @@ public sealed partial class PlaygroundScenarioRunner
                 if (result == ActionState.Failed && command is MoveOnceCommand failedMove)
                     failedMoves.Add(new { CommandIndex = outcomes.Count, Continuations = iterations,
                         ExpectedExhaustion = exhausted, Before = beforeMove, After = DescribeMove(failedMove) });
-                legal &= result == ActionState.Succeeded || emptyProduction || exhausted;
+                var defenderWon = result == ActionState.Failed && IsResolvedDefeat(command, previous);
+                if (defenderWon)
+                {
+                    if (command is AttackOnceCommand) defenderWins.Add(outcomes.Count);
+                    else skippedCaptures.Add(outcomes.Count);
+                }
+                legal &= result == ActionState.Succeeded || emptyProduction || exhausted || defenderWon;
+                previous = command;
                 outcomes.Add(command.GetType().Name + ":" + result);
             }
             var snapshot = Game.Current.Snapshot();
@@ -92,6 +118,7 @@ public sealed partial class PlaygroundScenarioRunner
                 AllocatedBytes = allocated, PathQueries = probe?.PathQueries,
                 ExpandedNodes = probe?.ExpandedNodes, GraphCells = probe?.GraphCells,
                 Outcomes = outcomes, EmptyProductionNoOps = emptyProductionReviews,
+                DefenderWins = defenderWins, SkippedCapturesAfterDefeat = skippedCaptures,
                 MovementExhaustions = movementExhaustions, FailedMoves = failedMoves, StateHash = hash
             });
         }
