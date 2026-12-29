@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+#if UNITY_STANDALONE_WIN
+using System.Runtime.InteropServices;
+#endif
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -59,11 +62,38 @@ namespace Assets.Scripts.UI
                 Screen.resolutions.Select(r => new Vector2Int(r.width, r.height)), preference);
         }
 
+#if UNITY_STANDALONE_WIN
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetThreadDesktop(uint threadId);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool GetUserObjectInformationW(IntPtr handle, int index, out int value,
+            uint length, out uint needed);
+#endif
+
+        private static bool InactiveDesktop()
+        {
+#if UNITY_STANDALONE_WIN
+            // Unity can report focus on an inactive Windows desktop. Switching
+            // modes there can terminate the player before the first scene loads.
+            const int UOI_IO = 6;
+            var desktop = GetThreadDesktop(GetCurrentThreadId());
+            return desktop != IntPtr.Zero &&
+                   GetUserObjectInformationW(desktop, UOI_IO, out int active, sizeof(int), out _) &&
+                   active == 0;
+#else
+            return false;
+#endif
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Launch()
         {
             if (Application.platform != RuntimePlatform.WindowsPlayer || Application.isBatchMode ||
-                HasDisplayOverride(Environment.GetCommandLineArgs())) return;
+                HasDisplayOverride(Environment.GetCommandLineArgs()) || InactiveDesktop()) return;
 
             Read(PlayerPrefs.GetString(Key, ""))?.SetResolution();
         }
@@ -76,6 +106,7 @@ namespace Assets.Scripts.UI
         private static WindowsDisplaySettings Apply(string preference)
         {
             // Recheck in case the window moved to another monitor while the menu was open.
+            if (InactiveDesktop()) return Current();
             var choice = Read(preference);
             if (choice == null) return null;
             choice.SetResolution();
