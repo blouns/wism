@@ -112,10 +112,14 @@ public sealed partial class ArmyUiInputTests
         yield return PreparePacing(run, observe: false, human: false, queue: false);
         var combat = unity.ShowAiCombat;
         var priorStep = Time.fixedDeltaTime;
+        var priorStandard = manager.StandardTime;
         try
         {
+            // The shared fixture sets the standard interval to zero for manual stepping.
+            manager.StandardTime = 0.25f;
             unity.ShowAiCombat = false;
             unity.SetTime(manager.StandardTime);
+            Assert.That(Time.fixedDeltaTime, Is.EqualTo(0.05f).Within(0.001f));
             var city = CreateUiRoutingCity("CatchUpSource", "LightInfantry");
             run.Player.Gold = 0;
             var orders = Enumerable.Range(0, 9).Select(i => QueueProductionStart(city)).ToArray();
@@ -139,6 +143,7 @@ public sealed partial class ArmyUiInputTests
             unity.enabled = false;
             unity.ShowAiCombat = combat;
             RestorePacing(run);
+            manager.StandardTime = priorStandard;
             unity.SetTime(priorStep);
         }
     }
