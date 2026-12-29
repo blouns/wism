@@ -106,6 +106,44 @@ public sealed partial class ArmyUiInputTests
     }
 
     [UnityTest]
+    public IEnumerator AiProduction_HiddenCatchUpRespectsFrameBudget()
+    {
+        var run = new PacingRun();
+        yield return PreparePacing(run, observe: false, human: false, queue: false);
+        var combat = unity.ShowAiCombat;
+        var priorStep = Time.fixedDeltaTime;
+        try
+        {
+            unity.ShowAiCombat = false;
+            unity.SetTime(manager.StandardTime);
+            var city = CreateUiRoutingCity("CatchUpSource", "LightInfantry");
+            run.Player.Gold = 0;
+            var orders = Enumerable.Range(0, 9).Select(i => QueueProductionStart(city)).ToArray();
+            unity.enabled = true;
+            unity.FixedUpdate();
+            Assert.That(unity.LastCommandId, Is.EqualTo(orders[7].Id));
+            run.Player.Gold = 4;
+            unity.FixedUpdate();
+            Assert.That(orders[8].Result, Is.EqualTo(ActionState.NotStarted));
+            Assert.That(run.Player.Gold, Is.EqualTo(4));
+
+            unity.enabled = false;
+            yield return null;
+            unity.enabled = true;
+            unity.FixedUpdate();
+            Assert.That(orders[8].Result, Is.EqualTo(ActionState.Succeeded));
+            Assert.That(run.Player.Gold, Is.Zero);
+        }
+        finally
+        {
+            unity.enabled = false;
+            unity.ShowAiCombat = combat;
+            RestorePacing(run);
+            unity.SetTime(priorStep);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator AiProduction_BoundsFailuresAndRechecksGold()
     {
         var run = new PacingRun();

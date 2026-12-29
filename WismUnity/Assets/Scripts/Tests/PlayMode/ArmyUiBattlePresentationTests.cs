@@ -89,7 +89,7 @@ public sealed partial class ArmyUiInputTests
             unity.SetTime(manager.WarTime);
             Assert.That(Time.fixedDeltaTime, Is.EqualTo(manager.WarTime).Within(0.001f));
             unity.SetTime(manager.StandardTime);
-            var expected = human || movement || combat ? manager.StandardTime : 0.15f;
+            var expected = human || movement || combat ? manager.StandardTime : 0.05f;
             Assert.That(Time.fixedDeltaTime, Is.EqualTo(expected).Within(0.001f));
         }
         yield return null;

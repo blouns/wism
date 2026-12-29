@@ -742,6 +742,15 @@ namespace Assets.Scripts.Managers
 
                     // Standard game loop
                     case ExecutionMode.Running:
+                        // After a slow frame Unity can call FixedUpdate repeatedly before
+                        // drawing. Keep the hidden turn's work bounded across those calls.
+                        // Manual stepping, visible turns and explicit battle clocks stay independent.
+                        if (this.fastAiPlayback && this.isActiveAndEnabled && SkipAiPresentation &&
+                            Game.Current.GameState != GameState.GameOver && Game.Current.GetCurrentPlayer()?.IsHuman == false)
+                        {
+                            if (this.lastHiddenAiFrame == Time.frameCount) return;
+                            this.lastHiddenAiFrame = Time.frameCount;
+                        }
                         Draw();
                         var ending = this.commandProcessors.OfType<EndTurnProcessor>().FirstOrDefault();
                         if (ending?.HasPendingEliminationPresentation == true && this.GameManager.HasPendingLoad &&
@@ -1639,7 +1648,8 @@ namespace Assets.Scripts.Managers
             return this.worldTilemap.ConvertUnityToGameVector(this.selectedArmyBox.transform.position);
         }
 
-        private const float FastAiInterval = 0.15f;
+        private const float FastAiInterval = 0.05f;
+        private int lastHiddenAiFrame = -1;
         private float standardPlaybackInterval;
         private bool fastAiPlayback;
 
