@@ -224,6 +224,7 @@ namespace Wism.Client.AI.Framework
             var departingArmyIds = new HashSet<int>();
             var armyIdsWaitingForSearch = new HashSet<int>();
             var rallies = new List<MoveOnceCommand>();
+            Dictionary<(int X, int Y), int> rallyArrivals = null;
             var marches = new List<MoveOnceCommand>();
             var travelers = new List<(IBid Bid, List<ICommandAction> Orders, int Trace)>();
             Dictionary<int, CaptureModule.PendingApproach> waitingForCapture = null;
@@ -277,6 +278,14 @@ namespace Wism.Client.AI.Framework
                 // Bids describe the board before this batch executes. An immediate
                 // merge must not be undone by a receiver's already-stale departure.
                 var rallyReceivers = GetImmediateRallyReceivers(bid, generated, world);
+                // A prior one-step rally can fill a destination before this order starts.
+                // Leave other bids available. Count only orders retained in this batch.
+                if (rallyArrivals != null && bid.Module is RallyModule &&
+                    generated.OfType<MoveOnceCommand>().Any(move =>
+                        rallyArrivals.TryGetValue((move.X, move.Y), out var incoming) &&
+                        !world.Map[move.X, move.Y].HasRoom(incoming + move.Armies.Count)))
+                    continue;
+
                 if (rallyReceivers.Any(army => departingArmyIds.Contains(army.Id)))
                 {
                     continue;
@@ -327,8 +336,17 @@ namespace Wism.Client.AI.Framework
                 {
                     foreach (var move in generated.OfType<MoveOnceCommand>())
                     {
-                        if (bid.Module is RallyModule && rallyReceivers.Count >= 2)
-                            rallies.Add(move);
+                        if (bid.Module is RallyModule)
+                        {
+                            if (rallyReceivers.Count >= 2) rallies.Add(move);
+                            if (move.Path?.Count == 2 && move.Path[1] == world.Map[move.X, move.Y])
+                            {
+                                rallyArrivals ??= new Dictionary<(int X, int Y), int>();
+                                var destination = (move.X, move.Y);
+                                rallyArrivals.TryGetValue(destination, out var priorCount);
+                                rallyArrivals[destination] = priorCount + move.Armies.Count;
+                            }
+                        }
                         if (bid.Module is CaptureModule && move.Armies.Count >= 3 && !move.Armies.Any(a => a is Hero))
                             marches.Add(move);
                         if ((bid.Module is SearchModule || bid.Module is CaptureModule) &&

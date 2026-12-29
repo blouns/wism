@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using Wism.Client.AI.Framework;
 using Wism.Client.AI.Services;
+using Wism.Client.AI.Strategic;
 using Wism.Client.AI.Tactical;
 using Wism.Client.Commands.Armies;
 using Wism.Client.Core;
@@ -81,6 +83,60 @@ public class RallyRouteCapacityRegressionTests
 
         Assert.That(move.X, Is.EqualTo(7));
         Assert.That(move.Y, Is.EqualTo(4));
+    }
+
+    [TestCase(false, 4, 1)]
+    [TestCase(true, 4, 1)]
+    [TestCase(false, 2, 2)]
+    [TestCase(true, 2, 2)]
+    public void AdjacentRallyClaimsOnlyItsOwnPlacesInThisBatch(bool useAStar, int firstCount, int expectedOrders)
+    {
+        player.IsHuman = false;
+        mover.MovesRemaining = 0;
+        var target = World.Current.Map[4, 3];
+        AddArmy(4, 3).MovesRemaining = 0;
+        AddArmy(4, 3).MovesRemaining = 0;
+        var first = Enumerable.Range(0, firstCount).Select(_ => AddArmy(5, 3)).ToList();
+        var second = new List<Army> { AddArmy(3, 1), AddArmy(3, 1) };
+        foreach (var army in first.Concat(second)) army.MovesRemaining = 10;
+        Game.Current.PathingStrategy = useAStar ? new AStarPathingStrategy() : new DijkstraPathingStrategy();
+        var rally = new RallyModule(TestUtilities.CreateArmyController(), Game.Current.PathingStrategy,
+            GarrisonPolicy.None, TestUtilities.CreateLogFactory().CreateLogger());
+        var allocator = new SimpleStrategicModule();
+        var ai = new AiController(allocator, new List<ITacticalModule> { rally });
+        var commands = ai.ExecuteTurnAndReturnCommands(World.Current).ToList();
+        Assert.That(allocator.GetAcceptedBids().Count(), Is.EqualTo(2));
+        var moves = commands.OfType<MoveOnceCommand>().ToList();
+        Assert.That(moves.Count, Is.EqualTo(expectedOrders));
+        Assert.That(moves[0].Armies, Is.EquivalentTo(first));
+        Assert.That(moves[0].Path.Count, Is.EqualTo(2));
+        Assert.That(moves.All(m => m.X == 4 && m.Y == 3), Is.True);
+        if (expectedOrders == 2)
+        {
+            Assert.That(moves[1].Armies, Is.EquivalentTo(second));
+            Assert.That(target.HasRoom(firstCount + second.Count), Is.True);
+        }
+        else
+        {
+            Assert.That(commands.OfType<ArmyCommand>().Any(c => c.Armies.Any(second.Contains)), Is.False);
+            Assert.That(target.HasRoom(firstCount + second.Count), Is.False);
+        }
+
+        // Replan on the same controller after the first group is unable to leave.
+        // No queued arrival from the abandoned decision should occupy places now.
+        foreach (var army in first) army.MovesRemaining = 0;
+        // The fitting batch already issued this pair's order. A fresh third
+        // member distinguishes its new bid from an identical suppressed retry.
+        if (expectedOrders == 2)
+        {
+            var reinforcement = AddArmy(3, 1);
+            reinforcement.MovesRemaining = 10;
+            second.Add(reinforcement);
+        }
+        var retry = ai.ExecuteTurnAndReturnCommands(World.Current).OfType<MoveOnceCommand>().Single();
+        Assert.That(retry.Armies, Is.EquivalentTo(second));
+        Assert.That(retry.X, Is.EqualTo(4));
+        Assert.That(retry.Y, Is.EqualTo(3));
     }
 
     private void FillBottleneck(int count)
