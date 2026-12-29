@@ -70,11 +70,30 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
 
         internal bool Blocks(Tile enemy, List<Army> armies, IPathingStrategy pathing)
         {
-            if (strategy == null || strategy != pathing || target != enemy || armies.Count != movers.Count)
+            if (strategy == null || strategy != pathing || armies.Count != movers.Count)
                 return false;
             foreach (var army in movers)
                 if (!armies.Contains(army)) return false;
-            return !Game.Current.MovementCoordinator.HasSufficientMovesAdjacentTile(armies, Step);
+            var movement = Game.Current.MovementCoordinator;
+            if (target == enemy)
+                return !movement.HasSufficientMovesAdjacentTile(armies, Step);
+
+            // A different pursuit route may be cheaper. Only skip routing when
+            // every possible first step is over budget, even ignoring obstacles.
+            var map = World.Current.Map;
+            var origin = armies[0];
+            for (var x = Math.Max(0, origin.X - 1); x <= Math.Min(map.GetLength(0) - 1, origin.X + 1); x++)
+            {
+                for (var y = Math.Max(0, origin.Y - 1); y <= Math.Min(map.GetLength(1) - 1, origin.Y + 1); y++)
+                {
+                    if (x == origin.X && y == origin.Y) continue;
+                    var next = map[x, y];
+                    if (next?.Terrain == null || movement.HasSufficientMovesAdjacentTile(armies, next))
+                        return false;
+                }
+            }
+
+            return true;
         }
     }
 

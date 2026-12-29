@@ -154,6 +154,46 @@ public class OpeningDecisionRegressionTests
         Assert.That(mobile.Count, Is.EqualTo(waterBarrier ? 1 : 0));
     }
 
+    [TestCase(false, 1, true)]
+    [TestCase(true, 1, false)]
+    [TestCase(false, 12, false)]
+    public void DistantPursuitAfterBlockedCapture_RequiresAnAffordableFirstStep(
+        bool cheapDiagonal, int available, bool expectedBlocked)
+    {
+        var map = CreateCorridor();
+        var player = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+        Game.Current.Players[0] = player;
+        player.Turn = 5;
+        var enemy = Game.Current.Players[1];
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        var cheap = map[6, 3].Terrain;
+        for (var x = 5; x <= 7; x++)
+            for (var y = 2; y <= 4; y++)
+                map[x, y].Terrain = MapBuilder.TerrainKinds["Hill"];
+        if (cheapDiagonal) map[7, 4].Terrain = cheap;
+        var city = MapBuilder.FindCity("Marthos");
+        World.Current.AddCity(city, map[1, 3]);
+        enemy.ClaimCity(city);
+        enemy.ConscriptArmy(infantry, map[12, 3]);
+        var scout = player.ConscriptArmy(infantry, map[6, 3]);
+        scout.MovesRemaining = 1;
+        var group = new List<Army> { scout };
+        var provider = TestUtilities.CreateControllerProvider();
+        var capture = new CaptureModule(provider.ArmyController, provider.CityController,
+            TestUtilities.CreateLogFactory().CreateLogger());
+        const System.Reflection.BindingFlags flags =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var decision = (IDisposable)typeof(CaptureModule).GetMethod("BeginDecisionPaths", flags)!
+            .Invoke(capture, null)!;
+        Assert.That(capture.GenerateCommands(group, World.Current).ToList(), Is.Empty);
+        var approach = typeof(CaptureModule).GetProperty("PendingTravel", flags)!.GetValue(capture);
+        Assert.That(approach, Is.Not.Null);
+        scout.MovesRemaining = available;
+        var blocks = approach!.GetType().GetMethod("Blocks", flags)!;
+        Assert.That(blocks.Invoke(approach, new object[] { map[12, 3], group, Game.Current.PathingStrategy }),
+            Is.EqualTo(expectedBlocked));
+    }
+
     [Test]
     public void ExhaustedHillApproach_PreservesCaptureUntilNextTurn()
     {

@@ -188,8 +188,8 @@ namespace Wism.Client.AI.Tactical
                 return commands;
             }
 
-            // Preserve attacks and other targets. Skip only the same blocked
-            // city approach for the same mobile units on this unchanged board.
+            // Direct attacks take precedence. For travel, reuse the failed
+            // capture approach only for the same movers on this unchanged board.
             if (approach != null && approach.Blocks(target, armies, pathingStrategy))
             {
                 LastBlockingReason = BlockedReasonCategories.InsufficientMoves;
