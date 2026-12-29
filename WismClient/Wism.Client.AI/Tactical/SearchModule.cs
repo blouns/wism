@@ -132,7 +132,7 @@ namespace Wism.Client.AI.Tactical
             }
 
             var locations = world.GetLocations()
-                .Where(location => location != null && location.Tile != null && !location.Searched)
+                .Where(AiUtilities.IsSearchObjective)
                 .OrderBy(location => location.ShortName)
                 .ToList();
 
@@ -233,7 +233,7 @@ namespace Wism.Client.AI.Tactical
             }
 
             var locations = world.GetLocations()
-                .Where(location => location != null && location.Tile != null && !location.Searched)
+                .Where(AiUtilities.IsSearchObjective)
                 .OrderBy(location => location.ShortName)
                 .ToList();
 
@@ -406,7 +406,6 @@ namespace Wism.Client.AI.Tactical
                 case "Tomb":
                     return armies.Any(army => army is Hero && army.Tile == location.Tile && army.MovesRemaining > 0);
                 case "Sage":
-                case "Library":
                     return armies.Any(army => army is Hero && army.Tile == location.Tile && army.MovesRemaining >= 4);
                 default:
                     return false;
@@ -424,7 +423,6 @@ namespace Wism.Client.AI.Tactical
                 case "Ruins":
                 case "Tomb":
                 case "Sage":
-                case "Library":
                     return armies.Any(army => army is Hero);
                 default:
                     return false;
@@ -468,7 +466,6 @@ namespace Wism.Client.AI.Tactical
                 case "Ruins":
                 case "Tomb":
                 case "Sage":
-                case "Library":
                     return true;
                 default:
                     return false;
@@ -487,7 +484,6 @@ namespace Wism.Client.AI.Tactical
                 case "Ruins":
                 case "Tomb":
                 case "Sage":
-                case "Library":
                     return armies
                         .OfType<Hero>()
                         .OrderBy(hero => AiUtilities.GetManhattanDistance(hero.Tile, location.Tile))
@@ -517,8 +513,6 @@ namespace Wism.Client.AI.Tactical
                     return new SearchRuinsCommand(locationController, armies, location);
                 case "Sage":
                     return new SearchSageCommand(locationController, armies, location);
-                case "Library":
-                    return new SearchLibraryCommand(locationController, armies, location);
                 default:
                     logger.LogWarning($"[Search] Unsupported location kind {location.Kind} at {location.ShortName}.");
                     return null;

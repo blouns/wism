@@ -13,6 +13,10 @@ namespace Wism.Client.AI.Framework
 {
     internal static class AiUtilities
     {
+        // Library knowledge is text for the player. Autonomous orders cannot act on it.
+        internal static bool IsSearchObjective(Location location) =>
+            location?.Tile != null && !location.Searched && location.Kind != "Library";
+
         internal static IEnumerable<ICommandAction> GenerateAttackCommands(
             ArmyController armyController,
             List<Army> armies,

@@ -20,6 +20,68 @@ namespace Wism.Client.Test.AI;
 [NonParallelizable]
 public class OpeningDecisionRegressionTests
 {
+    [TestCase(true)]
+    [TestCase(false)]
+    public void LibraryIsNotAnAutonomousDestinationOrSearch(bool atLibrary)
+    {
+        var map = CreateCorridor();
+        var library = MapBuilder.FindLocation("Suzzallo");
+        World.Current.AddLocation(library, map[6, 3]);
+        var hero = Game.Current.GetCurrentPlayer().HireHero(map[atLibrary ? 6 : 2, 3]);
+        hero.MovesRemaining = 12;
+        var provider = TestUtilities.CreateControllerProvider();
+        var search = new SearchModule(provider.ArmyController, provider.LocationController,
+            Game.Current.PathingStrategy, TestUtilities.CreateLogFactory().CreateLogger());
+        var stack = new List<Army> { hero };
+        var bids = search.GenerateBids(World.Current).ToList();
+        var orders = search.GenerateCommands(stack, World.Current).ToList();
+        Assert.That(bids, Is.Empty);
+        Assert.That(orders, Is.Empty);
+        Assert.That(library.Searched, Is.False);
+        Assert.That(hero.MovesRemaining, Is.EqualTo(12));
+    }
+
+    [Test]
+    public void LibrariesDoNotCrowdRewardSitesOutOfTheSearchList()
+    {
+        var map = CreateCorridor(25);
+        for (int x = 3; x <= 18; x++)
+        {
+            var library = Location.Create(new LocationInfo
+            {
+                ShortName = $"ReadingRoom{x}", Kind = "Library", Terrain = "Temple"
+            });
+            World.Current.AddLocation(library, map[x, 3]);
+        }
+        var ruins = MapBuilder.FindLocation("Stonehenge");
+        World.Current.AddLocation(ruins, map[19, 3]);
+        var hero = Game.Current.GetCurrentPlayer().HireHero(map[2, 3]);
+        hero.MovesRemaining = 12;
+        var provider = TestUtilities.CreateControllerProvider();
+        var search = new SearchModule(provider.ArmyController, provider.LocationController,
+            Game.Current.PathingStrategy, TestUtilities.CreateLogFactory().CreateLogger());
+        var bid = search.GenerateBids(World.Current).OfType<StrategicBid>().Single();
+        Assert.That(bid.TargetLocationShortName, Is.EqualTo(ruins.ShortName));
+    }
+
+    [Test]
+    public void LibraryDoesNotReserveTheHeroForAStrategicSearch()
+    {
+        var map = CreateCorridor();
+        var library = MapBuilder.FindLocation("Suzzallo");
+        World.Current.AddLocation(library, map[3, 3]);
+        var hero = Game.Current.GetCurrentPlayer().HireHero(map[2, 3]);
+        var planner = new ClassicStrategicPlanner();
+        var plan = planner.Reconcile(World.Current);
+        Assert.That(plan.Objectives.Where(o => o.Kind == "Search"), Is.Empty);
+
+        var ruins = MapBuilder.FindLocation("Stonehenge");
+        World.Current.AddLocation(ruins, map[8, 3]);
+        var objective = planner.Reconcile(World.Current).Objectives.Single(o => o.Kind == "Search");
+        Assert.That(objective.TargetLocationShortName, Is.EqualTo(ruins.ShortName));
+        Assert.That(objective.AssignedArmyIds, Does.Contain(hero.Id));
+    }
+
     [Test]
     public void HeroWaitsForMovementToContinueSearchInsteadOfReturningToTheRoad()
     {

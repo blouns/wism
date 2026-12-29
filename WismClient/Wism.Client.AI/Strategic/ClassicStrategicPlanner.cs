@@ -161,7 +161,7 @@ namespace Wism.Client.AI.Strategic
             }
 
             foreach (var location in world.GetLocations()
-                         .Where(location => location != null && location.Tile != null && !location.Searched)
+                         .Where(AiUtilities.IsSearchObjective)
                          .OrderBy(location => heroes.Min(hero => AiUtilities.GetManhattanDistance(hero.Tile, location.Tile)))
                          .ThenBy(location => location.ShortName)
                          .Take(1))
