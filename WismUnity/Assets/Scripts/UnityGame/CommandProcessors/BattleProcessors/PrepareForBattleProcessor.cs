@@ -145,7 +145,7 @@ namespace Assets.Scripts.CommandProcessors
             var messageBox = GameObject.FindGameObjectWithTag("NotificationBox")
                             .GetComponent<NotificationBox>();
             string name = defendingPlayer.Clan.DisplayName;
-            messageBox.Notify($"{name} you {TextUtilities.GetPresentVerb(name)} being attacked!");
+            messageBox.Notify($"{name}, you are being attacked!");
         }
 
         public void ShowWarPanel(Player attackingPlayer, List<Army> attackingArmies, Player defendingPlayer, List<Army> defendingArmies, Tile targetTile)

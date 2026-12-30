@@ -271,20 +271,25 @@ namespace Assets.Scripts.Managers
         }
 
         /// <summary>
-        /// Display only: the army drawn for a stack. A navy in the stack is drawn so a ship at
-        /// sea reads as a ship; otherwise the stack's first army, as before. The visiting
-        /// (selected) stack is passed on its own, so a selection that excludes the navy still
-        /// draws the selected army, and one that includes it draws the navy. Stack order,
-        /// membership and selection are never changed.
+        /// Pick a map sprite without reordering the combat stack. The selected
+        /// visitors are passed separately from the garrison. Keep ties stable.
         /// </summary>
         public static Army TopVisibleArmy(IList<Army> stack)
         {
+            Army top = null;
+            var best = -1;
             for (int i = 0; i < stack.Count; i++)
             {
-                if (stack[i] != null && stack[i].CanFloat) return stack[i];
+                var unit = stack[i];
+                if (unit == null) continue;
+                if (unit.CanFloat) return unit;
+                var rank = unit is Hero ? 3 : unit.IsSpecial() ? 2 : unit.CanFly ? 1 : 0;
+                if (rank <= best) continue;
+                best = rank;
+                top = unit;
             }
 
-            return stack[0];
+            return top;
         }
 
         internal void InstantiateArmy(Army army, Vector3 worldVector)

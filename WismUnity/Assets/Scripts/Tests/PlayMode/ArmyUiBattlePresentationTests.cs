@@ -15,6 +15,24 @@ using Wism.Client.MapObjects;
 
 public sealed partial class ArmyUiInputTests
 {
+    [Test]
+    public void MapSprite_FlyerAboveSentriesWithoutChangingBattleOrder()
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        var tile = hero.Tile;
+        Army Add(string kind) => player.ConscriptArmy(Wism.Client.Modules.Infos.ArmyInfo.GetArmyInfo(kind), tile);
+        var archer = Add("ElvenArchers");
+        archer.Defend();
+        var flyer = Add("Pegasus");
+        var stack = new List<Army> { archer, flyer };
+        Assert.That(ArmyManager.TopVisibleArmy(stack), Is.SameAs(flyer));
+        Assert.That(stack, Is.EqualTo(new Army[] { archer, flyer }));
+        Assert.That(ArmyManager.TopVisibleArmy(new Army[] { flyer, archer }), Is.SameAs(flyer));
+        Assert.That(ArmyManager.TopVisibleArmy(new Army[] { archer, flyer, hero }), Is.SameAs(hero));
+        Assert.That(ArmyManager.TopVisibleArmy(new Army[] { archer }), Is.SameAs(archer));
+        Assert.That(archer.IsDefending, Is.True);
+    }
+
     [UnityTest]
     public IEnumerator TurnAnnouncement_HumanClickDismissesWithoutIssuingMapOrder()
     {
@@ -277,8 +295,7 @@ public sealed partial class ArmyUiInputTests
                 Assert.That(result, Is.EqualTo(ActionState.InProgress), "The warning must precede combat.");
                 Assert.That(State(), Is.EqualTo(before), "Presentation must not resolve combat early.");
                 var notifiedPlayer = defended ? defender : attacker;
-                Assert.That(notificationText.text, Does.StartWith(notifiedPlayer.Clan.DisplayName));
-                Assert.That(notificationText.text, Does.Contain("being attacked!"));
+                Assert.That(notificationText.text, Is.EqualTo($"{notifiedPlayer.Clan.DisplayName}, you are being attacked!"));
                 Assert.That(warScene.activeSelf, Is.True);
                 Assert.That(unity.WarPanel.gameObject.activeSelf, Is.False);
                 yield return WaitFor(() =>
