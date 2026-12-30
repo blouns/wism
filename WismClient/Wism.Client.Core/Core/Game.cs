@@ -676,6 +676,7 @@ namespace Wism.Client.Core
             this.SetVictoryOutcome(VictoryEvaluator.EvaluateConquest(
                 World.Current, this.Players, this.GetCurrentPlayer().Turn));
             this.Transition(GameState.GameOver);
+            VictoryEvaluator.RestoreVictoryTowers(this, World.Current);
         }
 
         #endregion

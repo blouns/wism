@@ -198,7 +198,7 @@ namespace Assets.Scripts.UI
             int count;
             if (kind == StrategicReportKind.Heroes)
             {
-                var player = Game.Current.GetCurrentPlayer();
+                var player = UnityManager.CompletedWinner() ?? Game.Current.GetCurrentPlayer();
                 var heroes = StrategicReportData.Heroes(player);
                 count = heroes.Length;
                 armies.Bind(manager, camera, army => army is Wism.Client.MapObjects.Hero && army.Player == player);

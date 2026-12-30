@@ -38,6 +38,14 @@ public sealed class InspectionAllegianceTests
         var soldier = donor.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), donor.GetCities().First().Tile);
         var hero = donor.HireHero(donor.GetCities().First().Tile);
         hero.DisplayName = "The retained hero";
+        var flags = World.Current.Map.Cast<Tile>().Where(t => !t.HasCity() && !t.GetAllArmies().Any()).Take(4).ToArray();
+        foreach (var tile in flags)
+            tile.Terrain = Wism.Client.Modules.MapBuilder.TerrainKinds["Tower"];
+        flags[0].TowerOwnerClanShortName = null;
+        flags[1].TowerOwnerClanShortName = donor.Clan.ShortName;
+        flags[2].TowerOwnerClanShortName = clan;
+        flags[3].IsTowerRazed = true;
+        flags[3].TowerOwnerClanShortName = null;
         var neutralCity = World.Current.GetCities().First(c => c.Clan.ShortName == "Neutral" && c.MusterArmies().Count > 0);
         var neutral = neutralCity.MusterArmies().First();
         var neutralOwner = neutral.Player;
@@ -67,6 +75,9 @@ public sealed class InspectionAllegianceTests
             VictoryEvaluator.AcceptSurrender(game, World.Current, offer);
             Assert.That(game.VictoryOutcome.OutcomeKind, Is.EqualTo(VictoryOutcomeKind.InspectionMode));
         }
+        Assert.That(flags.Take(3).All(t => t.TowerOwnerClanShortName == clan), Is.True);
+        Assert.That(flags[3].TowerOwnerClanShortName, Is.Null);
+        Assert.That(VictoryEvaluator.CompletedWinner(game).GetHeros(), Does.Contain(hero));
         Assert.That(soldier.Player, Is.SameAs(winner));
         Assert.That(hero.Player, Is.SameAs(winner));
         Assert.That(soldier.Clan, Is.SameAs(winner.Clan));
@@ -86,7 +97,13 @@ public sealed class InspectionAllegianceTests
         VictoryEvaluator.InspectRealm(game, World.Current);
         game.StartTurn(); game.EndTurn();
         Assert.That(Stable(), Is.EqualTo(stable));
+        flags[0].TowerOwnerClanShortName = null;
+        flags[1].TowerOwnerClanShortName = donor.Clan.ShortName;
         GameFactory.Load(JsonConvert.DeserializeObject<GameEntity>(JsonConvert.SerializeObject(game.Snapshot())));
+        var restored = World.Current.Map.Cast<Tile>().Where(t => t.IsTower()).ToArray();
+        Assert.That(restored.Length, Is.GreaterThanOrEqualTo(3));
+        Assert.That(restored.All(t => t.TowerOwnerClanShortName == clan), Is.True);
+        Assert.That(VictoryEvaluator.CompletedWinner(Game.Current).GetHeros().Select(h => h.Id), Does.Contain(hero.Id));
         Assert.That(Board().Select(a => (a.Id, a.ShortName, a.Clan.ShortName)), Is.EqualTo(identity));
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.GameOver));
         Assert.That(Game.Current.VictoryOutcome.WinnerClanShortName, Is.EqualTo(clan));

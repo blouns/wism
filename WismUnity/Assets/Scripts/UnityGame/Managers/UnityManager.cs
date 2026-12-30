@@ -548,24 +548,7 @@ namespace Assets.Scripts.Managers
 
         // End Turn can advance to a defeated clan before a surrender is accepted.
         // The result identifies the winner without changing the scheduled turn.
-        private static Player CompletedWinner()
-        {
-            var game = Game.Current;
-            var result = game.VictoryOutcome;
-            if (game.GameState != GameState.GameOver || result == null || result.IsInferred ||
-                (result.OutcomeKind != VictoryOutcomeKind.InspectionMode && result.OutcomeKind != VictoryOutcomeKind.Conquest) ||
-                string.IsNullOrWhiteSpace(result.WinnerClanShortName) || result.WinnerClanShortName == "Neutral")
-                return null;
-
-            Player winner = null;
-            foreach (var player in game.Players)
-            {
-                if (player?.Clan?.ShortName != result.WinnerClanShortName) continue;
-                if (winner != null || player.IsDead) return null;
-                winner = player;
-            }
-            return winner;
-        }
+        internal static Player CompletedWinner() => VictoryEvaluator.CompletedWinner(Game.Current);
 
         private static City NavigationCapital(Player requested)
         {

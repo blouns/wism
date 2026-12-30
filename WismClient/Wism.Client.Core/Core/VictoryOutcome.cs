@@ -425,8 +425,42 @@ namespace Wism.Client.Core
             TransferParticipatingRealm(game, world, winner);
         }
 
+        public static Player CompletedWinner(Game game)
+        {
+            if (game == null) return null;
+            var result = game.VictoryOutcome;
+            if (game.GameState != GameState.GameOver || result == null || result.IsInferred ||
+                (result.OutcomeKind != VictoryOutcomeKind.InspectionMode && result.OutcomeKind != VictoryOutcomeKind.Conquest &&
+                 result.OutcomeKind != VictoryOutcomeKind.DominanceVictory) ||
+                string.IsNullOrWhiteSpace(result.WinnerClanShortName) || result.WinnerClanShortName == "Neutral")
+                return null;
+
+            Player winner = null;
+            foreach (var player in game.Players)
+            {
+                if (player?.Clan?.ShortName != result.WinnerClanShortName) continue;
+                if (winner != null || player.IsDead) return null;
+                winner = player;
+            }
+            return winner;
+        }
+
+        internal static void RestoreVictoryTowers(Game game, World world)
+        {
+            var winner = CompletedWinner(game);
+            if (winner != null) ClaimTowers(world, winner);
+        }
+
+        private static void ClaimTowers(World world, Player winner)
+        {
+            foreach (Tile tile in world.Map)
+                if (tile?.IsTower() == true)
+                    tile.TowerOwnerClanShortName = winner.Clan.ShortName;
+        }
+
         private static void TransferParticipatingRealm(Game game, World world, Player winner)
         {
+            ClaimTowers(world, winner);
             foreach (var player in game.Players.Where(player => player != winner &&
                 player.Clan.ShortName != "Neutral").ToArray())
             {

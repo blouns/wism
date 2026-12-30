@@ -186,6 +186,9 @@ namespace Wism.Client.Factories
                 Game.Current.SetVictoryOutcome(VictoryEvaluator.EvaluateConquest(
                     world, Game.Current.Players, Game.Current.GetCurrentPlayer().Turn));
 
+            // Older completed games retained tower flags from before the victory.
+            VictoryEvaluator.RestoreVictoryTowers(Game.Current, world);
+
             // Factory state
             ArmyFactory.LastId = snapshot.LastArmyId;
 
