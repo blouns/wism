@@ -69,19 +69,22 @@ public class DetourBudgetTests
         if (condition == "sealed") map[2,0].Terrain = MapBuilder.TerrainKinds["Water"];
         var blocker = player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[2,2]);
         blocker.MovesRemaining = 0;
-        if (condition == "late") blocker.Kill();
+        if (condition == "late" || (condition == "sealed" && !pursuit)) blocker.Kill();
         var logger = TestUtilities.CreateLogFactory().CreateLogger();
         ITacticalModule module = pursuit
             ? new ExterminationModule(new PathfindingService(pathing), pathing, cp.ArmyController, logger)
             : new CaptureModule(cp.ArmyController, cp.CityController, GarrisonPolicy.None, logger);
         var bids = module.GenerateBids(World.Current).ToList();
         TestContext.WriteLine("Bids: " + string.Join(",", bids.Select(b => b.Armies.Count)));
-        // Capture checks stack capacity during bidding. Pursuit still evaluates
-        // the sealed route when generating commands. Exercise both stages below.
+        Assert.That(bids.Any(b => b.Armies.Count == 8), Is.True);
         if (condition == "sealed" && !pursuit)
-            Assert.That(bids, Is.Empty);
-        else
-            Assert.That(bids.Any(b => b.Armies.Count == 8), Is.True);
+        {
+            // Close the last legal corridor after bidding. A fresh planner
+            // rejects it up front, while the pending bid must recheck below.
+            player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), map[2,2]).MovesRemaining = 0;
+            var fresh = new CaptureModule(cp.ArmyController, cp.CityController, GarrisonPolicy.None, logger);
+            Assert.That(fresh.GenerateBids(World.Current), Is.Empty);
+        }
         if (condition == "short")
         {
             var budgets = stack.Select(a => a.MovesRemaining).ToArray();
