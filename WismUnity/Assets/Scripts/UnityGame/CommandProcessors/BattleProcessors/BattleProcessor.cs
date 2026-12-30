@@ -34,9 +34,14 @@ namespace Assets.Scripts.CommandProcessors
         {
             // Continue only a presentation initialized by the preparation processor.
             var presentedBattle = this.unityGame.WarPanel.gameObject.activeSelf;
+            // Entering an empty hostile city also returns AttackerWinsBattle.
+            // Check before execution: the last defender can die in this round.
+            var attack = command as AttackOnceCommand;
+            var contested = attack != null && attack.OriginalDefendingArmies.Any(
+                army => !army.IsDead && army.Clan != attack.Player.Clan);
             ActionState result = command.Execute();
             // Defender wins return Failed; report the resolved battle, not the command status.
-            if (command is AttackOnceCommand attack &&
+            if (contested &&
                 (attack.LastAttackResult == AttackResult.AttackerWinsBattle ||
                  attack.LastAttackResult == AttackResult.DefenderWinBattle))
             {
@@ -45,7 +50,7 @@ namespace Assets.Scripts.CommandProcessors
                 var defenders = attack.OriginalDefendingArmies;
                 var defender = defenders.FirstOrDefault()?.Clan.ShortName ?? target.City?.Clan?.ShortName;
                 UnityEngine.Debug.Log($"[BattleOutcome] turn={attack.Player.Turn} actor={attack.Player.Clan.ShortName} " +
-                    $"defender={defender} target=({attack.X},{attack.Y}) city={target.City?.ShortName} " +
+                    $"command={attack.Id} defender={defender} target=({attack.X},{attack.Y}) city={target.City?.ShortName} " +
                     $"attackers={string.Join(",", attackers.Select(a => a.Id))} defenders={string.Join(",", defenders.Select(a => a.Id))} " +
                     $"dead={string.Join(",", attackers.Concat(defenders).Where(a => a.IsDead).Select(a => a.Id))} result={attack.LastAttackResult}");
             }

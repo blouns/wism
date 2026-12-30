@@ -18,6 +18,11 @@ public class YesNoBox : MonoBehaviour
     private Vector2 lastDockParentSize;
     private int askedFrame = -1;
     private bool awaitingPointerRelease;
+    private int releasedFrame = -1;
+    private int reportId;
+    private int reportTurn;
+    private int rejectedReports;
+    private static int nextReportId;
 
     public bool? Answer { get => this.answer; set => this.answer = value; }
 
@@ -37,8 +42,7 @@ public class YesNoBox : MonoBehaviour
     {
         // A press that began on a previous prompt must be fully released before this
         // prompt's buttons accept it. The release frame itself still counts as held.
-        if (this.awaitingPointerRelease && !PrimaryPointerHeldOrReleasedThisFrame())
-            this.awaitingPointerRelease = false;
+        if (this.awaitingPointerRelease) RefreshReleaseGuard();
 
         // Keys pressed on the frame a prompt opens belong to the previous prompt.
         if (this.canvasGroup != null && IsActive() && Time.frameCount > this.askedFrame)
@@ -79,7 +83,9 @@ public class YesNoBox : MonoBehaviour
     private void ResetInteractionState()
     {
         this.askedFrame = Time.frameCount;
+        this.releasedFrame = -1;
         this.awaitingPointerRelease = PrimaryPointerHeldOrReleasedThisFrame();
+        if (this.awaitingPointerRelease) RefreshReleaseGuard();
 
         var events = EventSystem.current;
         var selected = events != null ? events.currentSelectedGameObject : null;
@@ -113,14 +119,27 @@ public class YesNoBox : MonoBehaviour
         return ok != null && ok.gameObject.activeSelf && (yes == null || !yes.gameObject.activeSelf);
     }
 
-    private static bool PrimaryPointerHeldOrReleasedThisFrame()
+    private void RefreshReleaseGuard()
     {
-        if (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0)) return true;
+        // A second press can begin on the very next frame. Do not require an
+        // intervening idle Update, but reject the original release in either
+        // EventSystem/Update order.
+        if (this.releasedFrame >= 0 && this.releasedFrame != Time.frameCount)
+            this.awaitingPointerRelease = false;
+        else if (!PrimaryPointerHeldOrReleasedThisFrame())
+            this.awaitingPointerRelease = false;
+        else if (this.reportId != 0 && !PrimaryPointerHeldOrReleasedThisFrame(false))
+            this.releasedFrame = Time.frameCount;
+    }
+
+    private static bool PrimaryPointerHeldOrReleasedThisFrame(bool includeRelease = true)
+    {
+        if (Input.GetMouseButton(0) || (includeRelease && Input.GetMouseButtonUp(0))) return true;
 #if ENABLE_INPUT_SYSTEM
         var mouse = Mouse.current;
-        if (mouse != null && (mouse.leftButton.isPressed || mouse.leftButton.wasReleasedThisFrame)) return true;
+        if (mouse != null && (mouse.leftButton.isPressed || (includeRelease && mouse.leftButton.wasReleasedThisFrame))) return true;
         var touch = Touchscreen.current;
-        if (touch != null && (touch.primaryTouch.press.isPressed || touch.primaryTouch.press.wasReleasedThisFrame)) return true;
+        if (touch != null && (touch.primaryTouch.press.isPressed || (includeRelease && touch.primaryTouch.press.wasReleasedThisFrame))) return true;
 #endif
         return false;
     }
@@ -139,6 +158,45 @@ public class YesNoBox : MonoBehaviour
             LayoutDock(rect, parent);
         }
         Ask(message);
+    }
+
+    public void AskReport(string message, int turn)
+    {
+        if (!IsActive() || this.notificationText.text != message)
+        {
+            this.reportId = ++nextReportId;
+            this.reportTurn = turn;
+            this.rejectedReports = 0;
+            TraceReport("open");
+        }
+        AskFullWidth(message);
+    }
+
+    public void ConsumeReport(string action, int remaining)
+    {
+        TraceReport($"consumed={action} remaining={remaining} closed=true");
+        this.reportId = 0;
+    }
+
+    private void TraceReport(string detail)
+    {
+        Debug.Log($"[Report] turn={this.reportTurn} panel={name} prompt={this.reportId} frame={Time.frameCount} {detail}");
+    }
+
+    private bool AcceptAction(string action)
+    {
+        if (this.reportId == 0) return !this.awaitingPointerRelease;
+        if (this.awaitingPointerRelease) RefreshReleaseGuard();
+        var reason = this.awaitingPointerRelease ? "previous-press" :
+            this.Cancelled || this.Answer.HasValue ? "already-answered" : null;
+        if (reason == null || this.rejectedReports++ < 2)
+        {
+            var source = PrimaryPointerHeldOrReleasedThisFrame() ? "pointer-active" :
+                WismUiInputAdapter.ItemPickerConfirmPressed() ? "confirm-active" :
+                WismUiInputAdapter.CancelPressedThisFrame() ? "cancel-active" : "callback";
+            TraceReport($"action={action} input={source} result={reason ?? "accepted"}");
+        }
+        return reason == null;
     }
 
     private void LayoutDock(RectTransform rect, RectTransform parent)
@@ -260,19 +318,19 @@ public class YesNoBox : MonoBehaviour
 
     public void Yes()
     {
-        if (this.awaitingPointerRelease) return;
+        if (!AcceptAction("yes")) return;
         this.Answer = true;
     }
 
     public void No()
     {
-        if (this.awaitingPointerRelease) return;
+        if (!AcceptAction("no")) return;
         this.Answer = false;
     }
 
     public void Cancel()
     {
-        if (this.awaitingPointerRelease) return;
+        if (!AcceptAction("cancel")) return;
         this.Cancelled = true;
     }
 }

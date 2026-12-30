@@ -226,11 +226,13 @@ namespace Wism.Client.Controllers
 
             // Now we have a route; move ahead
             ActionState result;
+            var lead = Log.InformationEnabled ? armiesToMove[0] : null;
+            var origin = lead?.Tile;
             var moveResult = this.TryMove(armiesToMove, myPath[1]);
             if (moveResult == MoveResult.Moved)
             {
                 if (Log.InformationEnabled)
-                    this.logger.LogInformation($"Moved {ArmiesToString(armiesToMove)} to {targetTile}");
+                    this.logger.LogInformation($"Moved {ArmiesToString(armiesToMove)} to {lead?.Tile} leadFrom={origin} goal={targetTile}");
 
                 // Pop the starting location and return updated path and distance
                 myPath.RemoveAt(0);
