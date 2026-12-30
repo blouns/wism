@@ -15,7 +15,56 @@ public sealed class ClassicSetup : MonoBehaviour
     private string status = "";
     private bool busy;
     private bool installed;
-    private bool cancel;
+    private volatile bool cancel;
+    private bool automatic;
+
+    // Windows previews use distinct save profiles. Share only the last verified
+    // source directory, never a pack, player preference or save between profiles.
+    private static string SourceRecord()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return string.IsNullOrEmpty(local) ? null : Path.Combine(local, "WISM", "Classic", "installation.txt");
+    }
+
+    private static string PreviousSource()
+    {
+        if (Application.platform != RuntimePlatform.WindowsPlayer) return null;
+        try
+        {
+            var file = SourceRecord();
+            if (file == null || !File.Exists(file) || new FileInfo(file).Length > 4096) return null;
+            var source = File.ReadAllText(file).Trim();
+            if (source.Length < 3 || !char.IsLetter(source[0]) || source[1] != ':' ||
+                source[2] != Path.DirectorySeparatorChar) return null;
+            return Directory.Exists(source) ? source : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static void RememberSource(string input)
+    {
+        if (Application.platform != RuntimePlatform.WindowsPlayer) return;
+        try
+        {
+            var file = SourceRecord();
+            if (file == null) return;
+            var source = Path.GetFullPath(input);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            var temp = file + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, source);
+                if (File.Exists(file)) File.Replace(temp, file, null);
+                else File.Move(temp, file);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        catch (Exception)
+        {
+            // A read-only settings folder must not invalidate a successful import.
+            Debug.LogWarning("Could not remember the Classic installation folder.");
+        }
+    }
 
     public void Open()
     {
@@ -23,10 +72,38 @@ public sealed class ClassicSetup : MonoBehaviour
             canvas.enabled = false;
         installed = ModRootCatalog.FindById(UnityModKitSelection.ClassicId,
             new[] { UnityModKitSelection.UserModsFolder }) != null;
+
+        if (Environment.GetCommandLineArgs().Contains("-wismImport", StringComparer.OrdinalIgnoreCase))
+            return;
+        if (installed)
+        {
+            Continue();
+            return;
+        }
+
+        var target = Path.Combine(UnityModKitSelection.UserModsFolder, UnityModKitSelection.ClassicId);
+        if (Directory.Exists(target) || File.Exists(target)) return;
+        var known = PreviousSource();
+        if (known == null) return;
+        folder = known;
+        Import(true);
     }
 
     private void OnGUI()
     {
+        if (automatic)
+        {
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.blackTexture);
+            var message = busy ? "Preparing your Classic campaign..." : "Opening Classic...";
+            var panel = new Rect((Screen.width - 340) / 2, (Screen.height - 72) / 2, 340, 72);
+            GUI.Box(panel, GUIContent.none);
+            GUI.Label(panel, message, new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 18
+            });
+            return;
+        }
         float width = Mathf.Min(620, Screen.width - 32);
         var box = new Rect((Screen.width - width) / 2, Mathf.Max(12, (Screen.height - 326) / 2), width, 326);
         GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.blackTexture);
@@ -57,34 +134,47 @@ public sealed class ClassicSetup : MonoBehaviour
     {
         try
         {
+            automatic = true;
             UnityModKitSelection.ActivateClassic();
             SceneManager.LoadScene(SceneManager.GetActiveScene().name);
         }
-        catch (Exception error) { status = error.Message; }
+        catch (Exception error) { automatic = false; status = error.Message; }
     }
 
-    private async void Import()
+    private async void Import(bool reuse = false)
     {
         if (busy) return;
         if (string.IsNullOrWhiteSpace(folder)) { status = "Enter your installation folder first."; return; }
+        automatic = reuse;
         busy = true;
         cancel = false;
-        status = "Checking installation and building the local pack…";
+        status = "Checking installation and building the local pack...";
         var input = folder.Trim().Trim('"');
         var root = UnityModKitSelection.UserModsFolder;
         try
         {
-            await Task.Run(() => Install(input, root, () => cancel));
+            await Task.Run(() => Install(input, root, () => cancel, !reuse));
             if (this == null) return;
             installed = true;
+            if (!reuse) RememberSource(input);
+            if (reuse)
+            {
+                Continue();
+                return;
+            }
             status = "Classic is ready. Choose Use installed Classic pack to continue.";
         }
         catch (OperationCanceledException) { status = "Import cancelled. Your existing pack is unchanged."; }
         catch (Exception error) { status = error.Message; }
-        finally { busy = false; }
+        finally { busy = false; if (!installed) automatic = false; }
     }
 
     public static void Install(string source, string mods, Func<bool> cancelled)
+    {
+        Install(source, mods, cancelled, true);
+    }
+
+    private static void Install(string source, string mods, Func<bool> cancelled, bool replace)
     {
         var id = UnityModKitSelection.ClassicId;
         var parent = Path.GetDirectoryName(Path.GetFullPath(mods));
@@ -104,6 +194,7 @@ public sealed class ClassicSetup : MonoBehaviour
             Directory.CreateDirectory(mods);
             if (Directory.Exists(target))
             {
+                if (!replace) throw new IOException("An installed pack appeared. Reopen Classic to verify it.");
                 if (ModRootManifest.ReadId(target) != id)
                     throw new IOException("The installation folder contains unrelated data. It has been preserved.");
                 Directory.Move(target, backup);
