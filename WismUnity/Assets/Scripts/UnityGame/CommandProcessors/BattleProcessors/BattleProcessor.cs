@@ -4,6 +4,8 @@ using Wism.Client.Commands;
 using Wism.Client.Commands.Armies;
 using Wism.Client.Common;
 using Wism.Client.Controllers;
+using System.Linq;
+using Wism.Client.Core;
 
 namespace Assets.Scripts.CommandProcessors
 {
@@ -33,6 +35,20 @@ namespace Assets.Scripts.CommandProcessors
             // Continue only a presentation initialized by the preparation processor.
             var presentedBattle = this.unityGame.WarPanel.gameObject.activeSelf;
             ActionState result = command.Execute();
+            // Defender wins return Failed; report the resolved battle, not the command status.
+            if (command is AttackOnceCommand attack &&
+                (attack.LastAttackResult == AttackResult.AttackerWinsBattle ||
+                 attack.LastAttackResult == AttackResult.DefenderWinBattle))
+            {
+                var target = World.Current.Map[attack.X, attack.Y];
+                var attackers = attack.OriginalAttackingArmies;
+                var defenders = attack.OriginalDefendingArmies;
+                var defender = defenders.FirstOrDefault()?.Clan.ShortName ?? target.City?.Clan?.ShortName;
+                UnityEngine.Debug.Log($"[BattleOutcome] turn={attack.Player.Turn} actor={attack.Player.Clan.ShortName} " +
+                    $"defender={defender} target=({attack.X},{attack.Y}) city={target.City?.ShortName} " +
+                    $"attackers={string.Join(",", attackers.Select(a => a.Id))} defenders={string.Join(",", defenders.Select(a => a.Id))} " +
+                    $"dead={string.Join(",", attackers.Concat(defenders).Where(a => a.IsDead).Select(a => a.Id))} result={attack.LastAttackResult}");
+            }
 
             if (presentedBattle)
             {

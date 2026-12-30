@@ -53,34 +53,36 @@ namespace Assets.Scripts.UI
                 .GetComponent<ArmyManager>();
 
 
+            // A city may defend with several full stacks. Use the same scale for both armies.
+            var rows = Math.Max(1, (Math.Max(attackers.Count, defenders.Count) + Columns - 1) / Columns);
             List<Army> attackingArmies = new List<Army>(attackers);
             attackingArmies.Sort(new ByArmyBattleOrder(targetTile));
-            this.attackerPanelObjects = CreateArmyPanelObjects(attackingArmies, this.AttackerPrefab, this.AttackerPrefab.transform.position);
+            this.attackerPanelObjects = CreateArmyPanelObjects(attackingArmies, this.AttackerPrefab, true, rows);
 
             if (defenders.Count > 0)
             {
                 List<Army> defendingArmies = new List<Army>(defenders);
                 defendingArmies.Sort(new ByArmyBattleOrder(targetTile));
-                this.defenderPanelObjects = CreateArmyPanelObjects(defendingArmies, this.DefenderPrefab, this.DefenderPrefab.transform.position);
+                this.defenderPanelObjects = CreateArmyPanelObjects(defendingArmies, this.DefenderPrefab, false, rows);
             }
 
             this.gameObject.SetActive(true);
         }
 
-        private Dictionary<Army, GameObject> CreateArmyPanelObjects(List<Army> armies, GameObject prefab, Vector3 position)
+        private Dictionary<Army, GameObject> CreateArmyPanelObjects(List<Army> armies, GameObject prefab, bool attacker, int rows)
         {
             Dictionary<Army, GameObject> armyObject = new Dictionary<Army, GameObject>();
             for (int i = 0; i < armies.Count; i++)
             {
                 // Create the GO for the panel            
-                GameObject armyGo = Instantiate<GameObject>(prefab, position, Quaternion.identity, this.gameObject.transform);
+                GameObject armyGo = Instantiate(prefab, transform, false);
                 this.battleObjects.Add(armyGo);
 
                 // Replace image with army kind
                 ReplaceImage(armies[i], armyGo);
 
-                // Calculate attacker rendering position based on number of armies
-                armyGo.transform.position = GetArmyPanelPosition(armies, position, i, armyGo);
+                var slot = FormationSlot(((RectTransform)transform).rect.size, armies.Count, i, attacker, rows);
+                SetSlot((RectTransform)armyGo.transform, slot.center, slot.size);
 
                 armyGo.SetActive(true);
                 armyObject.Add(armies[i], armyGo);
@@ -89,15 +91,27 @@ namespace Assets.Scripts.UI
             return armyObject;
         }
 
-        private Vector3 GetArmyPanelPosition(List<Army> armies, Vector3 position, int index, GameObject armyGo)
-        {
-            const float xArmySize = 60f;
-            const float xOffset = 0.0f;
+        private const int Columns = 8;
 
-            index = armies.Count - index; // Reverse the order to draw left-to-right
-            float xTotal = xArmySize * armies.Count;
-            float xShifted = (xArmySize * index) - (xTotal / 2) + xOffset;
-            return new Vector3(position.x - xShifted, position.y);
+        // Local canvas coordinates, relative to the panel center. Casualties leave gaps.
+        public static Rect FormationSlot(Vector2 panel, int count, int index, bool attacker, int rows)
+        {
+            int row = index / Columns;
+            int onRow = Math.Min(Columns, count - row * Columns);
+            float pitch = panel.x * 0.11f;
+            float step = panel.y * Mathf.Min(0.18f, 0.40f / rows);
+            float size = Mathf.Min(pitch * 0.92f, step * 0.92f);
+            float x = (index % Columns - (onRow - 1) * 0.5f) * pitch;
+            float y = (panel.y * 0.42f - (row + 0.5f) * step) * (attacker ? -1f : 1f);
+            return new Rect(x - size / 2f, y - size / 2f, size, size);
+        }
+
+        private static void SetSlot(RectTransform rect, Vector2 center, Vector2 size)
+        {
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.localScale = Vector3.one;
+            rect.sizeDelta = size;
+            rect.anchoredPosition3D = new Vector3(center.x, center.y, 0f);
         }
 
         private void ReplaceImage(Army army, GameObject armyGo)
@@ -105,6 +119,7 @@ namespace Assets.Scripts.UI
             GameObject armyKind = this.armyManager.FindGameObjectKind(army);
             SpriteRenderer spriteRenderer = armyKind.GetComponent<SpriteRenderer>();
             Image image = armyGo.GetComponent<Image>();
+            image.preserveAspect = true;
             image.sprite = ArmyManager.ResolveSprite(army.Clan, army.ShortName, spriteRenderer.sprite);
         }
 
@@ -141,8 +156,10 @@ namespace Assets.Scripts.UI
             foreach (var casualty in casualties)
             {
                 var armyObject = roster[casualty];
-                var position = armyObject.transform.position;
-                var killed = Instantiate(this.KilledPrefab, position, Quaternion.identity, this.transform);
+                var slot = (RectTransform)armyObject.transform;
+                var killed = Instantiate(this.KilledPrefab, transform, false);
+                SetSlot((RectTransform)killed.transform, slot.anchoredPosition, slot.sizeDelta);
+                killed.GetComponent<Image>().preserveAspect = true;
                 this.battleObjects.Add(killed);
                 killed.SetActive(true);
 

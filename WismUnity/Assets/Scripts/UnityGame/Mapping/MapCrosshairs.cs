@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.UI;
 using Wism.Client.Core;
 
 public class MapCrosshairs : MonoBehaviour
@@ -41,6 +42,8 @@ public class MapCrosshairs : MonoBehaviour
 
         var crossRect = GetCrosshairsRect();
         AlignCrosshairsRect(crossRect, minimapMapRect);
+        if (crossRect.GetSiblingIndex() != minimapMapRect.childCount - 1)
+            crossRect.SetAsLastSibling();
 
         var viewportWidth = Mathf.Max(0f, right - left);
         var viewportHeight = Mathf.Max(0f, top - bottom);
@@ -111,9 +114,43 @@ public class MapCrosshairs : MonoBehaviour
         {
             this.crosshairsRect = UnityUtilities.GameObjectHardFind("Crosshairs")
                 .GetComponent<RectTransform>();
+            // Keep the center transparent and leave all minimap pointer events intact.
+            var legacy = crosshairsRect.GetComponent<Graphic>();
+            if (legacy != null)
+            {
+                legacy.raycastTarget = false;
+                legacy.enabled = false;
+            }
+            if (crosshairsRect.Find("Viewport top") == null)
+            {
+                AddEdge("top", Vector2.up, Vector2.one, Vector2.up);
+                AddEdge("bottom", Vector2.zero, Vector2.right, Vector2.down);
+                AddEdge("left", Vector2.zero, Vector2.up, Vector2.left);
+                AddEdge("right", Vector2.right, Vector2.one, Vector2.right);
+            }
         }
 
         return this.crosshairsRect;
+    }
+
+    private void AddEdge(string side, Vector2 min, Vector2 max, Vector2 outward)
+    {
+        var edge = new GameObject("Viewport " + side, typeof(RectTransform), typeof(Image));
+        edge.layer = crosshairsRect.gameObject.layer;
+        var image = edge.GetComponent<Image>();
+        image.raycastTarget = false;
+        var rect = image.rectTransform;
+        rect.SetParent(crosshairsRect, false);
+        rect.anchorMin = min;
+        rect.anchorMax = max;
+        rect.pivot = (Vector2.one + outward) * .5f;
+        rect.anchoredPosition = Vector2.zero;
+        var canvas = crosshairsRect.GetComponentInParent<Canvas>();
+        var scale = canvas == null ? 1f : Mathf.Max(.01f, canvas.scaleFactor);
+        rect.sizeDelta = new Vector2(Mathf.Abs(outward.x), Mathf.Abs(outward.y)) * (1.5f / scale);
+        var shadow = edge.AddComponent<Shadow>();
+        shadow.effectColor = Color.black;
+        shadow.effectDistance = -outward / scale;
     }
 
     private Camera GetMainCamera()

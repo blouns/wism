@@ -14,7 +14,7 @@ public class YesNoBox : MonoBehaviour
     private CanvasGroup canvasGroup;
     private bool? answer;
     private UnityManager unityManager;
-    private float minimumDockHeight;
+    private int dockFontSize;
     private Vector2 lastDockParentSize;
     private int askedFrame = -1;
     private bool awaitingPointerRelease;
@@ -144,16 +144,26 @@ public class YesNoBox : MonoBehaviour
     private void LayoutDock(RectTransform rect, RectTransform parent)
     {
         var dock = UnityUtilities.GameObjectHardFind("InformationPanel")?.transform as RectTransform;
-        if (this.minimumDockHeight <= 0f) this.minimumDockHeight = rect.rect.height;
         this.lastDockParentSize = parent.rect.size;
-        var height = this.minimumDockHeight;
+        var canvas = GetComponentInParent<Canvas>();
+        var scale = canvas != null ? Mathf.Max(0.01f, canvas.scaleFactor) : 1f;
+        // Convert the status panel's world-space text into this canvas's local units.
+        float hudHeight = 0f;
+        float em = 18f / scale;
         if (dock != null)
         {
             var corners = new Vector3[4];
             dock.GetWorldCorners(corners);
-            var dockTop = parent.InverseTransformPoint(corners[1]).y;
-            height = Mathf.Max(height, dockTop - parent.rect.yMin);
+            hudHeight = parent.InverseTransformPoint(corners[1]).y - parent.rect.yMin;
+            var sample = dock.GetComponentInChildren<Text>(true);
+            if (sample != null)
+                em = parent.InverseTransformVector(sample.transform.TransformVector(Vector3.up * sample.fontSize)).magnitude;
         }
+        dockFontSize = Mathf.RoundToInt(Mathf.Clamp(em, 16f / scale, 28f / scale));
+        float padding = Mathf.Max(10f / scale, dockFontSize * .55f);
+        float buttonHeight = Mathf.Max(36f / scale, dockFontSize * 1.8f);
+        float lineHeight = dockFontSize * 1.4f;
+        float height = Mathf.Max(hudHeight, padding * 3f + buttonHeight + 2f * lineHeight);
 
         rect.anchorMin = Vector2.zero;
         rect.anchorMax = Vector2.right;
@@ -166,14 +176,17 @@ public class YesNoBox : MonoBehaviour
         // Message-only docks (deliveries) center the message in the whole band above the
         // buttons instead of pinning it to the top edge over an empty question row.
         var question = this.transform.Find("Question");
+        var textBottom = (2f * padding + buttonHeight) / height;
+        var textTop = 1f - padding / height;
         if (question != null && question.gameObject.activeSelf)
         {
-            PlaceDockControl("Message", new Vector2(0.04f, 0.62f), new Vector2(0.96f, 0.96f));
-            PlaceDockControl("Question", new Vector2(0.04f, 0.34f), new Vector2(0.96f, 0.62f));
+            var split = (textBottom + textTop) * 0.5f;
+            PlaceDockControl("Message", new Vector2(0.04f, split), new Vector2(0.96f, textTop));
+            PlaceDockControl("Question", new Vector2(0.04f, textBottom), new Vector2(0.96f, split));
         }
         else
         {
-            PlaceDockControl("Message", new Vector2(0.04f, 0.34f), new Vector2(0.96f, 0.96f));
+            PlaceDockControl("Message", new Vector2(0.04f, textBottom), new Vector2(0.96f, textTop));
         }
         if (this.transform.Find("Message") is RectTransform message &&
             message.GetComponent<Text>() is Text messageText)
@@ -188,15 +201,13 @@ public class YesNoBox : MonoBehaviour
                 buttons.Add(button);
         if (buttons.Count > 0)
         {
-            var canvas = GetComponentInParent<Canvas>();
-            var scale = canvas != null ? Mathf.Max(0.01f, canvas.scaleFactor) : 1f;
-            var gap = 16f / scale;
-            var width = Mathf.Min(240f / scale, (rect.rect.width * 0.92f - gap * (buttons.Count - 1)) / buttons.Count);
+            var gap = Mathf.Max(12f / scale, padding);
+            var width = Mathf.Min(240f / scale, dockFontSize * 9f, (rect.rect.width * 0.92f - gap * (buttons.Count - 1)) / buttons.Count);
             var left = -(width * buttons.Count + gap * (buttons.Count - 1)) * 0.5f;
             for (var i = 0; i < buttons.Count; i++)
             {
                 var button = buttons[i];
-                PlaceDockControl(button.name, new Vector2(0.5f, 0.04f), new Vector2(0.5f, 0.32f));
+                PlaceDockControl(button.name, new Vector2(0.5f, padding / height), new Vector2(0.5f, (padding + buttonHeight) / height));
                 button.offsetMin = new Vector2(left + i * (width + gap), 0f);
                 button.offsetMax = new Vector2(left + i * (width + gap) + width, 0f);
             }
@@ -212,6 +223,7 @@ public class YesNoBox : MonoBehaviour
         var label = control.GetComponentInChildren<Text>(true);
         if (label != null)
         {
+            label.fontSize = dockFontSize;
             label.resizeTextMaxSize = label.fontSize;
             label.resizeTextMinSize = Mathf.Min(10, label.fontSize);
             label.resizeTextForBestFit = true;

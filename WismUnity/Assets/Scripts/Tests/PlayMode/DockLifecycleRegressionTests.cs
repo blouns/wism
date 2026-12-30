@@ -78,7 +78,9 @@ public sealed partial class ArmyUiInputTests
         unity.enabled = false;
         unity.InteractiveUI = true;
         var panel = UnityUtilities.GameObjectHardFind(panelName).GetComponent<YesNoBox>();
-        panel.AskFullWidth("Gimlad 1st Light Infantry - Produced!");
+        panel.AskFullWidth(panelName == "ReviewDeliveriesPanel"
+            ? "Loremark 21st Elven Archers reaches Galin"
+            : "Gimlad 1st Light Infantry - Produced!");
         yield return null;
         Canvas.ForceUpdateCanvases();
         var root = (RectTransform)panel.transform;
@@ -90,6 +92,12 @@ public sealed partial class ArmyUiInputTests
         Assert.That(first.offsetMin.x + last.offsetMax.x, Is.EqualTo(0f).Within(0.1f));
         var canvas = panel.GetComponentInParent<Canvas>();
         Assert.That(first.rect.width * canvas.scaleFactor, Is.LessThanOrEqualTo(241f));
+        Assert.That(first.anchorMin.y * root.rect.height * canvas.scaleFactor, Is.GreaterThanOrEqualTo(9f));
+        Assert.That(first.rect.height * canvas.scaleFactor, Is.GreaterThanOrEqualTo(35f));
+        var body = root.Find("Message").GetComponent<Text>();
+        Assert.That(body.fontSize, Is.EqualTo(last.GetComponentInChildren<Text>().fontSize));
+        Assert.That(body.rectTransform.anchorMin.y, Is.GreaterThan(last.anchorMax.y));
+        Assert.That(body.preferredHeight, Is.LessThanOrEqualTo(body.rectTransform.rect.height + 1f));
         var originalMode = canvas.renderMode;
         var originalCamera = canvas.worldCamera;
         var originalPlane = canvas.planeDistance;

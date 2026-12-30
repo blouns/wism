@@ -15,6 +15,34 @@ using Wism.Client.MapObjects;
 
 public sealed partial class ArmyUiInputTests
 {
+    [TestCase(1)]
+    [TestCase(7)]
+    [TestCase(8)]
+    [TestCase(9)]
+    [TestCase(11)]
+    [TestCase(16)]
+    [TestCase(32)]
+    public void BattleFormation_RowsStayCenteredAndSeparate(int count)
+    {
+        var panel = new Vector2(25, 15);
+        int rows = (count + 7) / 8;
+        var used = new List<Rect>();
+        for (int i = 0; i < count; i++)
+        {
+            var slot = Assets.Scripts.UI.WarPanel.FormationSlot(panel, count, i, false, rows);
+            var other = Assets.Scripts.UI.WarPanel.FormationSlot(panel, count, i, true, rows);
+            Assert.That(slot.center.y, Is.EqualTo(-other.center.y).Within(0.001f));
+            Assert.That(slot.size, Is.EqualTo(other.size));
+            Assert.That(slot.yMin, Is.GreaterThan(0f));
+            Assert.That(slot.yMax, Is.LessThan(panel.y * 0.45f));
+            Assert.That(Mathf.Abs(slot.center.x) + slot.width / 2f, Is.LessThan(panel.x * 0.45f));
+            Assert.That(used.Any(previous => previous.Overlaps(slot)), Is.False);
+            used.Add(slot);
+            if (i % 8 == 7 || i == count - 1)
+                Assert.That(used[i - i % 8].center.x + slot.center.x, Is.EqualTo(0f).Within(.001f));
+        }
+    }
+
     [Test]
     public void MapSprite_FlyerAboveSentriesWithoutChangingBattleOrder()
     {
