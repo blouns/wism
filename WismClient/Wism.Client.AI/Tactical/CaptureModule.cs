@@ -130,6 +130,88 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                          !string.Equals(logger.GetType().Name, "SilentWismLogger", StringComparison.Ordinal);
     }
 
+    // A single stack can fall short of the normal odds even when enough
+    // troops to fight several battles are already outside the same town.
+    // Send one wave only. The next decision must inspect the surviving armies.
+    internal IBid PlanSupportedAssault(World world, List<ICommandAction> commands)
+    {
+        var player = Game.Current.GetCurrentPlayer();
+        if (player == null || player.IsHuman || player.IsDead || player.CityCount < 9 ||
+            Game.Current.Players.Count(p => !p.IsDead) != 2 ||
+            player.CityCount * 10 < world.GetCities().Count * 9)
+            return null;
+
+        var forces = player.GetArmies()
+            .Where(a => IsUsableArmy(a) && a.MovesRemaining >= 2 && !a.IsDefending &&
+                        !(a is Hero) && !a.CanFloat && !a.Tile.HasCity() && !a.Tile.IsTower())
+            .GroupBy(a => a.Tile)
+            .Select(g => g.ToList())
+            .Where(group => group.Count >= Army.MaxArmies / 2)
+            .ToList();
+        if (forces.Count < 2) return null;
+
+        var targets = world.GetCities().Where(c => c.Player != null && c.Player != player &&
+            !c.Player.IsDead && c.Clan.ShortName != "Neutral").ToList();
+        var invested = new List<City>();
+        foreach (var city in targets)
+        {
+            var defenders = city.MusterArmies();
+            if (defenders.Count == 0) continue;
+
+            List<Army> first = null;
+            Tile entry = null;
+            double best = -1;
+            int waves = 0, ready = 0;
+            foreach (var group in forces)
+            {
+                if (!city.GetTiles().Any(t => t.IsNeighbor(group[0].Tile))) continue;
+                var tile = FindAttackableCityTile(group, city);
+                if (tile == null || tile.GetAttackParticipants(group).Count != group.Count) continue;
+
+                waves++;
+                ready += group.Count;
+                var odds = combatEstimator.EstimateAttack(group, tile).WinProbability;
+                if (odds <= best) continue;
+                best = odds;
+                first = group;
+                entry = tile;
+            }
+
+            if (waves > 0) invested.Add(city);
+            if (waves < 2 || ready * 2 < defenders.Count * 3) continue;
+            LogInformation($"[Capture] Supported assault on ({city.Tile.X},{city.Tile.Y}) with {ready} ready in {waves} groups against {defenders.Count}.");
+            AiUtilities.GenerateAttackCommands(armyController, first, commands, entry);
+            return SiegeOrder(first, city);
+        }
+        // Stacks below the individual odds floor will never bid to approach.
+        // Advance one fresh field group to a legal staging tile. Never count
+        // this as support until the troops arrive with enough movement.
+        // Reinforce a town already under siege before opening another front.
+        var objectives = invested.Count == 0 ? targets : invested;
+        var approaches = from wave in forces
+                         where wave.All(a => a.MovesRemaining == a.Moves) &&
+                               !targets.Any(c => c.GetTiles().Any(t => t.IsNeighbor(wave[0].Tile)))
+                         from city in objectives
+                         orderby ManhattanDistance(wave[0].Tile, city.Tile), wave.Count descending
+                         select (wave, city);
+        foreach (var (wave, city) in approaches.Take(4))
+        {
+            var position = AiUtilities.FindAttackPosition(city.Tile, wave, CapturePathing, logger);
+            if (position == null || !city.GetTiles().Any(t => t.IsNeighbor(position))) continue;
+            IList<Tile> path = null;
+            if (!AiUtilities.TryApproach(Game.Current.PathingStrategy, wave, position, ref path) ||
+                path == null || path.Count < 2 || path[path.Count - 1] != position) continue;
+            var before = commands.Count;
+            AiUtilities.GenerateMoveCommands(armyController, wave, commands, position, path, logger);
+            if (commands.Count > before) return SiegeOrder(wave, city);
+        }
+        return null;
+    }
+
+    private IBid SiegeOrder(List<Army> armies, City city) =>
+        new StrategicBid(armies, this, 0, "Siege", city.ShortName, targetX: city.X, targetY: city.Y,
+            reason: "Reinforce or assault a defended city with assembled field troops.");
+
     public IEnumerable<IBid> GenerateBids(World world)
     {
         var bids = new List<IBid>();

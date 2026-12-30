@@ -207,6 +207,23 @@ namespace Wism.Client.AI.Framework
                 Measure("tactical-bid-generation", () => bids = GetBids(world).ToList());
             }
             LogBids("Candidate", bids);
+            if (!bids.Any(b => b.Module is CaptureModule))
+            {
+                var capture = tacticalModules.OfType<CaptureModule>().FirstOrDefault();
+                if (capture != null)
+                {
+                    var orders = new List<ICommandAction>();
+                    var siege = capture.PlanSupportedAssault(world, orders);
+                    if (siege != null && SuppressRepeatedCommandBatch(siege, orders).Count != 0)
+                    {
+                        commands.AddRange(orders);
+                        traces.Add(CreateTrace(siege, orders, orders.Count, world));
+                        this.lastDecisionTraces = traces;
+                        LogDecisionComplete(commands);
+                        yield break;
+                    }
+                }
+            }
             if (bids.Count == 0)
             {
                 LogDecisionComplete(commands);
@@ -275,6 +292,10 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                if (bid.Module is RallyModule && rallyPaths.Count > 0 &&
+                    generated.OfType<MoveOnceCommand>().Any(RetracesRally))
+                    continue;
+
                 // Bids describe the board before this batch executes. An immediate
                 // merge must not be undone by a receiver's already-stale departure.
                 var rallyReceivers = GetImmediateRallyReceivers(bid, generated, world);
@@ -339,6 +360,8 @@ namespace Wism.Client.AI.Framework
                         if (bid.Module is RallyModule)
                         {
                             if (rallyReceivers.Count >= 2) rallies.Add(move);
+                            if (move.Path?.Count > 2)
+                                rallyPaths[DescribeArmyIds(move.Armies)] = move.Path.ToArray();
                             if (move.Path?.Count == 2 && move.Path[1] == world.Map[move.X, move.Y])
                             {
                                 rallyArrivals ??= new Dictionary<(int X, int Y), int>();
@@ -928,6 +951,37 @@ namespace Wism.Client.AI.Framework
             return new List<ICommandAction>();
         }
 
+        // A long rally can stop one step short of expensive terrain. With the
+        // last point a fresh search may see only a distant group behind us.
+        // Keep the traveled path for this turn only, never a cross-turn order.
+        private readonly Dictionary<string, Tile[]> rallyPaths = new Dictionary<string, Tile[]>();
+
+        private bool RetracesRally(MoveOnceCommand next)
+        {
+            if (next.Path == null || next.Path.Count <= 2 ||
+                !rallyPaths.TryGetValue(DescribeArmyIds(next.Armies), out var previous))
+                return false;
+
+            var current = next.Armies[0].Tile;
+            var index = Array.IndexOf(previous, current);
+            if (index <= 0 || index + 1 >= previous.Length ||
+                next.Path[0] != current || next.Path[1] != previous[index - 1])
+                return false;
+
+            var receiver = previous[previous.Length - 1];
+            var player = next.Armies[0].Player;
+            if (!receiver.GetAllArmies().Any(a => !a.IsDead && a.Player == player))
+                return false;
+            for (var i = index + 1; i < previous.Length; i++)
+            {
+                if (!previous[i].HasRoom(next.Armies.Count) || !previous[i].CanTraverseHere(next.Armies))
+                    return false;
+            }
+            // A new rendezvous that can actually finish this turn is useful.
+            return !Game.Current.MovementCoordinator.HasSufficientMovesPath(
+                next.Armies, next.Path.ToList(), next.Path[next.Path.Count - 1]);
+        }
+
         private void EnsureTurnContext()
         {
             var turnContext = CreateTurnContextKey();
@@ -940,6 +994,7 @@ namespace Wism.Client.AI.Framework
             commandSignatureCounts.Clear();
             blockedBidCounts.Clear();
             captureDepartures.Clear();
+            rallyPaths.Clear();
             waitedForAssembly.Clear();
             commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;

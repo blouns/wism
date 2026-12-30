@@ -93,6 +93,134 @@ public class RallyBatchArrivalTests
             "The next real planning call must see the completed merge, with no fixture movement reset.");
     }
 
+    [TestCase(false, false, false)]
+    [TestCase(true, false, true)]
+    [TestCase(false, true, true)]
+    [TestCase(false, false, true, true)]
+    public void RallyReconsidersAReceiverWithoutRetracingAnExhaustedApproach(
+        bool receiverLeft, bool immediateMerge, bool allowReturn, bool fill = false)
+    {
+        var map = World.Current.Map;
+        for (var x = 0; x < 24; x++)
+        for (var y = 0; y < 12; y++)
+            if (y != 5) map[x, y].Terrain = MapBuilder.TerrainKinds["Hill"];
+        map[9, 5].Terrain = MapBuilder.TerrainKinds["Tower"];
+        var traveler = Add(14, 5);
+        traveler.MovesRemaining = 5;
+        var hosts = Enumerable.Range(0, 3).Select(_ => Add(6, 5)).ToList();
+        var alternative = new[] { Add(21, 5), Add(21, 5) };
+        foreach (var host in hosts.Concat(alternative)) host.MovesRemaining = 0;
+        var rally = new RallyModule(armies, Game.Current.PathingStrategy, GarrisonPolicy.None,
+            TestUtilities.CreateLogFactory().CreateLogger());
+        var controller = new AiController(new OrderedBids(), new List<ITacticalModule> { rally },
+            new List<ITurnModule>(), null, new NoOpSpatialAdvisor());
+        var initial = controller.ExecuteTurnAndReturnCommands(World.Current);
+        Assert.That(initial.OfType<MoveOnceCommand>().Single().X, Is.EqualTo(6));
+        ExecuteTravel(initial);
+        Assert.That((traveler.X, traveler.Y, traveler.MovesRemaining), Is.EqualTo((10, 5, 1)));
+        if (fill)
+            for (var i = hosts.Count; i < Army.MaxArmies; i++) Add(6, 5).MovesRemaining = 0;
+        if (receiverLeft) foreach (var host in hosts) host.Kill();
+        if (immediateMerge) for (var i = 0; i < 2; i++) Add(11, 5).MovesRemaining = 0;
+        var next = controller.ExecuteTurnAndReturnCommands(World.Current).OfType<MoveOnceCommand>().ToArray();
+        Assert.That(next.Length, Is.EqualTo(allowReturn ? 1 : 0));
+        if (allowReturn)
+        {
+            Assert.That(next.Single().X, Is.EqualTo(immediateMerge ? 11 : 21));
+            return;
+        }
+        player.Turn++;
+        traveler.MovesRemaining = traveler.Moves;
+        ExecuteTravel(controller.ExecuteTurnAndReturnCommands(World.Current));
+        Assert.That(traveler.Tile, Is.SameAs(hosts[0].Tile));
+    }
+
+    private static void ExecuteTravel(IEnumerable<ICommandAction> commands)
+    {
+        foreach (var command in commands)
+        {
+            var result = command.Execute();
+            for (var i = 0; result == ActionState.InProgress && i < 32; i++)
+                result = command.Execute();
+            Assert.That(result == ActionState.Succeeded ||
+                (command is MoveOnceCommand && result == ActionState.Failed), Is.True);
+        }
+    }
+
+    [TestCase(18, 4, false, false, true)]
+    [TestCase(18, 4, true, false, false)]
+    [TestCase(18, 4, false, true, false)]
+    [TestCase(18, 1, false, false, false)]
+    [TestCase(6, 4, false, false, false)]
+    [TestCase(18, 4, false, false, true, 19)]
+    [TestCase(18, 4, false, false, false, 19, true)]
+    public void DefendedTownNeedsAReadySecondForceBeforeCommitting(
+        int owned, int support, bool exhausted, bool defending, bool attack, int approach = 0, bool blocked = false)
+    {
+        var map = World.Current.Map;
+        player.IsHuman = false;
+        player.AiDifficulty = AiDifficultyTier.Knight;
+        var rival = Game.Current.Players[1];
+        City Place(Player owner, int x, int y)
+        {
+            string name = "Town" + x + "_" + y;
+            var town = City.Create(new CityInfo { ShortName = name, DisplayName = name,
+                Income = 20, Defense = 0, ProductionInfos = Array.Empty<ProductionInfo>() });
+            World.Current.AddCity(town, map[x, y]);
+            owner.ClaimCity(town);
+            town.Defense = 0;
+            return town;
+        }
+        for (var i = 0; i < owned; i++) Place(player, (i % 6) * 2, 1 + (i / 6) * 2);
+        var objective = Place(rival, 15, 5);
+        var remote = Place(rival, 21, 9);
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        for (int i = 0; i < 4; i++)
+        {
+            rival.ConscriptArmy(infantry, objective.Tile).Strength = 3;
+            rival.ConscriptArmy(infantry, remote.Tile).Strength = 3;
+            Add(14, 5).Strength = 3;
+        }
+        for (int i = 0; i < support; i++)
+        {
+            var unit = approach == 0 ? Add(15, 6) : Add(approach, 5);
+            unit.Strength = 3;
+            if (exhausted) unit.MovesRemaining = 1;
+            if (defending) unit.Defend();
+        }
+        if (blocked)
+            for (int y = 0; y < 12; y++) map[18, y].Terrain = MapBuilder.TerrainKinds["Water"];
+        var force = map[14, 5].GetAllArmies().ToList();
+        Assert.That(new CombatEstimator().EstimateAttack(force, objective.Tile).WinProbability,
+            Is.EqualTo(.5).Within(.001));
+        var capture = new CaptureModule(armies, TestUtilities.CreateLogFactory().CreateLogger());
+        var controller = new AiController(new OrderedBids(), new List<ITacticalModule> { capture },
+            new List<ITurnModule>(), null, new NoOpSpatialAdvisor());
+        var orders = controller.ExecuteTurnAndReturnCommands(World.Current);
+        if (approach != 0)
+        {
+            Assert.That(orders.OfType<AttackOnceCommand>(), Is.Empty);
+            if (blocked)
+            {
+                Assert.That(orders.OfType<MoveOnceCommand>(), Is.Empty);
+                return;
+            }
+            var advance = orders.OfType<MoveOnceCommand>().Single();
+            Assert.That(advance.Armies.All(a => a.X == approach), Is.True);
+            ExecuteTravel(orders);
+            Assert.That(objective.GetTiles().Any(t => t.IsNeighbor(advance.Armies[0].Tile)), Is.True);
+            orders = controller.ExecuteTurnAndReturnCommands(World.Current);
+        }
+        var attacks = orders.OfType<AttackOnceCommand>().ToList();
+        Assert.That(attacks.Count, Is.EqualTo(attack ? 1 : 0));
+        if (!attack) return;
+        var wave = attacks.Single();
+        Assert.That(wave.Armies.Count, Is.EqualTo(4));
+        Assert.That(map[wave.X, wave.Y].City, Is.SameAs(objective));
+        Assert.That(map[wave.X, wave.Y].CanAttackHere(wave.Armies), Is.True);
+        Assert.That(orders.OfType<CompleteBattleCommand>().Count(), Is.EqualTo(1));
+    }
+
     private Army Add(int x, int y) => player.ConscriptArmy(ArmyInfo.GetArmyInfo("LightInfantry"), World.Current.Map[x, y]);
 
     private AiController Controller(int receiverX, double receiverPriority, Army unrelated = null)
