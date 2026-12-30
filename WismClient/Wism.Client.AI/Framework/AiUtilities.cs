@@ -68,7 +68,8 @@ namespace Wism.Client.AI.Framework
 
             var origin = armies[0].Tile;
             int count = armies.Count;
-            if (route != null)
+            // An empty cached path is a failed search, not a clear corridor.
+            if (route != null && route.Count > 0)
             {
                 int step = 1;
                 while (step < route.Count && route[step].HasRoom(count)) step++;
