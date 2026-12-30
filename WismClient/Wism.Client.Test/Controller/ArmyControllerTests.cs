@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using Wism.Client.Common;
 using Wism.Client.Controllers;
 using Wism.Client.Core;
 using Wism.Client.MapObjects;
@@ -19,6 +20,57 @@ public class ArmyControllerTests
     {
         Game.CreateDefaultGame();
         Game.Current.Random = new Random(1990);
+    }
+
+    private sealed class StepLog : IWismLoggerFactory, IWismLogger
+    {
+        public readonly List<string> Steps = new();
+        public IWismLogger CreateLogger() => this;
+        public void LogInformation(string message)
+        {
+            if (message.StartsWith("Moved ", StringComparison.Ordinal)) Steps.Add(message);
+        }
+        public void LogWarning(string message) { }
+        public void LogError(string message) { }
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [NonParallelizable]
+    public void MoveOneStep_LogsOnlyCommittedSteps(bool blocked, bool quiet)
+    {
+        using var scope = new Unit.LogTraceScope();
+        if (quiet) Log.MinimumLevel = Log.TraceLevel.Warning;
+        var sink = new StepLog();
+        var controller = new ArmyController(sink);
+        var map = World.Current.Map;
+        var start = map[1, 1];
+        var via = map[2, 1];
+        var goal = map[3, 1];
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        var unit = Game.Current.Players[0].ConscriptArmy(infantry, start);
+        if (blocked) Game.Current.Players[1].ConscriptArmy(infantry, via);
+        var stack = new List<Army> { unit };
+        TestUtilities.Select(TestUtilities.CreateControllerProvider(), stack);
+        IList<Tile> route = new List<Tile> { start, via, goal };
+        var before = unit.MovesRemaining;
+        var result = controller.MoveOneStep(stack, goal, ref route, out _);
+        if (blocked)
+        {
+            Assert.That(result, Is.EqualTo(ActionState.Failed));
+            Assert.That(unit.Tile, Is.SameAs(start));
+            Assert.That(unit.MovesRemaining, Is.EqualTo(before));
+            Assert.That(sink.Steps, Is.Empty);
+            return;
+        }
+        Assert.That(unit.Tile, Is.SameAs(via));
+        Assert.That(sink.Steps.Count, Is.EqualTo(quiet ? 0 : 1));
+        if (!quiet) Assert.That(sink.Steps[0], Does.EndWith($"to {unit.Tile} leadFrom={start} goal={goal}"));
+        controller.MoveOneStep(stack, goal, ref route, out _);
+        Assert.That(unit.Tile, Is.SameAs(goal));
+        Assert.That(sink.Steps.Count, Is.EqualTo(quiet ? 0 : 2));
+        if (!quiet) Assert.That(sink.Steps[1], Does.EndWith($"to {unit.Tile} leadFrom={via} goal={goal}"));
     }
 
     [Test]
