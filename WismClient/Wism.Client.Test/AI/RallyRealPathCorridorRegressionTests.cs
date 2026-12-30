@@ -187,7 +187,12 @@ public class RallyRealPathCorridorRegressionTests
     {
         Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map,
             new List<Army> { mover }, World.Current.Map[destinationX, 3],
-            out var route, out _, ignoreClan: false);
+            out var blocked, out _, ignoreClan: false);
+        Assert.That(blocked, Is.Empty, "A move order cannot pass either full stack.");
+        // Keep the geometry control separate: only the occupied squares cut the route.
+        Game.Current.PathingStrategy.FindShortestRoute(World.Current.Map,
+            new List<Army> { mover }, World.Current.Map[destinationX, 3],
+            out var route, out _, ignoreClan: true);
         Assert.That(route, Is.Not.Null);
         Assert.That(route.Select(tile => tile.X), Is.EqualTo(expectedX));
         Assert.That(route.All(tile => tile.Y == 3), Is.True);

@@ -342,6 +342,33 @@ public class BetaCityAndCommandIntegrityTests
         });
     }
 
+    [TestCase(6, true)]
+    [TestCase(7, false)]
+    [TestCase(8, false)]
+    public void FriendlyTransit_RoutesWholeGroupWithinTileCapacity(int residents, bool direct)
+    {
+        var origin = At(1, 2);
+        var middle = At(2, 2);
+        var target = At(3, 2);
+        var movers = new List<Army> { Owner.ConscriptArmy(Infantry, origin), Owner.ConscriptArmy(Infantry, origin) };
+        for (var i = 0; i < residents; i++)
+            Assert.That(Owner.ConscriptArmy(Infantry, middle).Tile, Is.SameAs(middle));
+        middle.Terrain = MapBuilder.TerrainKinds["Road"];
+        Game.Current.SelectArmies(movers);
+        var strategy = new Wism.Client.Pathing.DijkstraPathingStrategy();
+        strategy.FindShortestRoute(World.Current.Map, movers, target, out var path, out _);
+        Assert.That(path.Last(), Is.SameAs(target));
+        Assert.That(path.Contains(middle), Is.EqualTo(direct));
+        var tree = strategy.CreateSourceTree(World.Current.Map, movers, false);
+        Assert.That(tree.TryFindRoute(target, out var cached, out _), Is.True);
+        Assert.That(cached, Is.EqualTo(path));
+        var controller = TestUtilities.CreateControllerProvider().ArmyController;
+        foreach (var step in path.Skip(1))
+            Assert.That(controller.TryMove(movers, step), Is.EqualTo(MoveResult.Moved));
+        Assert.That(middle.GetAllArmies().Count, Is.EqualTo(residents));
+        Assert.That(target.GetAllArmies(), Is.EquivalentTo(movers));
+    }
+
     [Test]
     public void StoppingBesideEnemySentryDoesNotClaimTower()
     {

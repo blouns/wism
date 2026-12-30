@@ -561,6 +561,15 @@ namespace Wism.Client.Pathing
             private bool[] openTerrainResults;
             private int openTerrainCount;
 
+            // A moving group can always leave its origin. Elsewhere TryMove
+            // counts both stationed and visiting units before it admits the group.
+            private bool WouldOverflow(Tile tile)
+            {
+                return !ReferenceEquals(tile, this.armies[0].Tile) &&
+                    (tile.Armies != null || tile.VisitingArmies != null) &&
+                    !tile.HasRoom(this.armies.Count);
+            }
+
             private bool CanTraverseTile(Tile tile)
             {
                 if (!this.cacheOpenTileTraversal || tile.City != null || tile.Armies != null || tile.Terrain == null)
@@ -743,7 +752,8 @@ namespace Wism.Client.Pathing
                     // Before this search's own traversal check, which may prune residents.
                     var clanOutcome = this.trackClan ? this.ClanOutcome(tile) : ClanSame;
                     if (!this.ignoreClan &&
-                        ((tile.HasArmies() && HasOtherClan(tile.Armies, this.armies[0].Clan)) ||
+                        (this.WouldOverflow(tile) ||
+                         (tile.HasArmies() && HasOtherClan(tile.Armies, this.armies[0].Clan)) ||
                          (tile.HasVisitingArmies() && HasOtherClan(tile.VisitingArmies, this.armies[0].Clan))))
                         return null;
                     // Leaving an occupied tile is not entering it: passengers may land
@@ -794,7 +804,8 @@ namespace Wism.Client.Pathing
                 try
                 {
                     var clan = this.armies[0].Clan;
-                    if ((tile.Armies != null && HasOtherClan(tile.Armies, clan)) ||
+                    if (this.WouldOverflow(tile) ||
+                        (tile.Armies != null && HasOtherClan(tile.Armies, clan)) ||
                         (tile.VisitingArmies != null && HasOtherClan(tile.VisitingArmies, clan)))
                         return ClanNoNode;
                     return tile.CanTraverseHere(this.armies, false) || ReferenceEquals(tile, this.armies[0].Tile)

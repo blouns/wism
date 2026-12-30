@@ -292,6 +292,13 @@ namespace Wism.Client.AI.Framework
                     continue;
                 }
 
+                // A blocked search can still yield to a completed rendezvous, but
+                // don't spend the remaining movement undoing this turn's approach.
+                if (!isWinningBid && bid.Module is RallyModule &&
+                    HasReservedArmy(bid, armyIdsWaitingForSearch) &&
+                    generated.OfType<MoveOnceCommand>().Any(ReversesSearchWithoutJoining))
+                    continue;
+
                 if (bid.Module is RallyModule && rallyPaths.Count > 0 &&
                     generated.OfType<MoveOnceCommand>().Any(RetracesRally))
                     continue;
@@ -380,6 +387,10 @@ namespace Wism.Client.AI.Framework
                             generated[1] == move && generated[2] is DeselectArmyCommand)
                             travelers.Add((bid, generated, traces.Count - 1));
                     }
+                    if (bid.Module is SearchModule)
+                        foreach (var search in generated.OfType<MoveOnceCommand>())
+                            if (search.Path?.Count > 1)
+                                searchPaths[DescribeArmyIds(search.Armies)] = search.Path.ToArray();
                     RememberCaptureDeparture(bid, generated);
                     commands.AddRange(generated);
                     ReserveArmies(bid, reservedArmyIds);
@@ -956,6 +967,22 @@ namespace Wism.Client.AI.Framework
         // Keep the traveled path for this turn only, never a cross-turn order.
         private readonly Dictionary<string, Tile[]> rallyPaths = new Dictionary<string, Tile[]>();
 
+        private readonly Dictionary<string, Tile[]> searchPaths = new Dictionary<string, Tile[]>();
+
+        private bool ReversesSearchWithoutJoining(MoveOnceCommand next)
+        {
+            if (next.Path == null || next.Path.Count <= 2 ||
+                !searchPaths.TryGetValue(DescribeArmyIds(next.Armies), out var previous))
+                return false;
+
+            var current = next.Armies[0].Tile;
+            var index = Array.IndexOf(previous, current);
+            return index > 0 && index + 1 < previous.Length &&
+                next.Path[0] == current && next.Path[1] == previous[index - 1] &&
+                !Game.Current.MovementCoordinator.HasSufficientMovesPath(
+                    next.Armies, next.Path.ToList(), next.Path[next.Path.Count - 1]);
+        }
+
         private bool RetracesRally(MoveOnceCommand next)
         {
             if (next.Path == null || next.Path.Count <= 2 ||
@@ -995,6 +1022,7 @@ namespace Wism.Client.AI.Framework
             blockedBidCounts.Clear();
             captureDepartures.Clear();
             rallyPaths.Clear();
+            searchPaths.Clear();
             waitedForAssembly.Clear();
             commandSignatureGame = Game.Current;
             commandSignatureTurnContext = turnContext;
