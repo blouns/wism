@@ -35,6 +35,29 @@ public class CarrierMovementJourneyTests
         }
     }
 
+    [TestCase("0xA007", 2)]
+    [TestCase("0x9D07", 2)]
+    [TestCase("0xA407", 1)]
+    [TestCase(null, 1)]
+    [TestCase("0xFF07", 1)]
+    public void ImportedNavyUsesDestinationClassEvenWithoutAdjacentLand(string word, int cost)
+    {
+        var origin = World.Current.Map[2, 2];
+        var target = World.Current.Map[2, 3];
+        var navy = player.ConscriptArmy(ArmyInfo.GetArmyInfo("Navy"), origin);
+        var stack = new List<Army> { navy };
+        target.ImportedShore = Wism.Client.Factories.GameFactory.ClassicShore(word);
+        Assert.That(navy.GetEffectiveMovementCost(target), Is.EqualTo(1));
+        Game.Current.ModKitSelection = new Wism.Client.Data.Entities.ModKitSelectionEntity { ModRootId = "warlords-classic" };
+        navy.MovesRemaining = cost - 1;
+        var route = new List<Tile> { origin, target };
+        Assert.That(Game.Current.MovementCoordinator.HasSufficientMovesPath(stack, route, target), Is.False);
+        navy.MovesRemaining = cost;
+        Assert.That(Game.Current.MovementCoordinator.HasSufficientMovesPath(stack, route, target), Is.True);
+        Assert.That(Move(stack, target).Result, Is.EqualTo(ActionState.Succeeded));
+        Assert.That(navy.MovesRemaining, Is.Zero);
+    }
+
     private static IEnumerable<TestCaseData> ImportedFlights()
     {
         foreach (var (terrain, cost) in new[] {

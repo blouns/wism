@@ -38,9 +38,35 @@ namespace Wism.Client.Factories
 
             CreatePlayers(settings, Game.Current);
 
-            _ = WorldFactory.Create(settings.World);
+            BindClassicWater(WorldFactory.Create(settings.World));
 
             return Game.Current;
+        }
+
+        private static void BindClassicWater(World world)
+        {
+            if (!Game.Current.IsImportedClassic || world.Name != "Illuria" ||
+                !Modules.WorldMapJson.Exists(Modules.ModFactory.ModPath, "Illuria")) return;
+
+            // The scene and older saves only retain Water. Read the verified pack
+            // once per world, never from a save-supplied path or during pathfinding.
+            var source = Modules.WorldMapJson.Read(Modules.ModFactory.ModPath, "Illuria");
+            if (source.MapXUpperBound != world.Map.GetLength(0) ||
+                source.MapYUpperBound != world.Map.GetLength(1)) return;
+            foreach (var cell in source.Tiles)
+                if (cell.TerrainShortName == "Water")
+                    world.Map[cell.X, cell.Y].ImportedShore = ClassicShore(cell.SourceRawWord);
+        }
+
+        internal static bool? ClassicShore(string word)
+        {
+            if (word == null || word.Length != 6 || !word.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+                !ushort.TryParse(word.Substring(2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out var raw)) return null;
+
+            int tile = (raw >> 8) & 127;
+            if (tile < 29 || tile > 41) return null;
+            return tile != 36;
         }
 
         public static Game Load(GameEntity snapshot)
@@ -144,6 +170,7 @@ namespace Wism.Client.Factories
             var world = WorldFactory.Load(snapshot.World,
                 out var armiesToTile,
                 out var visitingToTile);
+            BindClassicWater(world);
 
             LoadPlayers(snapshot, Game.Current,
                 out var cityToPlayer,

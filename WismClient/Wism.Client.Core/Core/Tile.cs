@@ -30,6 +30,9 @@ namespace Wism.Client.Core
         /// </summary>
         public Terrain Terrain { get; set; }
 
+        // Rebuilt from the active map on creation and restore. No save-format change.
+        internal bool? ImportedShore { get; set; }
+
         /// <summary>
         ///     May have zero or one city
         /// </summary>

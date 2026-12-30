@@ -104,6 +104,8 @@ namespace Wism.Client.MapObjects
 
         private static bool IsCoastalWater(Tile tile)
         {
+            if (Game.CurrentOrNull?.IsImportedClassic == true && tile.ImportedShore.HasValue)
+                return tile.ImportedShore.Value;
             var map = World.CurrentOrNull?.Map;
             if (map == null) return false;
             // Detached maps used by tools are not the live world's coastline.
