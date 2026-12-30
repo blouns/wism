@@ -76,7 +76,12 @@ public class DetourBudgetTests
             : new CaptureModule(cp.ArmyController, cp.CityController, GarrisonPolicy.None, logger);
         var bids = module.GenerateBids(World.Current).ToList();
         TestContext.WriteLine("Bids: " + string.Join(",", bids.Select(b => b.Armies.Count)));
-        Assert.That(bids.Any(b => b.Armies.Count == 8), Is.True);
+        // Capture checks stack capacity during bidding. Pursuit still evaluates
+        // the sealed route when generating commands. Exercise both stages below.
+        if (condition == "sealed" && !pursuit)
+            Assert.That(bids, Is.Empty);
+        else
+            Assert.That(bids.Any(b => b.Armies.Count == 8), Is.True);
         if (condition == "short")
         {
             var budgets = stack.Select(a => a.MovesRemaining).ToArray();
