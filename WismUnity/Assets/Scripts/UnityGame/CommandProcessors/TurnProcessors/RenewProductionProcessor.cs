@@ -101,6 +101,8 @@ namespace Assets.Scripts.CommandProcessors
                 // Renew all armies in ArmiesToRenew
                 result = command.Execute();
                 this.unityGame.InputManager.SetInputMode(InputMode.Game);
+                if (this.okCancelBox != null || this.yesNoCancelBox != null)
+                    UnityEngine.Debug.Log($"[Report] turn={player.Turn} mode=Game renewal={result}");
                 Reset();
             }
 
@@ -109,7 +111,7 @@ namespace Assets.Scripts.CommandProcessors
 
         private void HandleProduction(ReviewProductionCommand reviewCommand, RenewProductionCommand renewCommand)
         {
-            var renewResult = AskToRenewProduction(reviewCommand.ArmiesProducedResult[0]);
+            var renewResult = AskToRenewProduction(reviewCommand.ArmiesProducedResult[0], reviewCommand.Player.Turn);
             switch (renewResult)
             {
                 case YesNoCancel.Yes:
@@ -130,11 +132,13 @@ namespace Assets.Scripts.CommandProcessors
                     // Wait for user
                     break;
             }
+            if (renewResult != YesNoCancel.None)
+                this.yesNoCancelBox.ConsumeReport(renewResult.ToString(), reviewCommand.ArmiesProducedResult.Count);
         }
 
         private void HandleDeliveries(ReviewProductionCommand reviewCommand)
         {
-            var deliveryResult = ShowDelivery(reviewCommand.ArmiesDeliveredResult[0]);
+            var deliveryResult = ShowDelivery(reviewCommand.ArmiesDeliveredResult[0], reviewCommand.Player.Turn);
             switch (deliveryResult)
             {
                 case OkCancel.Ok:
@@ -147,11 +151,12 @@ namespace Assets.Scripts.CommandProcessors
                     break;
                 default:
                     // Wait for user
-                    break;
+                    return;
             }
+            this.okCancelBox.ConsumeReport(deliveryResult.ToString(), reviewCommand.ArmiesDeliveredResult.Count);
         }
 
-        private YesNoCancel AskToRenewProduction(ArmyInTraining ait)
+        private YesNoCancel AskToRenewProduction(ArmyInTraining ait, int turn)
         {
             YesNoCancel state = YesNoCancel.None;
 
@@ -166,7 +171,7 @@ namespace Assets.Scripts.CommandProcessors
             if (!this.yesNoCancelBox.Cancelled &&
                 !this.yesNoCancelBox.Answer.HasValue)
             {
-                this.yesNoCancelBox.AskFullWidth($"{ait.DisplayName} - Produced!");
+                this.yesNoCancelBox.AskReport($"{ait.DisplayName} - Produced!", turn);
             }
             // If User skipped the reports
             else if (this.yesNoCancelBox.Cancelled)
@@ -197,7 +202,7 @@ namespace Assets.Scripts.CommandProcessors
             return state;
         }
 
-        private OkCancel ShowDelivery(ArmyInTraining ait)
+        private OkCancel ShowDelivery(ArmyInTraining ait, int turn)
         {
             OkCancel state = OkCancel.None;
 
@@ -211,7 +216,7 @@ namespace Assets.Scripts.CommandProcessors
             if (!this.okCancelBox.Cancelled &&
                 !this.okCancelBox.Answer.HasValue)
             {
-                this.okCancelBox.AskFullWidth($"{ait.DisplayName} reaches {ait.DestinationCity.DisplayName}");
+                this.okCancelBox.AskReport($"{ait.DisplayName} reaches {ait.DestinationCity.DisplayName}", turn);
             }
             else if (this.okCancelBox.Cancelled)
             {

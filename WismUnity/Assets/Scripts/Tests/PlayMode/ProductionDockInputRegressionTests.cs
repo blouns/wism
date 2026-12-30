@@ -206,6 +206,33 @@ public sealed partial class ArmyUiInputTests
         finally { EndDeliveries(later); }
     }
 
+    [UnityTest]
+    public IEnumerator DeliveryDock_FreshEndReportImmediatelyAfterOpeningRelease()
+    {
+        var session = BeginDeliveries(3);
+        try
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            yield return null;
+            yield return PumpDeliveries(session, 1);
+            var point = ButtonCenter(EndReportButton(session.Panel.transform));
+            Assert.That(session.Panel.AwaitingPointerRelease, Is.True);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null;
+            Assert.That(session.Review.ArmiesDeliveredResult.Count, Is.EqualTo(3));
+            // No idle frame between the old release and the next press.
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null;
+            yield return PumpDeliveries(session, 1);
+            Assert.That(session.Review.ArmiesDeliveredResult.Count, Is.Zero);
+            Assert.That(session.Panel.IsActive(), Is.False);
+            Assert.That(session.Command.ArmiesToRenew, Is.Empty);
+        }
+        finally { EndDeliveries(session); }
+    }
+
     // Keyboard focus on End Report: Enter submits End Report (whole batch), never default OK.
     [UnityTest]
     public IEnumerator DeliveryDock_EnterOnSelectedEndReportDismissesBatch()
