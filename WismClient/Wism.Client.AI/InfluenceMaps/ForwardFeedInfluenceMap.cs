@@ -314,8 +314,7 @@ namespace Wism.Client.AI.InfluenceMaps
                             continue;
                         }
 
-                        // Flying pays 1 per tile regardless of terrain (Warlords rule).
-                        var step = ownerFly[cx, cy] ? 1.0 : terrain.MovementCost;
+                        var step = ownerFly[cx, cy] ? Army.FlightCost(n) : terrain.MovementCost;
                         var nd = cd + step;
                         if (nd > maxCostDistance)
                         {

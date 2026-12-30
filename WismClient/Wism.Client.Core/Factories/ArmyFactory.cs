@@ -59,6 +59,7 @@ namespace Wism.Client.Factories
             army.Moves = armyEntity.Moves;
             army.Upkeep = armyEntity.Upkeep;
             army.IsDefending = armyEntity.IsDefending;
+            army.NewAtGarrison = armyEntity.NewAtGarrison ?? false;
             army.Strength = armyEntity.Strength;
             if (armyEntity.BlessedAtShortNames != null)
             {

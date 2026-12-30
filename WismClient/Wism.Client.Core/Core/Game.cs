@@ -340,8 +340,10 @@ namespace Wism.Client.Core
                     var stack = tileWithArmies.GetAllArmies().Where(army =>
                         !army.IsDead && army.Tile == tileWithArmies &&
                         army.Player == this.GetCurrentPlayer()).ToList();
-                    // Next cycles whole stacks; only explicit manual selection may split them.
-                    if (stack.Count == 0 || stack.Any(army => army.IsDefending || army.MovesRemaining <= 0)) continue;
+                    // Keep established stacks together. Cycle only new arrivals beside a sentry.
+                    if (stack.Any(army => army.IsDefending))
+                        stack.RemoveAll(army => !army.NewAtGarrison || army.IsDefending || army.MovesRemaining <= 0);
+                    if (stack.Count == 0 || stack.Any(army => army.MovesRemaining <= 0)) continue;
                     this.SelectArmies(stack);
                     return true;
                 }

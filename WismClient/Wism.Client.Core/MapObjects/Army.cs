@@ -39,8 +39,12 @@ namespace Wism.Client.MapObjects
         public int ModifiedStrength { get; set; }
         public bool IsDefending { get; internal set; }
 
+        // A new arrival may be cycled independently of its stationary garrison.
+        internal bool NewAtGarrison { get; set; }
+
         public void Defend()
         {
+            this.NewAtGarrison = false;
             this.IsDefending = true;
         }
 
@@ -79,12 +83,19 @@ namespace Wism.Client.MapObjects
         }
 
         /// <summary>
-        ///     Returns the effective movement cost for this army to enter a tile.
-        ///     Preserves WISM's existing one-point flying movement policy.
+        ///     Returns the flying cost shared by movement and threat estimates.
         /// </summary>
+        public static int FlightCost(Tile tile)
+        {
+            if (Game.CurrentOrNull?.IsImportedClassic != true) return 1;
+            var terrain = tile.Terrain.ShortName;
+            if (tile.HasCity() || terrain == "Castle" || terrain == "Road" || terrain == "Bridge") return 1;
+            return terrain == "Mountain" ? 3 : 2;
+        }
+
         public int GetEffectiveMovementCost(Tile tile)
         {
-            if (this.CanFly) return 1;
+            if (this.CanFly) return FlightCost(tile);
             if (this.Info.TerrainMovementCosts != null &&
                 this.Info.TerrainMovementCosts.TryGetValue(tile.Terrain.ShortName, out var cost) && cost > 0)
                 return this.ShortName == "Navy" && tile.Terrain.ShortName == "Water" && cost == 1 && IsCoastalWater(tile) ? 2 : cost;

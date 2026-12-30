@@ -123,7 +123,7 @@ namespace Wism.Client.Core.Armies
 
         private int GetMovementCost(Army army, Tile tile, bool mountedFlight)
         {
-            if (mountedFlight && army.CanFly)
+            if (mountedFlight && army.CanFly && Game.CurrentOrNull?.IsImportedClassic != true)
                 return tile.HasCity() || tile.Terrain.ShortName == "Road" || tile.Terrain.ShortName == "Castle" ? 1 : 2;
             return army.GetEffectiveMovementCost(tile);
         }

@@ -27,6 +27,21 @@ public class BetaStateIntegrityTests
     private static Tile Tile => World.Current.Map[2, 2];
     private static Army AddArmy(Tile tile = null) => Player.ConscriptArmy(ModFactory.FindArmyInfo("LightInfantry"), tile ?? Tile);
     private static Artifact Item(string name) => Artifact.Create(ModFactory.FindArtifactInfo(name));
+    [Test]
+    public void NewArrivalsRemainSelectableAfterReloadWithoutPullingResidents()
+    {
+        var sentry = AddArmy();
+        var resident = AddArmy();
+        sentry.Defend();
+        var hero = Player.HireHero(Tile);
+        var recruit = AddArmy();
+        RoundTrip();
+        Assert.That(Game.Current.SelectNextArmy(), Is.True);
+        Assert.That(Game.Current.GetSelectedArmies().Select(a => a.Id), Is.EquivalentTo(new[] { hero.Id, recruit.Id }));
+        Assert.That(Tile.GetAllArmies().Single(a => a.Id == sentry.Id).IsDefending, Is.True);
+        Assert.That(Tile.GetAllArmies().Single(a => a.Id == resident.Id).IsDefending, Is.False);
+    }
+
     private static void RoundTrip() => GameFactory.Load(JsonConvert.DeserializeObject<GameEntity>(JsonConvert.SerializeObject(Game.Current.Snapshot())));
 
     [Test]

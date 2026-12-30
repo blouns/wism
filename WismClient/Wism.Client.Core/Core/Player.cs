@@ -330,6 +330,7 @@ namespace Wism.Client.Core
             var newArmy = ArmyFactory.CreateArmy(this, armyInfo);
             var newArmies = new List<Army> { newArmy };
             var targetTile = this.deploymentStrategy.FindNextOpenTile(this, armyInfo, tile);
+            newArmy.NewAtGarrison = targetTile.GetAllArmies().Any(a => a.Player == this && a.IsDefending);
             this.DeployArmies(targetTile, newArmies);
 
             return newArmy;

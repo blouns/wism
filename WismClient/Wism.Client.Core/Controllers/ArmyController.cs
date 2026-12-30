@@ -397,8 +397,10 @@ namespace Wism.Client.Controllers
             DetachMovingArmiesFromOriginTiles(movingArmies, targetTile);
 
             targetTile.AddVisitingArmies(movingArmies);
+            targetTile.ClaimNearbyTowers(movingArmies);
             movingArmies.ForEach(a =>
             {
+                a.NewAtGarrison = false;
                 a.MovesRemaining -= Game.Current.MovementCoordinator.GetMovementCost(movingArmies, a, targetTile);
                 if (a.MovesRemaining <= 0)
                 {

@@ -35,6 +35,41 @@ public class CarrierMovementJourneyTests
         }
     }
 
+    private static IEnumerable<TestCaseData> ImportedFlights()
+    {
+        foreach (var (terrain, cost) in new[] {
+            ("Road", 1), ("Bridge", 1), ("Castle", 1), ("Forest", 2), ("Grass", 2),
+            ("Hill", 2), ("Water", 2), ("Marsh", 2), ("Tower", 2), ("Ruins", 2), ("Mountain", 3) })
+        foreach (var type in new[] { "Pegasus", "Griffins", "Dragons" })
+        foreach (var mounted in new[] { false, true })
+            yield return new TestCaseData(terrain, cost, type, mounted);
+    }
+
+    [TestCaseSource(nameof(ImportedFlights))]
+    public void ImportedFlightUsesSameBudgetForPreviewAndEntry(string terrain, int cost, string type, bool mounted)
+    {
+        Game.Current.ModKitSelection = new Wism.Client.Data.Entities.ModKitSelectionEntity { ModRootId = "warlords-classic" };
+        var origin = World.Current.Map[2, 2];
+        origin.Terrain = MapBuilder.TerrainKinds["Road"];
+        var target = World.Current.Map[2, 3];
+        target.Terrain = MapBuilder.TerrainKinds[terrain];
+        var stack = new List<Army>();
+        if (mounted) stack.Add(player.HireHero(origin));
+        var flyer = player.ConscriptArmy(ArmyInfo.GetArmyInfo(type), origin);
+        stack.Add(flyer);
+        Select(stack);
+        var route = new List<Tile> { origin, target };
+        var movement = Game.Current.MovementCoordinator;
+        Assert.That(movement.GetMovesToTarget(stack, route, target), Is.EqualTo(cost));
+        flyer.MovesRemaining = cost - 1;
+        Assert.That(movement.HasSufficientMovesPath(stack, route, target), Is.False);
+        flyer.MovesRemaining = cost;
+        Assert.That(movement.HasSufficientMovesPath(stack, route, target), Is.True);
+        Assert.That(Move(stack, target).Result, Is.EqualTo(ActionState.Succeeded));
+        Assert.That(flyer.MovesRemaining, Is.Zero);
+        AssertMembership(stack, target);
+    }
+
     [TestCase("Forest", 2)]
     [TestCase("Hill", 2)]
     [TestCase("Water", 2)]

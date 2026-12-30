@@ -343,6 +343,59 @@ public class BetaCityAndCommandIntegrityTests
     }
 
     [Test]
+    public void StoppingBesideEnemySentryDoesNotClaimTower()
+    {
+        var scout = Owner.ConscriptArmy(Infantry, At(1, 2));
+        var tower = At(3, 1);
+        tower.Terrain = MapBuilder.TerrainKinds["Tower"];
+        var guard = Rival.ConscriptArmy(Infantry, tower);
+        Assert.That(guard.Tile, Is.SameAs(tower));
+        tower.Claim(Rival);
+        var group = new List<Army> { scout };
+        Game.Current.SelectArmies(group);
+        var controller = TestUtilities.CreateControllerProvider().ArmyController;
+        Assert.That(controller.TryMove(group, At(2, 2)), Is.EqualTo(MoveResult.Moved));
+        Game.Current.DeselectArmies();
+        Assert.That(tower.TowerOwnerClanShortName, Is.EqualTo(Rival.Clan.ShortName));
+    }
+
+    [Test]
+    public void NextArmy_OffersOnlyNewArrivalsAtGuardedTile()
+    {
+        var tile = At(2, 2);
+        var guard = Owner.ConscriptArmy(Infantry, tile);
+        var resident = Owner.ConscriptArmy(Infantry, tile);
+        guard.Defend();
+        var hire = Owner.HireHero(tile);
+        var recruit = Owner.ConscriptArmy(Infantry, tile);
+        Assert.That(Game.Current.SelectNextArmy(), Is.True);
+        Assert.That(Game.Current.GetSelectedArmies(), Is.EquivalentTo(new Army[] { hire, recruit }));
+        Assert.That(guard.IsDefending, Is.True);
+        Assert.That(resident.IsDefending, Is.False);
+        Game.Current.DefendSelectedArmies();
+        Assert.That(Game.Current.SelectNextArmy(), Is.False);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void PassingTowerChecksOccupantOnIntermediateStep(bool occupied)
+    {
+        var scout = Owner.ConscriptArmy(Infantry, At(1, 2));
+        var tower = At(3, 1);
+        tower.Terrain = MapBuilder.TerrainKinds["Tower"];
+        if (occupied) Rival.ConscriptArmy(Infantry, tower);
+        tower.Claim(Rival);
+        var group = new List<Army> { scout };
+        Game.Current.SelectArmies(group);
+        var controller = TestUtilities.CreateControllerProvider().ArmyController;
+        Assert.That(controller.TryMove(group, At(2, 2)), Is.EqualTo(MoveResult.Moved));
+        Assert.That(tower.TowerOwnerClanShortName, Is.EqualTo((occupied ? Rival : Owner).Clan.ShortName));
+        Assert.That(controller.TryMove(group, At(2, 3)), Is.EqualTo(MoveResult.Moved));
+        Game.Current.DeselectArmies();
+        Assert.That(tower.TowerOwnerClanShortName, Is.EqualTo((occupied ? Rival : Owner).Clan.ShortName));
+    }
+
+    [Test]
     public void NextArmy_LeavesSentryOnSharedTileDefending()
     {
         var sentry = Owner.ConscriptArmy(Infantry, At(2, 2));

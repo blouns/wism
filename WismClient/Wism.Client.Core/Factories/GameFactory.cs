@@ -269,6 +269,22 @@ namespace Wism.Client.Factories
                 }
             }
 
+            // Older Classic saves lack arrival history. Offer full-move idle troops only
+            // at their own defended city, leaving orders and membership untouched.
+            if (Game.Current.IsImportedClassic)
+            {
+                var unknown = new HashSet<int>(snapshot.Players.Where(p => p.IsHuman)
+                    .SelectMany(p => p.Armies ?? Array.Empty<ArmyEntity>())
+                    .Where(a => !a.NewAtGarrison.HasValue && !a.IsDefending && a.MovesRemaining == a.Moves)
+                    .Select(a => a.Id));
+                foreach (var army in allArmies)
+                {
+                    if (unknown.Contains(army.Id) && army.Tile?.City?.Clan == army.Clan &&
+                        army.Tile.GetAllArmies().Any(a => a.Player == army.Player && a.IsDefending))
+                        army.NewAtGarrison = true;
+                }
+            }
+
             // Restore the recorded selection, not the player's army insertion order.
             var selectedIds = snapshot.SelectedArmyIds;
             if (selectedIds == null || selectedIds.Length == 0) return;

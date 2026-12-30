@@ -450,6 +450,7 @@ namespace Wism.Client.Data
                     Id = armies[i].Id,
                     IsDead = armies[i].IsDead,
                     IsDefending = armies[i].IsDefending,
+                    NewAtGarrison = armies[i].NewAtGarrison,
                     IsHero = armies[i] is Hero,
                     Moves = armies[i].Moves,
                     MovesRemaining = armies[i].MovesRemaining,

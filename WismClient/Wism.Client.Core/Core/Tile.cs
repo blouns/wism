@@ -562,7 +562,7 @@ namespace Wism.Client.Core
             }
         }
 
-        private void ClaimNearbyTowers(List<Army> armies)
+        internal void ClaimNearbyTowers(List<Army> armies)
         {
             if (armies == null || armies.Count == 0 || armies[0].Player == null)
             {
@@ -581,7 +581,8 @@ namespace Wism.Client.Core
 
             foreach (var tile in nineGrid)
             {
-                if (tile != null && tile.IsTower())
+                if (tile != null && tile.IsTower() &&
+                    !tile.GetAllArmies().Any(guard => guard.Clan != armies[0].Clan))
                 {
                     tile.Claim(armies[0].Player);
                 }

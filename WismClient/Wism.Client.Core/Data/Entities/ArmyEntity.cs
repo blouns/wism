@@ -26,6 +26,7 @@ namespace Wism.Client.Data.Entities
         [DataMember] public bool IsDead { get; set; }
 
         [DataMember(EmitDefaultValue = false)] public bool IsDefending { get; set; }
+        [DataMember(EmitDefaultValue = false)] public bool? NewAtGarrison { get; set; }
 
         [DataMember] public int Moves { get; internal set; }
 
