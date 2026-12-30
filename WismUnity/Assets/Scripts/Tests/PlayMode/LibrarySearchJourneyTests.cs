@@ -94,4 +94,70 @@ public sealed partial class ArmyUiInputTests
         Assert.That(visitor.Tile, Is.SameAs(library.Tile));
         // Unity's test runner rejects unexpected errors/exceptions; normal command logs are allowed.
     }
+
+    [UnityTest]
+    public IEnumerator SageSearch_FirstAndRepeatShowAdviceAndPayOnlyOnce()
+    {
+        var commands = manager.ControllerProvider.CommandController;
+        yield return WaitFor(() => !commands.CommandExists(unity.LastCommandId + 1));
+        var site = World.Current.Map.Cast<Tile>().First(t => t.X > 0 && t.Y > 0 &&
+            t.City == null && t.Location == null && !t.HasArmies() && t.Terrain.ShortName == "Grass");
+        var sage = Location.Create(new Wism.Client.Modules.Infos.LocationInfo
+        {
+            ShortName = "TestSage", DisplayName = "Test Sage", Kind = "Sage", Terrain = "Temple"
+        });
+        World.Current.AddLocation(sage, site);
+        hero.Tile.RemoveArmies(new List<Army> { hero });
+        site.AddArmy(hero);
+        hero.MovesRemaining = 12;
+        unity.InteractiveUI = true;
+        var message = GameObject.FindGameObjectWithTag("NotificationBox").GetComponent<Text>();
+        var picker = unity.ItemPicker;
+        for (int visit = 0; visit < 3; visit++)
+        {
+            var gold = hero.Player.Gold;
+            manager.SelectArmies(new List<Army> { hero });
+            yield return WaitFor(() => !commands.CommandExists(unity.LastCommandId + 1));
+            manager.SearchLocation();
+            yield return WaitFor(() => message.text.Contains("greeted warmly"));
+            input.KeyPressed?.Invoke();
+            if (visit == 0)
+            {
+                yield return WaitFor(() => message.text.Contains("gives you a gem"));
+                input.KeyPressed?.Invoke();
+                yield return WaitFor(() => message.text.Contains("worth"));
+                int award = hero.Player.Gold - gold;
+                Assert.That(award, Is.InRange(2000, 4000));
+                StringAssert.Contains(award + " gp", message.text);
+                input.KeyPressed?.Invoke();
+            }
+
+            yield return WaitFor(() => picker.IsInitialized());
+            Assert.That(input.InputMode, Is.EqualTo(InputMode.UI));
+            if (visit == 2)
+                picker.Cancel();
+            else
+            {
+                picker.SetCurrentItem(1);
+                picker.Ok();
+                yield return WaitFor(() => picker.IsInitialized());
+                Assert.That(picker.GetSelectedItem(), Is.InstanceOf<Location>());
+                var subject = (Location)picker.GetSelectedItem();
+                var expected = new Librarian().GetSageLocationKnowledge(subject);
+                picker.Ok();
+                foreach (var line in expected)
+                {
+                    yield return WaitFor(() => message.text.Contains(line));
+                    input.KeyPressed?.Invoke();
+                }
+            }
+            yield return WaitFor(() => input.InputMode == InputMode.Game &&
+                !commands.CommandExists(unity.LastCommandId + 1));
+            Assert.That(hero.MovesRemaining, Is.EqualTo(8 - 4 * visit));
+            Assert.That(sage.Searched, Is.True);
+            Assert.That(message.text, Is.Empty);
+            if (visit > 0) Assert.That(hero.Player.Gold, Is.EqualTo(gold));
+        }
+    }
+
 }

@@ -11,14 +11,14 @@ namespace Assets.Scripts.CommandProcessors
 
         protected override SceneResult ActionInternal()
         {
-            if (!this.Location.Searched)
+            if (((SearchSageCommand)this.Command).Gold > 0)
             {
-                Notify("The seer gives you a gem...");
+                Notify("The seer gives you a gem...  [Space]");
                 return ContinueOnKeyPress();
             }
             else
             {
-                return SceneResult.Success;
+                return SceneResult.Continue;
             }
         }
     }

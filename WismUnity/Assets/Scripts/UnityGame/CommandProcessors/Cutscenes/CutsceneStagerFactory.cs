@@ -94,8 +94,8 @@ namespace Assets.Scripts.CommandProcessors.Cutscenes
             var stages = new List<CutsceneStage>();
 
             stages.Add(new SageEnterStage(command));
-            stages.Add(new SageGemStage(command));
             stages.Add(new SearchLocationStage(command));
+            stages.Add(new SageGemStage(command));
             stages.Add(new SageGoldStage(command));
 
             var stager = new CutsceneStager(stages)

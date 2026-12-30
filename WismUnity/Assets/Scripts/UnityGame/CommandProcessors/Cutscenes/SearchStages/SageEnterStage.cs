@@ -18,7 +18,7 @@ namespace Assets.Scripts.CommandProcessors
             }
             else
             {
-                Notify("You are greeted warmly...");
+                Notify("You are greeted warmly...  [Space]");
                 return ContinueOnKeyPress();
             }
         }

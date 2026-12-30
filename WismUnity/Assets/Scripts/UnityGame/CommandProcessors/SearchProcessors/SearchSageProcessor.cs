@@ -15,7 +15,6 @@ namespace Assets.Scripts.CommandProcessors
     {
         private IWismLogger logger;
         private readonly UnityManager unityGame;
-        private Librarian librarian = new Librarian();
         private CutsceneStager stager;
 
         public SearchSageProcessor(IWismLoggerFactory loggerFactory, UnityManager unityGame)
@@ -64,6 +63,7 @@ namespace Assets.Scripts.CommandProcessors
             {
                 this.unityGame.InputManager.SetInputMode(InputMode.Game);
                 this.unityGame.GameManager.DeselectArmies();
+                this.unityGame.InputManager.KeyPressed -= this.stager.OnAnyKeyPressed;
                 this.stager = null;
             }
 

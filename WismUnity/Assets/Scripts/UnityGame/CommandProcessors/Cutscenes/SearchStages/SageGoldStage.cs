@@ -12,14 +12,14 @@ namespace Assets.Scripts.CommandProcessors
         protected override SceneResult ActionInternal()
         {
             var sageCommand = (SearchSageCommand)this.Command;
-            if (!this.Location.Searched)
+            if (sageCommand.Gold > 0)
             {
-                Notify($"...worth {sageCommand.Gold} gp!");
+                Notify($"...worth {sageCommand.Gold} gp!  [Space]");
                 return ContinueOnKeyPress();
             }
             else
             {
-                return SceneResult.Success;
+                return SceneResult.Continue;
             }
         }
     }
