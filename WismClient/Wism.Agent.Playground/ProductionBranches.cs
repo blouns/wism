@@ -26,7 +26,7 @@ public sealed partial class PlaygroundScenarioRunner
         if (!digest.Equals(sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Checkpoint digest mismatch.");
         var document = JObject.Parse(Encoding.UTF8.GetString(bytes));
-        var source = document["WismGameEntity"] as JObject ?? throw new InvalidDataException("Expected a saved game.");
+        if (document["WismGameEntity"] is not JObject) throw new InvalidDataException("Expected a saved game.");
         var last = (int?)document["LastCommandId"] ?? throw new InvalidDataException("Missing command cursor.");
         if (last < 0 || last > int.MaxValue - rounds * 8 * MaxBufferedCommandIterations)
             throw new InvalidDataException("Invalid command cursor.");
@@ -37,14 +37,13 @@ public sealed partial class PlaygroundScenarioRunner
         JArray? reference = null;
         foreach (var arm in new[] { "natural", "reload", "LightInfantry", "Cavalry" })
         {
-            // The shared recruiting strategy holds a shuffled hero list and a cursor.
-            // Reload from the same cold cache for every sibling, including the control.
+            // Reset mod data for every sibling. The game snapshot owns any shuffled hero order.
             ModFactory.ResetCache();
             var runner = new PlaygroundScenarioRunner(true, profileSelection);
             var trace = new JArray();
             try
             {
-                runs.Add(runner.PlayOpening(source, last, mod, rounds, arm, reference, trace, root));
+                runs.Add(runner.PlayOpening(document, last, mod, rounds, arm, reference, trace, root));
                 reference ??= trace;
             }
             finally
@@ -57,9 +56,25 @@ public sealed partial class PlaygroundScenarioRunner
             new { digest, identity, rounds, runs }, Formatting.Indented));
     }
 
-    private object PlayOpening(JObject source, int cursor, string mod, int rounds, string arm,
+    internal static string? OpeningDifference(JObject document, JObject restored)
+    {
+        var expected = (JObject)document["WismGameEntity"]!.DeepClone();
+        expected["Timestamp"] = restored["Timestamp"];
+        // Old diagnostic checkpoints predate the recruitment field. An undrawn pool
+        // serializes as null today. Compare that representation only at load time.
+        if (document["SaveFormat"]?.Type is null or JTokenType.Null &&
+            !expected.ContainsKey("HeroRecruitment") && restored["HeroRecruitment"]?.Type == JTokenType.Null)
+        {
+            restored = (JObject)restored.DeepClone();
+            restored.Remove("HeroRecruitment");
+        }
+        return FirstDifference(expected, restored);
+    }
+
+    private object PlayOpening(JObject document, int cursor, string mod, int rounds, string arm,
         JArray? reference, JArray trace, string root)
     {
+        var source = (JObject)document["WismGameEntity"]!;
         var snapshot = JsonConvert.DeserializeObject<GameEntity>(source.ToString(), SnapshotSettings)!;
         if (snapshot.World?.Name != "Illuria" || snapshot.GameState != GameState.Ready ||
             snapshot.Random?.SeedArray == null || snapshot.Players?.Length != 8 || snapshot.Players.Any(p => p.IsHuman))
@@ -98,9 +113,7 @@ public sealed partial class PlaygroundScenarioRunner
             if (phase == "loaded")
             {
                 var state = JObject.Parse(serialized);
-                var expected = (JObject)source.DeepClone();
-                expected["Timestamp"] = state["Timestamp"];
-                var mismatch = FirstDifference(expected, state);
+                var mismatch = OpeningDifference(document, state);
                 if (mismatch != null)
                 {
                     File.WriteAllText(Path.Combine(root, "restored.json"), state.ToString(Formatting.None));
