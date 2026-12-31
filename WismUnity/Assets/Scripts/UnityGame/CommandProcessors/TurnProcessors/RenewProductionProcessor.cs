@@ -216,7 +216,11 @@ namespace Assets.Scripts.CommandProcessors
             if (!this.okCancelBox.Cancelled &&
                 !this.okCancelBox.Answer.HasValue)
             {
-                this.okCancelBox.AskReport($"{ait.DisplayName} reaches {ait.DestinationCity.DisplayName}", turn);
+                // An in-flight order returns to its source if the destination is razed.
+                var arrival = ait.DestinationCity ?? ait.ProductionCity;
+                this.okCancelBox.AskReport(arrival == null
+                    ? $"{ait.DisplayName} arrives"
+                    : $"{ait.DisplayName} reaches {arrival.DisplayName}", turn);
             }
             else if (this.okCancelBox.Cancelled)
             {

@@ -174,6 +174,26 @@ public sealed partial class ArmyUiInputTests
         finally { EndDeliveries(session); }
     }
 
+    [UnityTest]
+    public IEnumerator DeliveryDock_RazedDestinationShowsSourceAndAcceptsEndReport()
+    {
+        var session = BeginDeliveries(2);
+        try
+        {
+            var arrival = session.Arrivals[0];
+            arrival.DestinationCity = null;
+            yield return PumpDeliveries(session, 2);
+            var root = session.Panel.transform;
+            Assert.That(session.Panel.IsActive(), Is.True);
+            Assert.That(root.Find("Message").GetComponent<Text>().text,
+                Is.EqualTo($"{arrival.DisplayName} reaches {arrival.ProductionCity.DisplayName}"));
+            yield return Click(ButtonCenter(EndReportButton(root)));
+            yield return PumpDeliveries(session, 2);
+            Assert.That(session.Review.ArmiesDeliveredResult.Count, Is.Zero);
+        }
+        finally { EndDeliveries(session); }
+    }
+
     // End Report still dismisses the whole remaining batch, and a later delivery reopens fresh.
     [UnityTest]
     public IEnumerator DeliveryDock_EndReportDismissesBatchAndLaterDeliveryReopensFresh()
