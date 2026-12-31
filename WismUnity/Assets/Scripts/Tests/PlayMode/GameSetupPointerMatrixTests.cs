@@ -25,6 +25,7 @@ using Newtonsoft.Json.Linq;
 [Category("SettingsE2E")]
 public sealed partial class GameSetupPointerMatrixTests
 {
+    private ClanRosterFixture activeRoster;
     private Mouse mouse;
     private Keyboard keyboard;
     private Touchscreen touch;
@@ -63,6 +64,9 @@ public sealed partial class GameSetupPointerMatrixTests
     [UnityTearDown]
     public IEnumerator Cleanup()
     {
+        // A nested Unity iterator can abort without unwinding the outer using block.
+        activeRoster?.Dispose();
+        activeRoster = null;
         AssertWindowless();
         if (mouse != null && mouse.added) InputSystem.RemoveDevice(mouse);
         if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
@@ -159,7 +163,7 @@ public sealed partial class GameSetupPointerMatrixTests
     [UnityTest]
     public IEnumerator Qualification_TouchPagedRosterAndDisabledActions()
     {
-        using (var fixture = new ClanRosterFixture(12))
+        using (var fixture = OpenRoster(12))
         {
             yield return ModsRoundTrip();
             var before = Settings().Players.Select(Identity).ToArray();
@@ -254,7 +258,7 @@ public sealed partial class GameSetupPointerMatrixTests
     [UnityTest]
     public IEnumerator Mods_TwelveClans_PageTargetsPreserveIdentityAndChoices()
     {
-        using (var fixture = new ClanRosterFixture(12))
+        using (var fixture = OpenRoster(12))
         {
             yield return ModsRoundTrip();
             Assert.That(Settings().Players.Length, Is.EqualTo(12));
@@ -295,7 +299,7 @@ public sealed partial class GameSetupPointerMatrixTests
     [UnityTest]
     public IEnumerator Mods_TwelveClans_StartsAllPlayersWithCapitalsAndArtwork()
     {
-        using (var fixture = new ClanRosterFixture(12))
+        using (var fixture = OpenRoster(12))
         {
             yield return ModsRoundTrip();
             var expected = Settings().Players.Select(p => p.ClanName).ToArray();
@@ -322,7 +326,7 @@ public sealed partial class GameSetupPointerMatrixTests
         var originalName = ClanTexts(1).First().text;
         yield return Click(RoleIcon(1));
         yield return Click(Checkbox("Player2"));
-        using (var fixture = new ClanRosterFixture(8))
+        using (var fixture = OpenRoster(8))
         {
             fixture.ReverseAndRename();
             yield return ModsRoundTrip();
@@ -344,7 +348,7 @@ public sealed partial class GameSetupPointerMatrixTests
     public IEnumerator Mods_ReducedRosterHidesRowsAndRevertsWithoutLosingChoices()
     {
         yield return Click(RoleIcon(1));
-        using (var fixture = new ClanRosterFixture(3))
+        using (var fixture = OpenRoster(3))
         {
             yield return ModsRoundTrip();
             Assert.That(Settings().Players.Length, Is.EqualTo(3));
@@ -372,7 +376,7 @@ public sealed partial class GameSetupPointerMatrixTests
     {
         foreach (int count in new[] { 9, 14, 15, 32 })
         {
-            using (var fixture = new ClanRosterFixture(count))
+            using (var fixture = OpenRoster(count))
             {
                 yield return ModsRoundTrip();
                 var expected = Settings().Players.Select(Identity).ToArray();
@@ -397,7 +401,7 @@ public sealed partial class GameSetupPointerMatrixTests
     {
         foreach (int count in new[] { 0, 1 })
         {
-            using (var fixture = new ClanRosterFixture(count))
+            using (var fixture = OpenRoster(count))
             {
                 yield return ModsRoundTrip();
                 Assert.That(Settings().Players.Length, Is.EqualTo(count));
@@ -470,18 +474,55 @@ public sealed partial class GameSetupPointerMatrixTests
         Assert.That(UnityModKitRuntimeSelection.CurrentSelection.PackIds, Is.Empty);
     }
 
+    [UnityTest]
+    public IEnumerator Mods_ExplicitEightClanLaunchRejectsReducedRoster()
+    {
+        using (OpenRoster(3, keepLaunchCounts: true))
+        {
+            var report = UnityModKitSelection.Inspect("classic-warlords", Array.Empty<string>(),
+                "Illuria", UnityModKitSelection.PluginModRoot);
+            Assert.That(report.validation.issues.Any(issue => issue.code == "profile-launch-clans-invalid"), Is.True);
+            Assert.That(report.isGreen, Is.False);
+            yield return Click(Find<Button>("AdvancedModsButton").GetComponent<RectTransform>());
+            yield return WaitFor(() => GameObject.Find("ContinueButton") != null, "Invalid profile");
+            Assert.That(Find<Button>("ContinueButton").interactable, Is.False);
+        }
+    }
+
+    private ClanRosterFixture OpenRoster(int count, bool keepLaunchCounts = false)
+    {
+        return activeRoster = new ClanRosterFixture(count, keepLaunchCounts);
+    }
+
     private sealed class ClanRosterFixture : IDisposable
     {
         private readonly string clanPath = Path.Combine(UnityModKitSelection.PluginModRoot, "Clan.json");
         private readonly string cityPath = Path.Combine(UnityModKitSelection.PluginModRoot, "Worlds", "Illuria", "City.json");
         private readonly byte[] clanBytes;
         private readonly byte[] cityBytes;
-        public ClanRosterFixture(int count)
+        private readonly Dictionary<string, byte[]> profileBytes = new Dictionary<string, byte[]>();
+        private bool restored;
+
+        public ClanRosterFixture(int count, bool keepLaunchCounts)
         {
             clanBytes = File.ReadAllBytes(clanPath);
             cityBytes = File.ReadAllBytes(cityPath);
             try
             {
+                // The validator checks every installed profile, not just the selected one.
+                if (count < 8 && !keepLaunchCounts)
+                {
+                    foreach (var id in new[] { "classic-warlords", "near-illuria" })
+                    {
+                        var path = Path.Combine(UnityModKitSelection.PluginModRoot, "Profiles", id, "profile.json");
+                        var profile = JObject.Parse(File.ReadAllText(path));
+                        if (profile["launch"] is JObject launch && launch.Remove("clans"))
+                        {
+                            profileBytes.Add(path, File.ReadAllBytes(path));
+                            File.WriteAllText(path, profile.ToString());
+                        }
+                    }
+                }
                 var clans = JArray.Parse(File.ReadAllText(clanPath));
                 var playable = clans.OfType<JObject>().Where(c => (string)c["ShortName"] != "Neutral").ToArray();
                 for (int i = 0; i < playable.Length; i++) playable[i]["Playable"] = i < count;
@@ -519,9 +560,13 @@ public sealed partial class GameSetupPointerMatrixTests
         }
         public void Dispose()
         {
+            if (restored) return;
             File.WriteAllBytes(clanPath, clanBytes);
             File.WriteAllBytes(cityPath, cityBytes);
+            foreach (var entry in profileBytes)
+                File.WriteAllBytes(entry.Key, entry.Value);
             ModFactory.ResetCache();
+            restored = true;
         }
     }
 
@@ -1254,8 +1299,13 @@ public sealed partial class GameSetupPointerMatrixTests
             {
                 yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.name == "Button3").GetComponent<RectTransform>());
                 yield return Click(picker.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<Text>()?.text == "Load 3").GetComponent<RectTransform>());
-                yield return WaitFor(() => !unity.AwaitingInitialLoad && unity.InputManager.InputMode == InputMode.Game &&
-                    unity.InputManager.CanAcceptGameplayInput, "Valid retry after startup rejection");
+                // A changed mod context can reconstruct even a same-world scene.
+                yield return WaitFor(() =>
+                {
+                    var current = UnityEngine.Object.FindAnyObjectByType<UnityManager>();
+                    return current != null && !current.AwaitingInitialLoad && current.InputManager != null &&
+                        current.InputManager.InputMode == InputMode.Game && current.InputManager.CanAcceptGameplayInput;
+                }, "Valid retry after startup rejection");
                 Assert.That(PersistanceManager.GetLastSnapshot().DisplayName, Is.EqualTo("Startup retry"));
                 Assert.That(GameObject.Find("InitialLoadBackdrop"), Is.Null);
                 Assert.That(GameObject.Find("GameMenuCanvas"), Is.Not.Null);

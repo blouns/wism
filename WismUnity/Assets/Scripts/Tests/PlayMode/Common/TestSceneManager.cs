@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -13,6 +13,8 @@ namespace Assets.Tests.PlayMode
         public static void AddTestScenesToBuildSettings(string testSceneFolder)
         {
 #if UNITY_EDITOR
+            var existing = EditorBuildSettings.scenes;
+            var paths = new HashSet<string>(existing.Select(scene => scene.path));
             var scenes = new List<EditorBuildSettingsScene>();
             var guids = AssetDatabase.FindAssets("t:Scene", new[] { testSceneFolder });
             if (guids != null)
@@ -20,7 +22,7 @@ namespace Assets.Tests.PlayMode
                 foreach (string guid in guids)
                 {
                     var path = AssetDatabase.GUIDToAssetPath(guid);
-                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path) && paths.Add(path))
                     {
                         var scene = new EditorBuildSettingsScene(path, true);
                         scenes.Add(scene);
@@ -29,16 +31,27 @@ namespace Assets.Tests.PlayMode
             }
 
             Debug.Log("Adding test scenes to build settings:\n" + string.Join("\n", scenes.Select(scene => scene.path)));
-            EditorBuildSettings.scenes = EditorBuildSettings.scenes.Union(scenes).ToArray();
+            if (scenes.Count == 0) return;
+            // The test runner can reload assemblies between setup and cleanup.
+            var key = "Wism.AddedScenes:" + testSceneFolder;
+            var prior = SessionState.GetString(key, "");
+            SessionState.SetString(key, prior + string.Join("\n", scenes.Select(s => s.path)) + "\n");
+            EditorBuildSettings.scenes = existing.Concat(scenes).ToArray();
 #endif
         }
 
-        /// Remove all scenes from the build settings that are in the test scene folder.
+        /// Remove only scenes added by this test session.
         public static void RemoveTestScenesFromBuildSettings(string testSceneFolder)
         {
 #if UNITY_EDITOR
+            var key = "Wism.AddedScenes:" + testSceneFolder;
+            var added = SessionState.GetString(key, "");
+            if (added.Length == 0) return;
+            var paths = new HashSet<string>(added.Split('\n'));
+            paths.Remove("");
             EditorBuildSettings.scenes = EditorBuildSettings.scenes
-                .Where(scene => !scene.path.StartsWith(testSceneFolder)).ToArray();
+                .Where(scene => !paths.Contains(scene.path)).ToArray();
+            SessionState.EraseString(key);
 #endif
         }
     }
