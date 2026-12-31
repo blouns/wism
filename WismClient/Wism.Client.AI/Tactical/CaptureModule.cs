@@ -399,6 +399,12 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             return commands;
         }
 
+        if (armies.Count == 1 && !army.IsDefending && ShouldAssemble(armies, target))
+        {
+            commands.Add(new DefendCommand(armyController, armies));
+            return commands;
+        }
+
         var attackTile = FindAttackableCityTile(armies, target);
 
         // 2) If in range, generate full attack pipeline, then filter it
@@ -686,10 +692,11 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 logger.LogInformation($"[Capture] Considering city at ({candidate.City.Tile.X},{candidate.City.Tile.Y}) owned by {candidate.City.Clan?.ShortName ?? "Neutral"} with pressure {candidate.Score:0.000}.");
             }
 
-            // A lone unit can repeatedly lose to a fortified capital while a
+            // A lone unit or a pair staging at home can lose to a capital while a
             // weaker town of the same opponent remains within marching range.
             var capital = candidate.City;
-            if (armies.Count == 1 && !(armies[0] is Hero) && !armies[0].CanFloat &&
+            if ((armies.Count == 1 || armies.Count == 2 && armies[0].Tile.City?.Player == armies[0].Player) &&
+                armies.All(a => !(a is Hero) && !a.CanFloat) &&
                 capital.Clan?.Player?.Capitol == capital && capital.Clan.Player.CityCount > 1 &&
                 capital.GetCombatDefenseBonus() > 0 &&
                 CombatEstimator.SingleGuardOdds(armies, capital) is double odds &&
@@ -700,7 +707,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                     var town = alternative.City;
                     if (town == capital || town.Clan != capital.Clan || alternative.Distance > armies[0].Moves ||
                         !(CombatEstimator.SingleGuardOdds(armies, town) is double otherOdds) ||
-                        otherOdds <= odds || alternative.Score * otherOdds <= candidate.Score * odds)
+                        otherOdds < odds)
+                        continue;
+
+                    // Capped defense can hide the difference between a weaker wall
+                    // with a mobile guard and a capital with a permanent garrison.
+                    if (otherOdds == odds
+                        ? town.GetCombatDefenseBonus() >= capital.GetCombatDefenseBonus()
+                        : alternative.Score * otherOdds <= candidate.Score * odds)
                         continue;
 
                     if (CanPursueCity(armies, town) && CanQueueCityPressureCommand(armies, town))
@@ -712,6 +726,27 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
         }
 
         return null;
+    }
+
+    private static bool ShouldAssemble(List<Army> attackers, City target)
+    {
+        var army = attackers[0];
+        var origin = army.Tile.City;
+        if (origin == null || origin.Player != army.Player || army is Hero || army.CanFloat ||
+            target.Clan?.Player == null || target.GetCombatDefenseBonus() <= 0 ||
+            !(CombatEstimator.SingleGuardOdds(attackers, target) is double odds) ||
+            odds >= AiDifficultyPolicy.ForCurrentPlayer().CityAttackWinProbability)
+            return false;
+
+        var recruit = origin.Barracks?.ArmyInTraining;
+        // Only wait for paid support due within two turns. Once a second
+        // mobile unit joins, the formation can leave without the guard.
+        if (recruit != null && recruit.DestinationCity == null && recruit.TurnsToProduce <= 2 &&
+            ProductionModule.IsLandDefender(recruit.ArmyInfo)) return true;
+
+        return army.Player.GetCities().Any(c => c.Barracks?.ArmiesToDeliver?.Any(a =>
+                   a.DestinationCity == origin && a.TurnsToDeliver <= 2 &&
+                   ProductionModule.IsLandDefender(a.ArmyInfo)) == true);
     }
 
     private bool CanQueueCityPressureCommand(List<Army> armies, City city)

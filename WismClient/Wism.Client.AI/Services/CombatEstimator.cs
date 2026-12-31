@@ -122,7 +122,7 @@ namespace Wism.Client.AI.Services
         internal static double? SingleGuardOdds(List<Army> attackers, City city)
         {
             var defenders = city.MusterArmies();
-            if (attackers.Count != 1 || defenders.Count != 1 || defenders[0].Clan != city.Clan)
+            if (attackers.Count == 0 || defenders.Count != 1 || defenders[0].Clan != city.Clan)
                 return null;
 
             return Estimate(attackers, defenders, city.Tile,
