@@ -121,6 +121,15 @@ namespace Wism.Client.AI.Strategic
                     continue;
                 }
 
+                // Do not send a land reinforcement away from an accessible
+                // local front for a marginal gain after three turns in transit.
+                if (destination != null && pressureTarget != null &&
+                    Game.Current.Players.Count(p => !p.IsDead) > 2 &&
+                    IsLandDefender(armyInfo) && destination.MusterArmies().Count > 0 &&
+                    this.cityTargetEvaluator.GetDistanceToCity(city.Tile, pressureTarget) <= production.Moves &&
+                    HasLocalApproach(city, armyInfo, pressureTarget))
+                    destination = null;
+
                 commands.Add(new StartProductionCommand(cityController, city, armyInfo, destination));
 
                 var destinationText = destination == null ? city.ShortName : destination.ShortName;
@@ -167,6 +176,27 @@ namespace Wism.Client.AI.Strategic
         internal static bool IsLandDefender(ArmyInfo info)
         {
             return info != null && (info.CanWalk || info.CanFly);
+        }
+
+        // A nearby objective across a channel is not a local front. Only
+        // override transport when a direct approach exists. Actual movement
+        // still uses normal pathfinding, terrain costs and attack checks.
+        private static bool HasLocalApproach(City origin, ArmyInfo type, City target)
+        {
+            if (!new DefaultDeploymentStrategy().TryFindNextOpenTile(origin.Player, type, origin.Tile, out var at) ||
+                at.City != origin)
+                return false;
+            var end = target.Tile;
+            var map = World.Current.Map;
+            while (at != end)
+            {
+                var next = map[at.X + System.Math.Sign(end.X - at.X), at.Y + System.Math.Sign(end.Y - at.Y)];
+                if (next == null) return false;
+                if (next.City == target) return true;
+                if (!next.CanTraverseHere(origin.Clan, type)) return false;
+                at = next;
+            }
+            return false;
         }
 
         private bool NeedsRoutineDefender(City city, Player player)

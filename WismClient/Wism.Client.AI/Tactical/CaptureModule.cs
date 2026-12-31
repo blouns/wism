@@ -699,14 +699,14 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 armies.All(a => !(a is Hero) && !a.CanFloat) &&
                 capital.Clan?.Player?.Capitol == capital && capital.Clan.Player.CityCount > 1 &&
                 capital.GetCombatDefenseBonus() > 0 &&
-                CombatEstimator.SingleGuardOdds(armies, capital) is double odds &&
+                CombatEstimator.SortieOdds(armies, capital) is double odds &&
                 odds < AiDifficultyPolicy.ForCurrentPlayer().CityAttackWinProbability)
             {
                 foreach (var alternative in rankedCities)
                 {
                     var town = alternative.City;
                     if (town == capital || town.Clan != capital.Clan || alternative.Distance > armies[0].Moves ||
-                        !(CombatEstimator.SingleGuardOdds(armies, town) is double otherOdds) ||
+                        !(CombatEstimator.SortieOdds(armies, town) is double otherOdds) ||
                         otherOdds < odds)
                         continue;
 
@@ -736,6 +736,12 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
             target.Clan?.Player == null || target.GetCombatDefenseBonus() <= 0 ||
             !(CombatEstimator.SingleGuardOdds(attackers, target) is double odds) ||
             odds >= AiDifficultyPolicy.ForCurrentPlayer().CityAttackWinProbability)
+            return false;
+
+        // Exploit a lightly held outpost while the capital is heavily guarded.
+        if (target.Clan.Player.Capitol != target &&
+            target.Clan.Player.Capitol?.MusterArmies().Count > 1 &&
+            odds >= AiDifficultyPolicy.ForCurrentPlayer().EndgameCityAttackWinProbability)
             return false;
 
         var recruit = origin.Barracks?.ArmyInTraining;

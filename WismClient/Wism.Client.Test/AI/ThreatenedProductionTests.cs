@@ -165,6 +165,54 @@ public class ThreatenedProductionTests
         return (cp,player,city,enemy);
     }
 
+    [TestCase("local", true)]
+    [TestCase("unoccupied", false)]
+    [TestCase("channel", false)]
+    [TestCase("distant", false)]
+    [TestCase("duel", false)]
+    public void ForwardOnlyWhenLocalDeploymentDoesNotServeTheFront(string scenario, bool local)
+    {
+        Environment.CurrentDirectory = TestContext.CurrentContext.TestDirectory;
+        var cp = TestUtilities.CreateControllerProvider();
+        Assert.That(TestUtilities.NewGame(cp, TestUtilities.DefaultTestWorld), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(TestUtilities.StartTurn(cp), Is.EqualTo(ActionState.Succeeded));
+        var player = Game.Current.GetCurrentPlayer();
+        player.IsHuman = false;
+        var map = new Tile[29, 7];
+        for (int x = 0; x < 29; x++)
+            for (int y = 0; y < 7; y++)
+                map[x,y] = new Tile { Terrain = MapBuilder.TerrainKinds[scenario == "channel" && x == 6 ? "Water" : "Road"] };
+        MapBuilder.AffixMapObjects(map);
+        World.CreateWorld(map);
+        player.Capitol = null;
+        Game.Current.Players.Clear();
+        Game.Current.Players.Add(player);
+        var enemy = Player.Create(Clan.Create(ModFactory.FindClanInfo("Elvallie")));
+        Game.Current.Players.Add(enemy);
+        var origin = AddCity("Origin", map[2,3], new[] { new ProductionInfo {
+            ArmyInfoName = "Cavalry", Strength = 6, Moves = 16, TurnsToProduce = 2, Upkeep = 8 } });
+        var receiver = AddCity("Receiver", map[10,3], Array.Empty<ProductionInfo>());
+        player.ClaimCity(origin);
+        player.ClaimCity(receiver);
+        enemy.ClaimCity(AddCity("Opponent", map[scenario == "distant" ? 22 : 15,3], Array.Empty<ProductionInfo>()));
+        if (scenario != "duel")
+        {
+            var third = Player.Create(Clan.Create(ModFactory.FindClanInfo("LordBane")));
+            Game.Current.Players.Add(third);
+            third.ClaimCity(AddCity("OtherFront", map[26,3], Array.Empty<ProductionInfo>()));
+        }
+        player.Gold = 100;
+        var infantry = ArmyInfo.GetArmyInfo("LightInfantry");
+        player.ConscriptArmy(infantry, origin.Tile);
+        if (scenario != "unoccupied")
+            player.ConscriptArmy(infantry, receiver.Tile);
+        var command = new ProductionModule(cp.CityController, TestUtilities.CreateLogFactory().CreateLogger())
+            .GenerateCommands(World.Current).OfType<StartProductionCommand>().Single(c => c.ProductionCity == origin);
+        Assert.That(command.DestinationCity, Is.SameAs(local ? null : receiver));
+        Assert.That(TestUtilities.ExecuteCommandUntilDone(cp.CommandController, command), Is.EqualTo(ActionState.Succeeded));
+        Assert.That(origin.Barracks.ArmyInTraining.DestinationCity, Is.SameAs(local ? null : receiver));
+    }
+
     private static City AddCity(string name, Tile tile, ProductionInfo[] production)
     {
         var city=City.Create(new CityInfo { ShortName=name,DisplayName=name,Income=20,ProductionInfos=production });

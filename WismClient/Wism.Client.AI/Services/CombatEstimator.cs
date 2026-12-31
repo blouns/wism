@@ -119,6 +119,23 @@ namespace Wism.Client.AI.Services
             return Estimate(orderedAttackers, defenders, targetTile, attackerModifier, defenderModifier);
         }
 
+        // Compare the complete garrison before sending a small force out from home.
+        internal static double? SortieOdds(List<Army> attackers, City city)
+        {
+            var defenders = city.MusterArmies();
+            if (defenders.Count <= 1) return SingleGuardOdds(attackers, city);
+            if (attackers.Count == 0 || attackers[0].Tile.City?.Player != attackers[0].Player ||
+                defenders.Any(a => a.Clan != city.Clan)) return null;
+
+            var ordered = new List<Army>(attackers);
+            var order = new ByArmyBattleOrder(city.Tile);
+            ordered.Sort(order);
+            defenders.Sort(order);
+            return Estimate(ordered, defenders, city.Tile,
+                ForceCombatModifier.Attack(ordered, city.Tile),
+                ForceCombatModifier.Defense(defenders, city.Tile) + city.GetCombatDefenseBonus()).WinProbability;
+        }
+
         internal static double? SingleGuardOdds(List<Army> attackers, City city)
         {
             var defenders = city.MusterArmies();
