@@ -431,6 +431,45 @@ public sealed class RecoveryPersistenceTests
     }
 
     [Test]
+    public void Autosave_MissingDestinationAfterReplace_PublishesCompletePairOnce()
+    {
+        SeedAutosaves(out var permit);
+        files.ReplaceError = 1176;
+        files.FailuresLeft = 1;
+        files.DisplaceDestination = true;
+        int captures = 0;
+        string Capture() { captures++; return "three"; }
+
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, Capture), Is.True);
+        Assert.That(autosave.ReadGeneration(false).SnapshotJson, Is.EqualTo("three"));
+        Assert.That(autosave.ReadGeneration(true).SnapshotJson, Is.EqualTo("two"));
+        Assert.That(autosave.SaveAtHumanTurnStart(permit, 3, true, Capture), Is.False);
+        Assert.That(captures, Is.EqualTo(1));
+        AssertNoTemporaryFiles();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Autosave_MissingDestinationAndFailedRecovery_PreservesCompleteSibling(bool competingWriter)
+    {
+        SeedAutosaves(out var permit);
+        files.ReplaceError = 1176;
+        files.FailuresLeft = 1;
+        files.DisplaceDestination = true;
+        files.Failure = competingWriter ? "compete" : "move";
+        var error = Assert.Throws<IOException>(() => autosave.SaveAtHumanTurnStart(permit, 3, true, () => "three"));
+        Assert.That(error.HResult & 0xffff, Is.EqualTo(1176));
+        var path = Path.Combine(directory, HumanTurnAutosave.Filename);
+        if (competingWriter) Assert.That(File.ReadAllText(path), Is.EqualTo("other publisher"));
+        else Assert.That(File.Exists(path), Is.False);
+        var siblings = Directory.GetFiles(directory, "*.tmp");
+        Assert.That(siblings, Has.Length.EqualTo(1));
+        var pair = JObject.Parse(File.ReadAllText(siblings[0]));
+        Assert.That((string)pair["Latest"]["SnapshotJson"], Is.EqualTo("three"));
+        Assert.That((string)pair["Prior"]["SnapshotJson"], Is.EqualTo("two"));
+    }
+
+    [Test]
     [Platform("Win")]
     public void Autosave_WindowsReaderBlockingDelete_KeepsBothTurnsAndAllowsRetry()
     {
@@ -465,6 +504,7 @@ public sealed class RecoveryPersistenceTests
         private readonly PhysicalSaveFileSystem physical = new PhysicalSaveFileSystem();
         internal string Failure;
         internal int WriteAttempts;
+        internal bool DisplaceDestination;
         internal int ReplaceError;
         internal int FailuresLeft;
 
@@ -489,6 +529,7 @@ public sealed class RecoveryPersistenceTests
             if (FailuresLeft > 0)
             {
                 FailuresLeft--;
+                if (DisplaceDestination) physical.Delete(destination);
                 throw new IOException("Injected Windows replacement error", unchecked((int)0x80070000) | ReplaceError);
             }
             if (Failure == "replace") throw new IOException("injected replacement failure before commit");
@@ -498,6 +539,7 @@ public sealed class RecoveryPersistenceTests
         public void Move(string source, string destination)
         {
             if (Failure == "move") throw new IOException("injected first publication failure");
+            if (Failure == "compete") File.WriteAllText(destination, "other publisher");
             physical.Move(source, destination);
         }
     }

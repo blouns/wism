@@ -56,16 +56,40 @@ namespace Wism.Client.Persistence
             path = Path.GetFullPath(path);
             files.CreateDirectory(Path.GetDirectoryName(path));
             var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var replacing = false;
+            var keepSibling = false;
             try
             {
                 files.WriteDurable(temporaryPath, contents);
-                if (files.Exists(path)) PublishReplacement(temporaryPath, path);
+                replacing = files.Exists(path);
+                if (replacing) PublishReplacement(temporaryPath, path);
                 else files.Move(temporaryPath, path);
+            }
+            catch (IOException error) when (replacing)
+            {
+                // ReplaceFile without a backup can unlink the destination before
+                // failing. Never discard the last durable copy in that state.
+                keepSibling = true;
+                try
+                {
+                    if (files.Exists(path))
+                        keepSibling = false;
+                    else if (error.HResult == unchecked((int)0x80070498))
+                    {
+                        // ERROR_UNABLE_TO_MOVE_REPLACEMENT: a non-overwriting
+                        // rename can finish publication without another capture.
+                        files.Move(temporaryPath, path);
+                        return;
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
             }
             finally
             {
                 // A failed cleanup must not replace the original storage exception.
-                try { if (files.Exists(temporaryPath)) files.Delete(temporaryPath); }
+                try { if (!keepSibling && files.Exists(temporaryPath)) files.Delete(temporaryPath); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
