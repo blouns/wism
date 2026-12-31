@@ -27,6 +27,8 @@ namespace Wism.Client.MapObjects
         // A fortification tier is distinct from the per-defender combat modifier.
         private static readonly int[] ClassicDefenseBonuses = { 0, 0, 1, 1, 1, 1, 1, 2, 2, 3 };
 
+        public int GetCombatDefenseBonus() => CombatDefenseBonus;
+
         internal int CombatDefenseBonus
         {
             get

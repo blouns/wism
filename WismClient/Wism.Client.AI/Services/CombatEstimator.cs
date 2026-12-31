@@ -119,6 +119,17 @@ namespace Wism.Client.AI.Services
             return Estimate(orderedAttackers, defenders, targetTile, attackerModifier, defenderModifier);
         }
 
+        internal static double? SingleGuardOdds(List<Army> attackers, City city)
+        {
+            var defenders = city.MusterArmies();
+            if (attackers.Count != 1 || defenders.Count != 1 || defenders[0].Clan != city.Clan)
+                return null;
+
+            return Estimate(attackers, defenders, city.Tile,
+                ForceCombatModifier.Attack(attackers, city.Tile),
+                ForceCombatModifier.Defense(defenders, city.Tile) + city.GetCombatDefenseBonus()).WinProbability;
+        }
+
         private static void MusterOrderedDefenders(Tile targetTile, Clan attackerClan, List<Army> defenders)
         {
             // Same list as MusterArmy, then filtered in place, preserving order.

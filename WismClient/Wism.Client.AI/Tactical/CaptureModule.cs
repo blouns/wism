@@ -686,6 +686,28 @@ public class CaptureModule : ITacticalModule, IBlockedReasonProvider
                 logger.LogInformation($"[Capture] Considering city at ({candidate.City.Tile.X},{candidate.City.Tile.Y}) owned by {candidate.City.Clan?.ShortName ?? "Neutral"} with pressure {candidate.Score:0.000}.");
             }
 
+            // A lone unit can repeatedly lose to a fortified capital while a
+            // weaker town of the same opponent remains within marching range.
+            var capital = candidate.City;
+            if (armies.Count == 1 && !(armies[0] is Hero) && !armies[0].CanFloat &&
+                capital.Clan?.Player?.Capitol == capital && capital.Clan.Player.CityCount > 1 &&
+                capital.GetCombatDefenseBonus() > 0 &&
+                CombatEstimator.SingleGuardOdds(armies, capital) is double odds &&
+                odds < AiDifficultyPolicy.ForCurrentPlayer().CityAttackWinProbability)
+            {
+                foreach (var alternative in rankedCities)
+                {
+                    var town = alternative.City;
+                    if (town == capital || town.Clan != capital.Clan || alternative.Distance > armies[0].Moves ||
+                        !(CombatEstimator.SingleGuardOdds(armies, town) is double otherOdds) ||
+                        otherOdds <= odds || alternative.Score * otherOdds <= candidate.Score * odds)
+                        continue;
+
+                    if (CanPursueCity(armies, town) && CanQueueCityPressureCommand(armies, town))
+                        return town;
+                }
+            }
+
             return candidate.City;
         }
 
