@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Wism.Client.AI.Framework;
 using Wism.Client.Commands;
 using Wism.Client.Commands.Players;
@@ -14,6 +15,9 @@ namespace Wism.Agent.Playground;
 
 public sealed partial class PlaygroundScenarioRunner
 {
+    private const long CheckpointDecisionId = 1;
+    private const string CheckpointDecisionScope = "ai-decision";
+
     // A lost battle returns Failed and leaves the game ready. Its immediately
     // following capture command cannot run. Rejected attacks have no battle result.
     internal static bool IsResolvedDefeat(Command command, Command? previous)
@@ -39,7 +43,7 @@ public sealed partial class PlaygroundScenarioRunner
         var runs = new List<object>();
         string? reference = null;
         string? referenceOutcomes = null;
-        bool parity = true, legal = true;
+        bool parity = true, legal = true, capturesHealthy = true;
         var totalTime = Stopwatch.StartNew();
         // One unreported warmup, then balanced off/on order. Each run reloads persisted RNG state.
         for (int index = -1; index < repetitions * 2; index++)
@@ -53,17 +57,23 @@ public sealed partial class PlaygroundScenarioRunner
             if (Game.Current.GameState == GameState.StartingTurn &&
                 ExecuteCommand(new StartTurnCommand(controllers.GameController, player)) != ActionState.Succeeded)
                 throw new InvalidDataException("Could not prepare the checkpoint's starting turn.");
-            using var recorder = enabled ? new LocalPerformanceRecorder(Path.Combine(output, "run-" + index)) : null;
-            var probe = recorder == null ? null : new PerformanceProbe(recorder.Record) { DecisionId = 1 };
+            var recorderDirectory = enabled ? Path.Combine(output, "run-" + index) : null;
             var difficulty = player.AiDifficulty;
             var provider = WarlordsClassicAiFactory.CreateCommandProvider(controllers, loggerFactory.CreateLogger(), aiProfile: profile.Name);
-            var allocated = GC.GetAllocatedBytesForCurrentThread();
-            var timer = Stopwatch.StartNew();
-            PerformanceProbe.Current = probe;
-            try { using (PerformanceProbe.Measure("ai-decision")) provider.GenerateCommands(); }
-            finally { PerformanceProbe.Current = null; }
-            timer.Stop();
-            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            PerformanceProbe? probe;
+            Stopwatch timer;
+            long allocated;
+            using (var recorder = recorderDirectory == null ? null : new LocalPerformanceRecorder(recorderDirectory))
+            {
+                probe = recorder == null ? null : new PerformanceProbe(recorder.Record) { DecisionId = CheckpointDecisionId };
+                allocated = GC.GetAllocatedBytesForCurrentThread();
+                timer = Stopwatch.StartNew();
+                PerformanceProbe.Current = probe;
+                try { using (PerformanceProbe.Measure(CheckpointDecisionScope)) provider.GenerateCommands(); }
+                finally { PerformanceProbe.Current = null; }
+                timer.Stop();
+                allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            }
             var outcomes = new List<string>();
             var failedMoves = new List<object>();
             int emptyProductionReviews = 0;
@@ -73,7 +83,8 @@ public sealed partial class PlaygroundScenarioRunner
             Command? previous = null;
             var executionMsByType = new SortedDictionary<string, double>(StringComparer.Ordinal);
             var executionTimer = new Stopwatch();
-            foreach (var command in provider.GetBufferedCommands().OfType<Command>())
+            var commands = provider.GetBufferedCommands().OfType<Command>().ToArray();
+            foreach (var command in commands)
             {
                 var beforeMove = command is MoveOnceCommand pendingMove ? DescribeMove(pendingMove) : null;
                 executionTimer.Restart();
@@ -114,15 +125,21 @@ public sealed partial class PlaygroundScenarioRunner
             var outcomeSignature = string.Join(";", outcomes);
             referenceOutcomes ??= outcomeSignature;
             parity &= referenceOutcomes == outcomeSignature;
-            if (index >= 0) runs.Add(new {
-                Index = index, Enabled = enabled, PlanningMs = timer.Elapsed.TotalMilliseconds,
-                ExecutionMs = executionMsByType.Values.Sum(), ExecutionMsByType = executionMsByType,
-                AllocatedBytes = allocated, AiDifficulty = difficulty.ToString(), PathQueries = probe?.PathQueries,
-                ExpandedNodes = probe?.ExpandedNodes, GraphCells = probe?.GraphCells,
-                Outcomes = outcomes, EmptyProductionNoOps = emptyProductionReviews,
-                DefenderWins = defenderWins, SkippedCapturesAfterDefeat = skippedCaptures,
-                MovementExhaustions = movementExhaustions, FailedMoves = failedMoves, StateHash = hash
-            });
+            if (index >= 0)
+            {
+                var capture = ReadCheckpointCapture(recorderDirectory);
+                if (enabled) capturesHealthy &= capture.Healthy == true;
+                runs.Add(new {
+                    Index = index, Enabled = enabled, Capture = capture, DecisionWork = DescribeCheckpointDecision(commands),
+                    PlanningMs = timer.Elapsed.TotalMilliseconds,
+                    ExecutionMs = executionMsByType.Values.Sum(), ExecutionMsByType = executionMsByType,
+                    AllocatedBytes = allocated, AiDifficulty = difficulty.ToString(), PathQueries = probe?.PathQueries,
+                    ExpandedNodes = probe?.ExpandedNodes, GraphCells = probe?.GraphCells,
+                    Outcomes = outcomes, EmptyProductionNoOps = emptyProductionReviews,
+                    DefenderWins = defenderWins, SkippedCapturesAfterDefeat = skippedCaptures,
+                    MovementExhaustions = movementExhaustions, FailedMoves = failedMoves, StateHash = hash
+                });
+            }
         }
         File.WriteAllText(Path.Combine(output, "comparison.json"), JsonConvert.SerializeObject(new {
             CheckpointSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(checkpoint))),
@@ -131,10 +148,66 @@ public sealed partial class PlaygroundScenarioRunner
                 profile.CandidateProduction, profile.UnsupportedBuildRiskWeight },
             Repetitions = repetitions, IdenticalFinalStates = parity,
             Preparation = "StartTurnCommand before measurement when StartingTurn",
-            NoUnexpectedCommandFailures = legal, Scope = "one decision with a fresh provider per checkpoint; provider-local planning memory is not persisted; not a full campaign or Unity rendering proof",
+            NoUnexpectedCommandFailures = legal, RecorderCapturesHealthy = capturesHealthy,
+            Scope = "one decision with a fresh provider per checkpoint; provider-local planning memory is not persisted; not a full campaign or Unity rendering proof",
             Runs = runs
         }, Formatting.Indented));
-        return parity && legal;
+        return parity && legal && capturesHealthy;
+    }
+
+    internal static string DescribeCheckpointDecision(IReadOnlyList<Command> commands) =>
+        commands.Count == 0 ? "no-commands" :
+        commands.Count == 1 && commands[0] is ReviewProductionCommand ? "production-review-only" :
+        commands.Any(command => command is AttackOnceCommand) ? "attack-command" : "other-commands";
+
+    internal sealed record CheckpointCapture(bool? Healthy, string? Failure = null, long? Rows = null, long? Bytes = null);
+
+    internal static CheckpointCapture ReadCheckpointCapture(string? directory)
+    {
+        if (directory == null) return new(null);
+
+        try
+        {
+            // Dispose waits only briefly. A missing or partial receipt is not proof of shutdown.
+            var receipt = JObject.Parse(File.ReadAllText(Path.Combine(directory, "receipt.json")));
+            if (receipt["Status"] is not JValue { Value: string status } ||
+                receipt["Dropped"] is not JValue { Value: long dropped } ||
+                receipt["Written"] is not JValue { Value: long written } ||
+                receipt["Bytes"] is not JValue { Value: long bytes } ||
+                dropped < 0 || written < 0 || bytes < 0)
+                return new(false, "invalid-receipt");
+            if (status != "closed") return new(false, "recorder-stop:" + status);
+            if (dropped != 0) return new(false, "dropped-samples");
+            if (written == 0 || bytes == 0) return new(false, "empty-capture");
+
+            using var stream = File.OpenRead(Path.Combine(directory, "samples.jsonl"));
+            if (stream.Length != bytes) return new(false, "byte-count-mismatch", Bytes: stream.Length);
+            stream.Seek(-1, SeekOrigin.End);
+            if (stream.ReadByte() != '\n') return new(false, "incomplete-final-row");
+            stream.Position = 0;
+
+            using var reader = new StreamReader(stream);
+            long rows = 0, decisions = 0, plans = 0;
+            while (reader.ReadLine() is { } line)
+            {
+                var sample = JObject.Parse(line);
+                rows++;
+                if (sample["Kind"] is not JValue { Value: "scope" } ||
+                    sample["Decision"] is not JValue { Value: long decision } || decision != CheckpointDecisionId)
+                    continue;
+
+                if (sample["Name"] is JValue { Value: CheckpointDecisionScope }) decisions++;
+                if (sample["Name"] is JValue { Value: "ai-plan-total" }) plans++;
+            }
+            if (rows != written) return new(false, "row-count-mismatch", rows, bytes);
+            if (decisions != 1 || plans != 1) return new(false, "unexpected-decision-work", rows, bytes);
+            return new(true, Rows: rows, Bytes: bytes);
+        }
+        catch (FileNotFoundException) { return new(false, "missing-capture-file"); }
+        catch (DirectoryNotFoundException) { return new(false, "missing-capture-directory"); }
+        catch (IOException) { return new(false, "capture-read-error"); }
+        catch (UnauthorizedAccessException) { return new(false, "capture-access-denied"); }
+        catch (JsonException) { return new(false, "invalid-capture-json"); }
     }
 
     // Materialize values before execution; the command mutates both armies and its path.

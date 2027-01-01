@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Wism.Agent.Playground;
 using Wism.Client.AI.Framework;
@@ -10,6 +11,7 @@ using Wism.Client.AI.InfluenceMaps;
 using Wism.Client.Core;
 using Wism.Client.Core.Validation;
 using Wism.Client.Data;
+using Wism.Client.Diagnostics;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules;
 using Wism.Client.Modules.Infos;
@@ -24,6 +26,74 @@ namespace Wism.Client.Test.AgentPlayground;
 [TestFixture]
 public class PlaygroundScenarioRunnerTests
 {
+    [TestCase("healthy", null)]
+    [TestCase("missing", "missing-capture-file")]
+    [TestCase("dropped", "dropped-samples")]
+    [TestCase("stopped-without-drops", "recorder-stop:output-error:IOException")]
+    [TestCase("truncated", "byte-count-mismatch")]
+    [TestCase("wrong-row-count", "row-count-mismatch")]
+    [TestCase("empty", "empty-capture")]
+    [TestCase("no-plan-work", "unexpected-decision-work")]
+    public void ProfileCheckpoint_RequiresCompleteRecorderCapture(string fixture, string expectedFailure)
+    {
+        var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-capture-" + Guid.NewGuid().ToString("N"));
+        var receiptPath = Path.Combine(output, "receipt.json");
+        var samplesPath = Path.Combine(output, "samples.jsonl");
+        try
+        {
+            using (var recorder = new LocalPerformanceRecorder(output, diskFloor: 0))
+            {
+                if (fixture != "empty")
+                    recorder.Record(new PerformanceSample { Kind = "scope", Name = "ai-decision", Decision = 1 });
+                if (fixture != "empty" && fixture != "no-plan-work")
+                    recorder.Record(new PerformanceSample { Kind = "scope", Name = "ai-plan-total", Decision = 1 });
+                if (fixture == "dropped")
+                    recorder.Record(new PerformanceSample { Kind = "scope", Detail = new string('x', 8193) });
+            }
+
+            var receipt = JObject.Parse(File.ReadAllText(receiptPath));
+            switch (fixture)
+            {
+                case "missing":
+                    File.Delete(receiptPath);
+                    break;
+                case "stopped-without-drops":
+                    Assert.That((long)receipt["Dropped"], Is.Zero);
+                    receipt["Status"] = "output-error:IOException";
+                    File.WriteAllText(receiptPath, receipt.ToString());
+                    break;
+                case "truncated":
+                    using (var file = File.OpenWrite(samplesPath)) file.SetLength(file.Length - 1);
+                    break;
+                case "wrong-row-count":
+                    receipt["Written"] = 3;
+                    File.WriteAllText(receiptPath, receipt.ToString());
+                    break;
+            }
+
+            var capture = PlaygroundScenarioRunner.ReadCheckpointCapture(output);
+            Assert.That(capture.Healthy, Is.EqualTo(expectedFailure == null));
+            Assert.That(capture.Failure, Is.EqualTo(expectedFailure));
+            if (expectedFailure == null)
+            {
+                Assert.That(capture.Rows, Is.EqualTo(2));
+                Assert.That(capture.Bytes, Is.EqualTo(new FileInfo(samplesPath).Length));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        }
+    }
+
+    [Test]
+    public void ProfileCheckpoint_DoesNotRequireCaptureWhenRecorderIsOff()
+    {
+        var capture = PlaygroundScenarioRunner.ReadCheckpointCapture(null);
+        Assert.That(capture.Healthy, Is.Null);
+        Assert.That(capture.Failure, Is.Null);
+    }
+
     [TestCase("tacticall")]
     [TestCase("strategic-knight")]
     [TestCase("")]
@@ -157,8 +227,12 @@ public class PlaygroundScenarioRunnerTests
         Assert.That(comparison["Runs"].All(r => (int)r["MovementExhaustions"] > 0), Is.True);
         Assert.That(comparison["Runs"].All(r => r["Outcomes"].Any(o => (string)o == "MoveOnceCommand:Failed")), Is.True,
             "Expected exhaustion must retain the raw engine result.");
+        Assert.That((bool)comparison["RecorderCapturesHealthy"], Is.True);
+        Assert.That(comparison["Runs"].Count(r => (bool)r["Enabled"]), Is.EqualTo(2));
         foreach (var run in comparison["Runs"])
         {
+            Assert.That((bool?)run["Capture"]["Healthy"], Is.EqualTo((bool)run["Enabled"] ? (bool?)true : null));
+            Assert.That((string)run["DecisionWork"], Is.Not.EqualTo("production-review-only"));
             var failed = run["FailedMoves"].Single();
             Assert.That((bool)failed["ExpectedExhaustion"], Is.True);
             Assert.That((int)failed["Continuations"], Is.GreaterThan(0));

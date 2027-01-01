@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using Wism.Agent.Playground;
 using Wism.Client.AI.Framework;
 using Wism.Client.Commands;
 using Wism.Client.Commands.Armies;
@@ -46,6 +47,14 @@ public sealed class IslandAssaultTests
     }
 
     private List<ICommandAction> Next() => ai.ExecuteTurnAndReturnCommands(World.Current);
+
+    [Test]
+    public void ProfileCheckpoint_LabelsFreshIslandDecisionAsProductionReviewOnly()
+    {
+        var commands = Next().Cast<Command>().ToArray();
+        Assert.That(commands.Single(), Is.TypeOf<ReviewProductionCommand>());
+        Assert.That(PlaygroundScenarioRunner.DescribeCheckpointDecision(commands), Is.EqualTo("production-review-only"));
+    }
 
     [TestCase(0)]
     [TestCase(164)]
