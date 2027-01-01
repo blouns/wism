@@ -797,6 +797,7 @@ public sealed partial class GameSetupPointerMatrixTests
             var initialTurns = Game.Current.Players.Sum(p => p.Turn);
             var initialArmies = Game.Current.GetAllArmies().Count;
             var frames = new List<double>();
+            var captureStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var started = Time.realtimeSinceStartupAsDouble;
             var previous = started;
             while (Time.realtimeSinceStartupAsDouble - started < 120 && Game.Current.GameState != GameState.GameOver)
@@ -806,13 +807,13 @@ public sealed partial class GameSetupPointerMatrixTests
                 frames.Add((now - previous) * 1000);
                 previous = now;
             }
+            var captureCutoff = System.Diagnostics.Stopwatch.GetTimestamp();
             manager.enabled = false;
             var output = diagnostics.OutputDirectory;
             UnityEngine.Object.DestroyImmediate(diagnostics.gameObject);
             diagnostics = null;
             frames.Sort();
-            var decisionCount = File.ReadLines(Path.Combine(output, "samples.jsonl"))
-                .Count(line => (string)JObject.Parse(line)["Kind"] == "decision-end");
+            var capture = ReadNativeWindowCapture(output, captureStart, captureCutoff);
             var summary = new JObject {
                 ["Scope"] = armiesPerCity == 0
                     ? "120-second native Illuria startup window; not dense late-game or human acceptance"
@@ -823,7 +824,8 @@ public sealed partial class GameSetupPointerMatrixTests
                 ["ElapsedSeconds"] = previous - started, ["Frames"] = frames.Count,
                 ["FrameP95Ms"] = frames.Count == 0 ? 0 : frames[(int)((frames.Count - 1) * .95)],
                 ["FrameMaxMs"] = frames.Count == 0 ? 0 : frames[frames.Count - 1],
-                ["CompletedDecisions"] = decisionCount,
+                ["CompletedDecisions"] = capture["CompletedDecisions"],
+                ["Capture"] = capture,
                 ["InitialArmyCount"] = initialArmies, ["FinalArmyCount"] = Game.Current.GetAllArmies().Count,
                 ["InitialClanTurnSum"] = initialTurns, ["FinalClanTurnSum"] = Game.Current.Players.Sum(p => p.Turn),
                 ["Outcome"] = Game.Current.GameState.ToString(),
@@ -833,7 +835,8 @@ public sealed partial class GameSetupPointerMatrixTests
             File.WriteAllText(Path.Combine(output, "native-window.json"), summary.ToString());
             TestContext.Out.WriteLine(summary.ToString());
             Assert.That(frames.Count, Is.GreaterThan(10));
-            Assert.That(decisionCount, Is.GreaterThan(0));
+            Assert.That((string)capture["Failure"], Is.Null, $"Rejected capture: {output}\n{capture}");
+            Assert.That((long)capture["CompletedDecisions"], Is.GreaterThan(0));
             Assert.That(Game.Current.Players.Sum(p => p.Turn), Is.GreaterThan(initialTurns), "No real turn progress.");
         }
         finally
@@ -841,6 +844,127 @@ public sealed partial class GameSetupPointerMatrixTests
             if (manager != null) manager.enabled = false;
             if (diagnostics != null) UnityEngine.Object.DestroyImmediate(diagnostics.gameObject);
         }
+    }
+
+    internal static JObject ReadNativeWindowCapture(string output, long started, long cutoff)
+    {
+        var result = new JObject { ["CompletedDecisions"] = 0, ["CompletedWithCommands"] = 0 };
+        long rows = 0;
+        JObject Reject(string reason, long? decision = null)
+        {
+            result["RowsRead"] = rows;
+            result["Failure"] = reason;
+            if (decision.HasValue) result["FailedDecision"] = decision.Value;
+            return result;
+        }
+
+        try
+        {
+            var receipt = JObject.Parse(File.ReadAllText(Path.Combine(output, "receipt.json")));
+            result["Receipt"] = receipt;
+            if (!(receipt["Status"] is JValue { Value: string status }) ||
+                !(receipt["Written"] is JValue { Value: long written }) ||
+                !(receipt["Bytes"] is JValue { Value: long bytes }) ||
+                !(receipt["Dropped"] is JValue { Value: long dropped }) || written < 0 || bytes < 0 || dropped < 0)
+                return Reject("invalid-receipt");
+            if (status != "closed") return Reject("recorder-stop:" + status);
+            if (dropped != 0) return Reject("dropped-samples");
+            if (written == 0 || bytes == 0) return Reject("empty-capture");
+
+            using var stream = File.OpenRead(Path.Combine(output, "samples.jsonl"));
+            result["ActualBytes"] = stream.Length;
+            if (stream.Length != bytes) return Reject("byte-count-mismatch");
+            stream.Seek(-1, SeekOrigin.End);
+            if (stream.ReadByte() != '\n') return Reject("incomplete-final-row");
+            stream.Position = 0;
+
+            using var reader = new StreamReader(stream);
+            long lastStart = 0, open = 0, needsPaths = 0;
+            long queued = 0, completed = 0, completedWithCommands = 0;
+            bool activeSummary = false, synchronousScope = false;
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                rows++;
+                var row = JObject.Parse(line);
+                if (!(row["Kind"] is JValue { Value: string kind })) return Reject("invalid-row-kind");
+                if (needsPaths != 0 && kind != "paths") return Reject("missing-paths", needsPaths);
+                if (kind == "scope" && row["Name"] is JValue { Value: "ai-decision" } && open != 0 &&
+                    row["Decision"] is JValue { Value: long scopeId } && scopeId == open)
+                    synchronousScope = true;
+                switch (kind)
+                {
+                    case "decision-start":
+                    case "decision-active":
+                    case "queued":
+                    case "decision-end":
+                    case "paths":
+                    case "decision-cancelled":
+                        break;
+                    default:
+                        continue;
+                }
+                if (!(row["Decision"] is JValue { Value: long id }) || id <= 0)
+                    return Reject("invalid-decision-id");
+                if (kind == "decision-start")
+                {
+                    if (open != 0) return Reject("missing-completion-before-next-start", open);
+                    if (id != lastStart + 1) return Reject("non-consecutive-start", id);
+                    open = lastStart = id;
+                    queued = 0;
+                    activeSummary = false;
+                    synchronousScope = false;
+                    continue;
+                }
+                if (kind == "paths")
+                {
+                    if (id != needsPaths) return Reject("unexpected-paths", id);
+                    needsPaths = 0;
+                    continue;
+                }
+                if (id != open) return Reject("orphan-or-duplicate-" + kind, id);
+                if (kind == "queued") { queued++; continue; }
+                if (kind == "decision-active")
+                {
+                    if (activeSummary || queued != 0) return Reject("unexpected-active-summary", id);
+                    activeSummary = true;
+                    continue;
+                }
+                if (kind == "decision-cancelled")
+                {
+                    if (activeSummary || queued != 0) return Reject("cancelled-after-publish", id);
+                    open = 0;
+                    continue;
+                }
+
+                if (!(row["Count"] is JValue { Value: long count }) || count != queued)
+                    return Reject("queued-count-mismatch", id);
+                if (!(row["Timestamp"] is JValue { Value: long timestamp }) || timestamp <= 0)
+                    return Reject("invalid-completion-timestamp", id);
+                open = 0;
+                needsPaths = id;
+                if (timestamp >= started && timestamp <= cutoff)
+                {
+                    result["CompletedDecisions"] = ++completed;
+                    if (count > 0) result["CompletedWithCommands"] = ++completedWithCommands;
+                }
+            }
+            if (rows != written) return Reject("row-count-mismatch");
+            if (needsPaths != 0) return Reject("missing-paths", needsPaths);
+            // Only stepped planning can span the cutoff. Its active summary and
+            // queued rows, like the synchronous scope, are never split from the end across frames.
+            if (open != 0 && (activeSummary || synchronousScope || queued != 0))
+                return Reject("missing-completion-after-publish", open);
+            if (open != 0) result["PartialFinalDecision"] = open;
+            if (completedWithCommands == 0) return Reject("no-completed-command-work-in-window");
+            result["RowsRead"] = rows;
+            return result;
+        }
+        catch (FileNotFoundException ex) { return Reject("missing-capture-file:" + Path.GetFileName(ex.FileName)); }
+        catch (DirectoryNotFoundException) { return Reject("missing-capture-directory"); }
+        catch (IOException ex) { return Reject("capture-read-error:" + ex.GetType().Name); }
+        catch (UnauthorizedAccessException) { return Reject("capture-access-denied"); }
+        catch (Newtonsoft.Json.JsonException) { return Reject("invalid-capture-json"); }
     }
     [UnityTest] public IEnumerator Start_MiniIlluria() => StartRoster("Mini-Illuria", null);
     [UnityTest] public IEnumerator Start_TestWorld() => StartRoster("TestWorld", null);
