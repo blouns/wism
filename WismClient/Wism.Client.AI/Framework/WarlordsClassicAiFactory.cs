@@ -13,6 +13,28 @@ namespace Wism.Client.AI.Framework
 {
     public static class WarlordsClassicAiFactory
     {
+        private static readonly Dictionary<string, (string Name, bool ClassicStrategy, bool InfluenceMap,
+            bool CandidateProduction, double UnsupportedBuildRiskWeight)> NamedProfiles =
+            new Dictionary<string, (string, bool, bool, bool, double)>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "tactical", ("tactical", false, true, false, 8.0) },
+                { "strategic", ("strategic", true, false, true, 8.0) },
+                { "strategic-baseline", ("strategic-baseline", true, false, false, 8.0) },
+                { "strategic-no-im", ("strategic-no-im", true, false, false, 8.0) },
+                { "strategic-candidate-production", ("strategic-candidate-production", true, false, true, 8.0) },
+                { "strategic-production-risk-control", ("strategic-production-risk-control", true, false, true, 0.0) }
+            };
+
+        public static (string Name, bool ClassicStrategy, bool InfluenceMap, bool CandidateProduction,
+            double UnsupportedBuildRiskWeight) ResolveNamedProfile(string aiProfile)
+        {
+            if (aiProfile != null && NamedProfiles.TryGetValue(aiProfile, out var profile))
+                return profile;
+
+            throw new ArgumentException("Unknown AI profile. Use a named profile without a difficulty suffix: " +
+                string.Join(", ", NamedProfiles.Keys) + ".", nameof(aiProfile));
+        }
+
         public static AiController CreateController(
             ControllerProvider controllerProvider,
             IWismLogger logger,
@@ -20,22 +42,25 @@ namespace Wism.Client.AI.Framework
             string aiProfile = "tactical",
             Action<string, TimeSpan> timingSink = null)
         {
-            aiProfile = AiDifficultyPolicy.GetBaseProfile(aiProfile);
-            var productionRiskControl = string.Equals(aiProfile, "strategic-production-risk-control", StringComparison.OrdinalIgnoreCase);
-            if (productionRiskControl) aiProfile = "strategic";
+            var baseProfile = AiDifficultyPolicy.GetBaseProfile(aiProfile);
+            // Existing callers retain the legacy fallback; strict callers resolve the name first.
+            if (baseProfile == null || !NamedProfiles.TryGetValue(baseProfile, out var profile))
+                profile = (baseProfile, true, true, false, 8.0);
             pathingStrategy = pathingStrategy ?? new AStarPathingStrategy();
             var pathfinder = new PathfindingService(pathingStrategy);
             var garrisonPolicy = new GarrisonPolicy();
-            var allowTempleSearch = !UsesClassicStrategicProfile(aiProfile);
+            var allowTempleSearch = !profile.ClassicStrategy;
 
             // Single shared spatial advisor: the controller floods it once per turn and exposes
             // the cached instance for strategic/tactical consumers (Workstream A2).
-            var spatialAdvisor = UsesInfluenceMap(aiProfile)
+            var spatialAdvisor = profile.InfluenceMap
                 ? (ISpatialAdvisor)new ForwardFeedInfluenceMap()
                 : new NoOpSpatialAdvisor();
 
             return new AiController(
-                CreateStrategicModule(aiProfile, spatialAdvisor, pathingStrategy),
+                profile.ClassicStrategy
+                    ? (IStrategicModule)new ClassicStrategicModule(new ClassicStrategicPlanner(spatialAdvisor, pathingStrategy))
+                    : new SimpleStrategicModule(),
                 new List<ITacticalModule>
                 {
                     new CityDefenseModule(controllerProvider.ArmyController, logger),
@@ -46,8 +71,8 @@ namespace Wism.Client.AI.Framework
                 },
                 new List<ITurnModule>
                 {
-                    new ProductionModule(controllerProvider.CityController, new CityTargetEvaluator(), logger, UsesCandidateProductionProfile(aiProfile), garrisonPolicy)
-                    { UnsupportedBuildRiskWeight = productionRiskControl ? 0.0 : 8.0 }
+                    new ProductionModule(controllerProvider.CityController, new CityTargetEvaluator(), logger, profile.CandidateProduction, garrisonPolicy)
+                    { UnsupportedBuildRiskWeight = profile.UnsupportedBuildRiskWeight }
                 },
                 logger,
                 spatialAdvisor,
@@ -68,33 +93,5 @@ namespace Wism.Client.AI.Framework
                 controllerProvider);
         }
 
-        private static IStrategicModule CreateStrategicModule(
-            string aiProfile,
-            ISpatialAdvisor spatialAdvisor,
-            IPathingStrategy pathingStrategy)
-        {
-            return !UsesClassicStrategicProfile(aiProfile)
-                ? (IStrategicModule)new SimpleStrategicModule()
-                : new ClassicStrategicModule(new ClassicStrategicPlanner(spatialAdvisor, pathingStrategy));
-        }
-
-        private static bool UsesClassicStrategicProfile(string aiProfile)
-        {
-            return !string.Equals(aiProfile, "tactical", System.StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool UsesCandidateProductionProfile(string aiProfile)
-        {
-            return string.Equals(aiProfile, "strategic", System.StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(aiProfile, "strategic-candidate-production", System.StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool UsesInfluenceMap(string aiProfile)
-        {
-            return !string.Equals(aiProfile, "strategic", System.StringComparison.OrdinalIgnoreCase) &&
-                   !string.Equals(aiProfile, "strategic-baseline", System.StringComparison.OrdinalIgnoreCase) &&
-                   !string.Equals(aiProfile, "strategic-no-im", System.StringComparison.OrdinalIgnoreCase) &&
-                   !UsesCandidateProductionProfile(aiProfile);
-        }
     }
 }

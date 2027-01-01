@@ -33,6 +33,7 @@ public sealed partial class PlaygroundScenarioRunner
     public bool ProfileCheckpoint(string checkpoint, string output, string aiProfile = "tactical", int repetitions = 3)
     {
         if (repetitions < 2 || repetitions > 5) throw new ArgumentOutOfRangeException(nameof(repetitions));
+        var profile = WarlordsClassicAiFactory.ResolveNamedProfile(aiProfile);
         if (Directory.Exists(output)) throw new IOException("Use a new comparison output directory.");
         Directory.CreateDirectory(output);
         var runs = new List<object>();
@@ -54,7 +55,8 @@ public sealed partial class PlaygroundScenarioRunner
                 throw new InvalidDataException("Could not prepare the checkpoint's starting turn.");
             using var recorder = enabled ? new LocalPerformanceRecorder(Path.Combine(output, "run-" + index)) : null;
             var probe = recorder == null ? null : new PerformanceProbe(recorder.Record) { DecisionId = 1 };
-            var provider = WarlordsClassicAiFactory.CreateCommandProvider(controllers, loggerFactory.CreateLogger(), aiProfile: aiProfile);
+            var difficulty = player.AiDifficulty;
+            var provider = WarlordsClassicAiFactory.CreateCommandProvider(controllers, loggerFactory.CreateLogger(), aiProfile: profile.Name);
             var allocated = GC.GetAllocatedBytesForCurrentThread();
             var timer = Stopwatch.StartNew();
             PerformanceProbe.Current = probe;
@@ -115,7 +117,7 @@ public sealed partial class PlaygroundScenarioRunner
             if (index >= 0) runs.Add(new {
                 Index = index, Enabled = enabled, PlanningMs = timer.Elapsed.TotalMilliseconds,
                 ExecutionMs = executionMsByType.Values.Sum(), ExecutionMsByType = executionMsByType,
-                AllocatedBytes = allocated, PathQueries = probe?.PathQueries,
+                AllocatedBytes = allocated, AiDifficulty = difficulty.ToString(), PathQueries = probe?.PathQueries,
                 ExpandedNodes = probe?.ExpandedNodes, GraphCells = probe?.GraphCells,
                 Outcomes = outcomes, EmptyProductionNoOps = emptyProductionReviews,
                 DefenderWins = defenderWins, SkippedCapturesAfterDefeat = skippedCaptures,
@@ -124,7 +126,10 @@ public sealed partial class PlaygroundScenarioRunner
         }
         File.WriteAllText(Path.Combine(output, "comparison.json"), JsonConvert.SerializeObject(new {
             CheckpointSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(checkpoint))),
-            AiProfile = aiProfile, Repetitions = repetitions, IdenticalFinalStates = parity,
+            AiProfile = aiProfile,
+            ResolvedAiProfile = new { profile.Name, profile.ClassicStrategy, profile.InfluenceMap,
+                profile.CandidateProduction, profile.UnsupportedBuildRiskWeight },
+            Repetitions = repetitions, IdenticalFinalStates = parity,
             Preparation = "StartTurnCommand before measurement when StartingTurn",
             NoUnexpectedCommandFailures = legal, Scope = "one decision with a fresh provider per checkpoint; provider-local planning memory is not persisted; not a full campaign or Unity rendering proof",
             Runs = runs

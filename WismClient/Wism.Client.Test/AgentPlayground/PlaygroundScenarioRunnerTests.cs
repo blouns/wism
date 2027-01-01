@@ -5,6 +5,8 @@ using System.Linq;
 using Newtonsoft.Json;
 using NUnit.Framework;
 using Wism.Agent.Playground;
+using Wism.Client.AI.Framework;
+using Wism.Client.AI.InfluenceMaps;
 using Wism.Client.Core;
 using Wism.Client.Core.Validation;
 using Wism.Client.Data;
@@ -22,6 +24,35 @@ namespace Wism.Client.Test.AgentPlayground;
 [TestFixture]
 public class PlaygroundScenarioRunnerTests
 {
+    [TestCase("tacticall")]
+    [TestCase("strategic-knight")]
+    [TestCase("")]
+    public void ProfileCheckpoint_RejectsUnknownOrSuffixedProfileBeforeCreatingOutput(string profile)
+    {
+        var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-invalid-" + Guid.NewGuid().ToString("N"));
+        var runner = new PlaygroundScenarioRunner(suppressConsoleLogs: true);
+        var error = Assert.Throws<ArgumentException>(() =>
+            runner.ProfileCheckpoint(Path.Combine(output, "missing-checkpoint.json"), output, profile, repetitions: 2));
+        Assert.That(error.ParamName, Is.EqualTo("aiProfile"));
+        Assert.That(Directory.Exists(output), Is.False);
+    }
+
+    [TestCase("TaCtiCaL", "tactical", false, true, false, 8.0)]
+    [TestCase("STRATEGIC", "strategic", true, false, true, 8.0)]
+    [TestCase("Strategic-Baseline", "strategic-baseline", true, false, false, 8.0)]
+    [TestCase("STRATEGIC-NO-IM", "strategic-no-im", true, false, false, 8.0)]
+    [TestCase("Strategic-Candidate-Production", "strategic-candidate-production", true, false, true, 8.0)]
+    [TestCase("Strategic-Production-Risk-Control", "strategic-production-risk-control", true, false, true, 0.0)]
+    public void ProfileCheckpoint_ResolvesFactoryNamedProfiles(string requested, string name,
+        bool classicStrategy, bool influenceMap, bool candidateProduction, double riskWeight)
+    {
+        var profile = WarlordsClassicAiFactory.ResolveNamedProfile(requested);
+        Assert.That(profile, Is.EqualTo((name, classicStrategy, influenceMap, candidateProduction, riskWeight)));
+        var controller = WarlordsClassicAiFactory.CreateController(TestUtilities.CreateControllerProvider(),
+            TestUtilities.CreateLogFactory().CreateLogger(), aiProfile: requested);
+        Assert.That(controller.SpatialAdvisor is ForwardFeedInfluenceMap, Is.EqualTo(influenceMap));
+    }
+
     [Test]
     public void ProfileCheckpoint_GeneratedCampaignPreservesRecorderParityAndLegality()
     {
@@ -114,6 +145,11 @@ public class PlaygroundScenarioRunnerTests
             "A normal StartingTurn checkpoint retains movement refreshed at the preceding EndTurn.");
         Assert.That(runner.ProfileCheckpoint(checkpoint, Path.Combine(output, "comparison"), repetitions: 2), Is.True);
         var comparison = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(output, "comparison", "comparison.json")));
+        Assert.That((string)comparison["AiProfile"], Is.EqualTo("tactical"));
+        Assert.That((string)comparison["ResolvedAiProfile"]["Name"], Is.EqualTo("tactical"));
+        Assert.That((bool)comparison["ResolvedAiProfile"]["ClassicStrategy"], Is.False);
+        Assert.That((bool)comparison["ResolvedAiProfile"]["InfluenceMap"], Is.True);
+        Assert.That(comparison["Runs"].All(r => (string)r["AiDifficulty"] == player.AiDifficulty.ToString()), Is.True);
         Assert.That((string)comparison["Preparation"], Is.EqualTo("StartTurnCommand before measurement when StartingTurn"));
         Assert.That((bool)comparison["IdenticalFinalStates"], Is.True);
         Assert.That((bool)comparison["NoUnexpectedCommandFailures"], Is.True);
