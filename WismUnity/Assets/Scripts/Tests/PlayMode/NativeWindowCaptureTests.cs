@@ -27,7 +27,7 @@ public sealed class NativeWindowCaptureTests
     [TestCase("startup-only", "no-completed-command-work-in-window")]
     public void QualifiesOnlyCompleteNativeDecisionEvidence(string fixture, string failure)
     {
-        var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "native-capture-" + Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(Path.GetTempPath(), "native-capture-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(output);
         try
         {
