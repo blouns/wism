@@ -24,6 +24,40 @@ public sealed class CheckpointProfileCliTests
     [TestCase("AIPROFILE=StRaTeGiC-No-iM", true)]
     public void ProfileCheckpointEntryPointResolvesTheRawRequestBeforeOutput(string profileArg, bool accepted)
     {
+        AssertProfileCheckpointEntryPoint(profileArg == null ? Array.Empty<string>() : new[] { profileArg },
+            (error, checkpoint, output) =>
+            {
+                if (accepted)
+                {
+                    Assert.That(error, Does.Contain(nameof(FileNotFoundException)).And.Contain(checkpoint));
+                    Assert.That(error, Does.Not.Contain("Unknown AI profile"));
+                    Assert.That(Directory.GetFileSystemEntries(output), Is.Empty,
+                        "Only the new directory should exist before the checkpoint sentinel stops the run.");
+                }
+                else
+                {
+                    Assert.That(error, Does.Contain("Unknown AI profile").And.Contain("aiProfile"));
+                    Assert.That(Directory.Exists(output), Is.False);
+                }
+            });
+    }
+
+    [TestCase("aiProfile=strategic")]
+    [TestCase("aiProfile=tacticall")]
+    [TestCase("AiPrOfIlE=strategic-no-im")]
+    [TestCase("aiProfile=tactical")]
+    public void ProfileCheckpointEntryPointRejectsRepeatedProfileBeforeOutput(string secondProfile)
+    {
+        AssertProfileCheckpointEntryPoint(new[] { "aiProfile=tactical", secondProfile }, (error, _, output) =>
+        {
+            Assert.That(error, Does.Contain("aiProfile may be specified only once"));
+            Assert.That(error, Does.Not.Contain(nameof(FileNotFoundException)));
+            Assert.That(Directory.Exists(output), Is.False);
+        });
+    }
+
+    private static void AssertProfileCheckpointEntryPoint(string[] profileArgs, Action<string, string, string> verify)
+    {
         var root = Path.Combine(Path.GetTempPath(), "wism-cli-profile-" + Guid.NewGuid().ToString("N"));
         var mod = Path.Combine(root, "mod");
         var manifestDir = Path.Combine(mod, "Profiles", "classic-warlords");
@@ -39,8 +73,7 @@ public sealed class CheckpointProfileCliTests
             File.WriteAllText(Path.Combine(manifestDir, "profile.json"), "{}");
             var args = new List<string> { "profile-checkpoint", "--quiet", "checkpoint=" + checkpoint,
                 "out=" + output, "repetitions=2" };
-            if (profileArg != null)
-                args.Add(profileArg);
+            args.AddRange(profileArgs);
 
             Environment.CurrentDirectory = root;
             Console.SetError(stderr);
@@ -49,19 +82,7 @@ public sealed class CheckpointProfileCliTests
             var status = entryPoint.Invoke(null, new object[] { args.ToArray() });
             Assert.That(status, Is.EqualTo(1));
 
-            var error = stderr.ToString();
-            if (accepted)
-            {
-                Assert.That(error, Does.Contain(nameof(FileNotFoundException)).And.Contain(checkpoint));
-                Assert.That(error, Does.Not.Contain("Unknown AI profile"));
-                Assert.That(Directory.GetFileSystemEntries(output), Is.Empty,
-                    "Only the new directory should exist before the checkpoint sentinel stops the run.");
-            }
-            else
-            {
-                Assert.That(error, Does.Contain("Unknown AI profile").And.Contain("aiProfile"));
-                Assert.That(Directory.Exists(output), Is.False);
-            }
+            verify(stderr.ToString(), checkpoint, output);
         }
         finally
         {

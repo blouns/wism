@@ -142,8 +142,9 @@ public class PlaygroundScenarioRunnerTests
         Assert.That(comparison["Runs"].Count(), Is.EqualTo(4));
     }
 
-    [Test]
-    public void ProfileCheckpoint_PreparesStartingTurnBeforeComparingRecorderModes()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ProfileCheckpoint_PreparesStartingTurnBeforeComparingRecorderModes(bool ambientProbe)
     {
         var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-corridor-" + Guid.NewGuid().ToString("N"));
         var runner = new PlaygroundScenarioRunner(suppressConsoleLogs: true);
@@ -213,7 +214,27 @@ public class PlaygroundScenarioRunnerTests
         Assert.That(Game.Current.GameState, Is.EqualTo(GameState.StartingTurn));
         Assert.That(Game.Current.GetCurrentPlayer().GetArmies().Single().MovesRemaining, Is.EqualTo(army.Moves),
             "A normal StartingTurn checkpoint retains movement refreshed at the preceding EndTurn.");
-        Assert.That(runner.ProfileCheckpoint(checkpoint, Path.Combine(output, "comparison"), repetitions: 2), Is.True);
+        var priorProbe = PerformanceProbe.Current;
+        var samples = new List<PerformanceSample>();
+        var sentinel = ambientProbe ? new PerformanceProbe(samples.Add) { DecisionId = 42 } : null;
+        try
+        {
+            PerformanceProbe.Current = sentinel;
+            Assert.That(runner.ProfileCheckpoint(checkpoint, Path.Combine(output, "comparison"), repetitions: 2), Is.True);
+            Assert.That(ReferenceEquals(PerformanceProbe.Current, sentinel), Is.True);
+            Assert.That(samples, Is.Empty, "Preparation, planning and replay commands must not use the caller's probe.");
+            if (sentinel != null)
+            {
+                Assert.That(sentinel.PathQueries, Is.Zero);
+                using (PerformanceProbe.Measure("caller-after-profile")) { }
+                Assert.That(samples.Single().Name, Is.EqualTo("caller-after-profile"));
+                Assert.That(samples.Single().Decision, Is.EqualTo(42));
+            }
+        }
+        finally
+        {
+            PerformanceProbe.Current = priorProbe;
+        }
         var comparison = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(output, "comparison", "comparison.json")));
         Assert.That((string)comparison["AiProfile"], Is.EqualTo("tactical"));
         Assert.That((string)comparison["ResolvedAiProfile"]["Name"], Is.EqualTo("tactical"));
@@ -251,6 +272,32 @@ public class PlaygroundScenarioRunnerTests
             Assert.That((int)remaining[1]["X"], Is.EqualTo((int)after["X"] + 1));
             Assert.That((int)remaining[1]["Y"], Is.EqualTo(3));
             Assert.That(army.GetEffectiveMovementCost(World.Current.Map[(int)remaining[1]["X"], 3]), Is.GreaterThan((int)after["MovesRemaining"]));
+        }
+    }
+
+    [Test]
+    public void ProfileCheckpoint_RestoresAmbientProbeWhenCheckpointLoadThrows()
+    {
+        var output = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profile-probe-" + Guid.NewGuid().ToString("N"));
+        var checkpoint = Path.Combine(output, "absent-checkpoint.json");
+        var runner = new PlaygroundScenarioRunner(suppressConsoleLogs: true);
+        var priorProbe = PerformanceProbe.Current;
+        var samples = new List<PerformanceSample>();
+        var sentinel = new PerformanceProbe(samples.Add);
+        try
+        {
+            PerformanceProbe.Current = sentinel;
+            var failure = Assert.Throws<FileNotFoundException>(() => runner.ProfileCheckpoint(checkpoint, output, repetitions: 2));
+            Assert.That(failure.Message, Does.Contain(checkpoint));
+            Assert.That(PerformanceProbe.Current, Is.SameAs(sentinel));
+            Assert.That(samples, Is.Empty);
+            Assert.That(File.Exists(Path.Combine(output, "comparison.json")), Is.False);
+        }
+        finally
+        {
+            PerformanceProbe.Current = priorProbe;
+            if (Directory.Exists(output))
+                Directory.Delete(output);
         }
     }
 

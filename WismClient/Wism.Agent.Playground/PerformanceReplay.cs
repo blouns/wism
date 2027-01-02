@@ -17,6 +17,10 @@ public sealed partial class PlaygroundScenarioRunner
 {
     private const long CheckpointDecisionId = 1;
     private const string CheckpointDecisionScope = "ai-decision";
+    private static readonly JsonLoadSettings CheckpointCaptureJsonSettings = new()
+    {
+        DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
+    };
 
     // A lost battle returns Failed and leaves the game ready. Its immediately
     // following capture command cannot run. Rejected attacks have no battle result.
@@ -35,6 +39,15 @@ public sealed partial class PlaygroundScenarioRunner
     }
 
     public bool ProfileCheckpoint(string checkpoint, string output, string aiProfile = "tactical", int repetitions = 3)
+    {
+        // Only measured planning should use a probe; never feed setup or replay scopes to the caller.
+        var priorProbe = PerformanceProbe.Current;
+        PerformanceProbe.Current = null;
+        try { return ProfileCheckpointIsolated(checkpoint, output, aiProfile, repetitions); }
+        finally { PerformanceProbe.Current = priorProbe; }
+    }
+
+    private bool ProfileCheckpointIsolated(string checkpoint, string output, string aiProfile, int repetitions)
     {
         if (repetitions < 2 || repetitions > 5) throw new ArgumentOutOfRangeException(nameof(repetitions));
         var profile = WarlordsClassicAiFactory.ResolveNamedProfile(aiProfile);
@@ -169,7 +182,7 @@ public sealed partial class PlaygroundScenarioRunner
         try
         {
             // Dispose waits only briefly. A missing or partial receipt is not proof of shutdown.
-            var receipt = JObject.Parse(File.ReadAllText(Path.Combine(directory, "receipt.json")));
+            var receipt = JObject.Parse(File.ReadAllText(Path.Combine(directory, "receipt.json")), CheckpointCaptureJsonSettings);
             if (receipt["Status"] is not JValue { Value: string status } ||
                 receipt["Dropped"] is not JValue { Value: long dropped } ||
                 receipt["Written"] is not JValue { Value: long written } ||
@@ -190,7 +203,7 @@ public sealed partial class PlaygroundScenarioRunner
             long rows = 0, decisions = 0, plans = 0;
             while (reader.ReadLine() is { } line)
             {
-                var sample = JObject.Parse(line);
+                var sample = JObject.Parse(line, CheckpointCaptureJsonSettings);
                 rows++;
                 if (sample["Kind"] is not JValue { Value: "scope" } ||
                     sample["Name"] is not JValue { Value: string name } || string.IsNullOrWhiteSpace(name) ||

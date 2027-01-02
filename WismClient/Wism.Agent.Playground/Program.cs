@@ -44,6 +44,8 @@ try
                 ReadString(args, "reference", null) ?? throw new ArgumentException("reference is required"),
                 ReadString(args, "sha256", null) ?? throw new ArgumentException("sha256 is required")) ? 0 : 1;
         case "profile-checkpoint":
+            if (args.Count(arg => arg.StartsWith("aiProfile=", StringComparison.OrdinalIgnoreCase)) > 1)
+                throw new ArgumentException("aiProfile may be specified only once for profile-checkpoint.");
             return runner.ProfileCheckpoint(
                 ReadString(args, "checkpoint", null) ?? throw new ArgumentException("checkpoint is required"),
                 ReadString(args, "out", null) ?? throw new ArgumentException("out is required"),
