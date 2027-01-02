@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Wism.Client.Core;
 using Wism.Client.Core.Boons;
+using Wism.Client.Factories;
 using Wism.Client.MapObjects;
 using Wism.Client.Modules.Infos;
 
@@ -21,6 +22,47 @@ namespace Wism.Client.Modules
         public static void Initialize()
         {
             Initialize(ModFactory.ModPath, ModFactory.WorldPath);
+        }
+
+        // Catalog setup creates army templates before GameFactory can guard reconstruction.
+        public static void WithCatalogRollbackOnFailure(Action load)
+        {
+            if (load == null) throw new ArgumentNullException(nameof(load));
+            var lastId = ArmyFactory.LastId;
+            var root = ModFactory.ModPath;
+            var worlds = ModFactory.WorldsPath;
+            var world = ModFactory.WorldPath;
+            var packs = ModFactory.ActiveFeaturePackIds;
+            var locations = locationBuilder;
+            var cities = cityBuilder;
+            var armies = new Dictionary<string, Army>(ArmyKinds);
+            var terrains = new Dictionary<string, Terrain>(TerrainKinds);
+            var clans = new Dictionary<string, Clan>(ClanKinds);
+            try
+            {
+                load();
+            }
+            catch
+            {
+                ArmyFactory.LastId = lastId;
+                ModFactory.ModPath = root;
+                ModFactory.WorldsPath = worlds;
+                ModFactory.WorldPath = world;
+                ModFactory.ActiveFeaturePackIds = packs;
+                ModFactory.ResetCache();
+                locationBuilder = locations;
+                cityBuilder = cities;
+                RestoreKinds(ArmyKinds, armies);
+                RestoreKinds(TerrainKinds, terrains);
+                RestoreKinds(ClanKinds, clans);
+                throw;
+            }
+        }
+
+        private static void RestoreKinds<T>(Dictionary<string, T> kinds, Dictionary<string, T> previous)
+        {
+            kinds.Clear();
+            foreach (var item in previous) kinds.Add(item.Key, item.Value);
         }
 
         public static void Initialize(string modPath, string world)

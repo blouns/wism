@@ -687,18 +687,24 @@ public sealed partial class PlaygroundScenarioRunner
         var settings = new JsonSerializerSettings { ContractResolver = new JsonContractResolver() };
         var document = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(checkpointPath));
         var snapshot = JsonConvert.DeserializeObject<GameEntity>((document["WismGameEntity"] ?? document).ToString(), settings)
-            ?? throw new InvalidDataException($"Could not load checkpoint {checkpointPath}.");
+            ?? throw new InvalidDataException("Checkpoint does not contain a game snapshot.");
         var world = snapshot.World?.Name ?? "Illuria";
         var catalogWorld = world.StartsWith("GeneratedCampaign_", StringComparison.OrdinalIgnoreCase) ||
                            world.StartsWith("GeneratedMiniIlluriaLarge_", StringComparison.OrdinalIgnoreCase)
             ? "Mini-Illuria"
             : world;
-        var modRoot = ConfigureModPath(null, catalogWorld);
-        ModFactory.WorldPath = catalogWorld;
-        MapBuilder.Initialize(modRoot, catalogWorld);
-        Execute(new LoadGameCommand(controllers.GameController, snapshot));
+        MapBuilder.WithCatalogRollbackOnFailure(() =>
+        {
+            var modRoot = ConfigureModPath(null, catalogWorld);
+            ModFactory.WorldPath = catalogWorld;
+            MapBuilder.Initialize(modRoot, catalogWorld);
+            var result = Execute(new LoadGameCommand(controllers.GameController, snapshot), logFailure: false);
+            if (result != ActionState.Succeeded)
+                throw new InvalidDataException($"Checkpoint load was rejected ({result}). Use a compatible save.");
+        });
 
         var clan = Game.Current.GetCurrentPlayer().Clan.ShortName;
+        events.Clear();
         events.Add($"Jump loaded {Path.GetFileName(checkpointPath)} for world {world}, turn {Game.Current.GetCurrentPlayer().Turn}, clan {clan}, command index unavailable from snapshot.");
         return CreateReport("jump", "Passed", $"Loaded {world} at clan {clan}.", Game.Current.GetCurrentPlayer().Turn);
     }
