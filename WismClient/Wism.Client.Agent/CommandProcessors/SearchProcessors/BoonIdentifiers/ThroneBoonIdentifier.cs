@@ -5,6 +5,13 @@ namespace Wism.Client.Agent.CommandProcessors.SearchProcessors.BoonIdentifiers;
 
 public class ThroneBoonIdentifier : IBoonIdentifier
 {
+    private readonly Action<string> displayResult;
+
+    public ThroneBoonIdentifier(Action<string> displayResult = null)
+    {
+        this.displayResult = displayResult ?? (message => Notify.DisplayAndWait(message));
+    }
+
     public bool CanIdentify(IBoon boon)
     {
         return boon is ThroneBoon;
@@ -20,15 +27,15 @@ public class ThroneBoonIdentifier : IBoonIdentifier
         var strengthBoon = (int)boon.Result;
         if (strengthBoon == 0)
         {
-            Notify.DisplayAndWait("The gods ignore you!");
+            displayResult("The gods ignore you!");
         }
         else if (strengthBoon > 0)
         {
-            Notify.DisplayAndWait($"Your strength has increased by {strengthBoon}!");
+            displayResult($"Your strength has increased by {strengthBoon}!");
         }
         else
         {
-            Notify.DisplayAndWait($"Your strength decreased by {strengthBoon}");
+            displayResult($"Your strength decreased by {strengthBoon}");
         }
     }
 }

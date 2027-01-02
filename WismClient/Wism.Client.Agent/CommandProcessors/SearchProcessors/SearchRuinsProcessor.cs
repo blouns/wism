@@ -15,9 +15,23 @@ namespace Wism.Client.Agent.CommandProcessors.SearchProcessors;
 public class SearchRuinsProcessor : InstrumentedProcessor
 {
     private readonly List<IBoonIdentifier> boonIdentifiers;
+    private readonly Action<string> displayThronePrompt;
+    private readonly Func<ConsoleKey> readThroneKey;
     private IWismLogger logger;
 
     public SearchRuinsProcessor(IWismLoggerFactory loggerFactory, CommandIpcPublisher publisher)
+        : this(loggerFactory, publisher, null)
+    {
+    }
+
+    public SearchRuinsProcessor(IWismLoggerFactory loggerFactory, CommandIpcPublisher publisher, Action<string> displayAllies)
+        : this(loggerFactory, publisher, displayAllies, null, null, null)
+    {
+    }
+
+    public SearchRuinsProcessor(IWismLoggerFactory loggerFactory, CommandIpcPublisher publisher,
+        Action<string> displayAllies, Action<string> displayThronePrompt, Func<ConsoleKey> readThroneKey,
+        Action<string> displayThroneResult)
         : base(publisher)
     {
         if (loggerFactory is null)
@@ -25,11 +39,13 @@ public class SearchRuinsProcessor : InstrumentedProcessor
             throw new ArgumentNullException(nameof(loggerFactory));
         }
         logger = loggerFactory.CreateLogger();
+        this.displayThronePrompt = displayThronePrompt ?? (message => Console.WriteLine(message));
+        this.readThroneKey = readThroneKey ?? (() => Console.ReadKey(intercept: true).Key);
   
         boonIdentifiers = new List<IBoonIdentifier>
         {
-            new AlliesBoonIdentifier(),
-            new ThroneBoonIdentifier(),
+            new AlliesBoonIdentifier(displayAllies),
+            new ThroneBoonIdentifier(displayThroneResult),
             new ArtifactBoonIdentifier(),
             new GoldBoonIdentifier()
         };
@@ -71,22 +87,12 @@ public class SearchRuinsProcessor : InstrumentedProcessor
             return ActionState.Failed;
         }
 
-        if (location.Boon is ThroneBoon)
+        if (IsHuman && location.Boon is ThroneBoon)
         {
-            if (IsHuman)
+            displayThronePrompt("You have found a throne! Press Y to sit on it, or any other key to decline.");
+            if (readThroneKey() != ConsoleKey.Y)
             {
-                Notify.DisplayAndWait("You have found a throne! Press any key to sit on it.");
-                var key = Console.ReadKey();
-                if (key.Key != ConsoleKey.Y)
-                {
-                    return ActionState.Failed;
-                }
-
-                Console.WriteLine();
-            }
-            else
-            {
-                // Automatically accept for AI players
+                return ActionState.Failed;
             }
         }
 
