@@ -193,11 +193,14 @@ public sealed partial class PlaygroundScenarioRunner
                 var sample = JObject.Parse(line);
                 rows++;
                 if (sample["Kind"] is not JValue { Value: "scope" } ||
-                    sample["Decision"] is not JValue { Value: long decision } || decision != CheckpointDecisionId)
-                    continue;
+                    sample["Name"] is not JValue { Value: string name } || string.IsNullOrWhiteSpace(name) ||
+                    sample["Decision"] is not JValue { Value: long decision })
+                    return new(false, "invalid-sample-row");
+                if (decision != CheckpointDecisionId)
+                    return new(false, "unexpected-decision-id");
 
-                if (sample["Name"] is JValue { Value: CheckpointDecisionScope }) decisions++;
-                if (sample["Name"] is JValue { Value: "ai-plan-total" }) plans++;
+                if (name == CheckpointDecisionScope) decisions++;
+                if (name == "ai-plan-total") plans++;
             }
             if (rows != written) return new(false, "row-count-mismatch", rows, bytes);
             if (decisions != 1 || plans != 1) return new(false, "unexpected-decision-work", rows, bytes);
